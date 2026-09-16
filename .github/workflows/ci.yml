@@ -116,26 +116,46 @@ jobs:
           [ -f supabase/config.toml ] || supabase init --force
           supabase start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor
           supabase status -o env > supabase.env
+          echo "supabase status keys (values hidden):"; cut -d= -f1 supabase.env
+          echo "seeded securities:"
+          supabase db query "select count(*) from public.securities" 2>/dev/null \
+            || docker exec "$(docker ps --format '{{.Names}}' | grep -m1 supabase_db)" \
+                 psql -U postgres -tAc "select count(*) from public.securities" \
+            || echo "(count check skipped)"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
-      - name: Install and build web
+      - name: Build web and run Playwright against the production server
         working-directory: apps/web
         run: |
           set -a; . ../../supabase.env; set +a
-          export NEXT_PUBLIC_SUPABASE_URL="$API_URL" NEXT_PUBLIC_SUPABASE_ANON_KEY="$ANON_KEY" SUPABASE_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY"
+          # Newer Supabase CLIs name the keys PUBLISHABLE_KEY / SECRET_KEY.
+          export NEXT_PUBLIC_SUPABASE_URL="${API_URL:?API_URL missing from supabase status}"
+          export NEXT_PUBLIC_SUPABASE_ANON_KEY="${ANON_KEY:-${PUBLISHABLE_KEY:?no anon/publishable key}}"
+          export SUPABASE_SERVICE_ROLE_KEY="${SERVICE_ROLE_KEY:-${SECRET_KEY:?no service_role/secret key}}"
           npm ci
           npx playwright install --with-deps chromium
           npm run build
-          npx playwright test
+          PORT=3000 npm run start > next-server.log 2>&1 &
+          timeout 90 bash -c 'until curl -sf -o /dev/null http://localhost:3000/; do sleep 2; done'
+          E2E_BASE_URL=http://localhost:3000 npx playwright test --reporter=list,github
         env:
+          APP_BASE_URL: http://localhost:3000
           CHAT_SERVICE_URL: http://127.0.0.1:8080
           CHAT_SERVICE_SHARED_SECRET: ci-dummy-secret
           UNSUBSCRIBE_SIGNING_SECRET: ci-dummy-secret
+          ADMIN_EMAILS: founder@example.com
+          BETA_MAX_USERS: '1000'
+          DATA_LICENSE_CONFIRMED: 'false'
+          NEXT_PUBLIC_PERSONALIZATION_MODE: format_only
+          NEXT_PUBLIC_SMS_ENABLED: 'false'
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-report
-          path: apps/web/playwright-report
+          name: e2e-debug
+          path: |
+            apps/web/playwright-report
+            apps/web/test-results
+            apps/web/next-server.log
