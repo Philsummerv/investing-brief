@@ -1,0 +1,66 @@
+# Epic 2: Accounts, holdings & onboarding
+
+> Sharded by the PO ("Sarah") on 2026-09-16 from `docs/prd.md` v0.2. **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
+> Precedence: product-owner decisions (PRD §1.3) > adopted overrides O1–O6 (PRD §1.3.1) > `docs/CONTRACTS.md` > PRD > architecture > plan.
+
+## Sharding notes (PO)
+- **Covers:** FR1–FR10, NFR1, NFR3, NFR6, NFR12, NFR23, NFR24.
+- **Overrides in force:** **O2** (invite link tokens), **O3** (no shares or weight in `format_only`), **O6** (delivery times), plus D6, D9, D10, D15.
+- **Depends on:** E1 (migrations applied, including the `auth.users` invite trigger). The first invite comes from SQL (`docs/architecture.md` §11.6; founder confirmation A1 pending).
+  - **Story 2.1 must land before any E2E signup test can pass**, because the trigger rejects signups without a token.
+- **Suggested order:** 2.1 → 2.2 → 2.3 → 2.4 → 2.7 → 2.5 → 2.6. Make the compliance hotfix from `docs/front-end-spec.md` §13.2 (G1–G5, G9, G11, G12, G33) the first story of this epic, or run it alongside 2.1.
+- **Load for dev:**
+  - `docs/front-end-spec.md` §2, §3.1–3.3, §3.7, §3.9, §4.1–4.4, §4.7, §4.11, §5, §7, §11.2, §11.6, and §12 gaps G2–G10, G14, G15, G19–G24, G26–G29, G33, G34.
+  - CONTRACTS §questionnaire, §personalization-mode, §beta-access, §deletion.
+  - `docs/architecture.md` §5.1 and §16 rows 6, 8, 9, 16.
+- **Open founder or counsel items:** A1 (first invite via SQL); A4/A5 (retention on deletion; Story 2.5 AC3 uses the defaults).
+
+### E2: Accounts, holdings & onboarding
+**Goal:** an invited user can create an account, accept terms, enter holdings, and set format preferences in ≤ 5 minutes, and can manage or delete everything later.
+
+**Story 2.1: Invite-gated signup, login & clickwrap consent**
+As an invited beta user, I want to create an account and accept the terms so that I can start onboarding.
+1. Signup reads `?invite=<token>`, pre-checks it server-side with friendly errors (`not_found`, `expired`, `revoked`, `used`, `email_mismatch`, beta full), and passes it as `invite_token` in `signUp` metadata. It fails without a valid token (the DB trigger is the backstop) and blocks when accounts ≥ `BETA_MAX_USERS` (FR2, O2). The E2E test creates an invite first.
+2. Email verification is required. Login, logout, and password reset work.
+3. Terms and Disclaimer checkboxes are required, and two `consents` rows are written with the exact text, version, IP, and UA (FR3).
+4. After verification, the user is routed to onboarding until `onboarding_done`.
+
+**Story 2.2: Holdings editor with autocomplete**
+As a user, I want to add my holdings by ticker so that my brief covers what I own.
+1. Autocomplete searches symbol and name over active securities (≤ 300 ms p95 on seed data).
+2. Users can add, edit, or remove a holding with an account type. Optional shares or weight % (0–100) render only in `goal_aware`; in `format_only` they are neither rendered nor accepted by the server action (O3, a test asserts this).
+3. Duplicates of (symbol, account_type) are prevented with a clear message.
+4. The page notes that coverage starts the next trading day (D10).
+
+**Story 2.3: CSV import from brokers**
+As a user with many positions, I want to import a broker CSV so that I don't type 30 tickers.
+1. Parses Fidelity, Schwab, Robinhood, and generic formats, with parser unit tests on sample files.
+2. The preview shows matched, unknown, and duplicate rows. Unknown symbols can be skipped.
+3. Import is a single transaction and merges on (symbol, account_type).
+4. The raw file is not stored, and no account numbers are persisted. In `format_only`, share quantities are not shown in the preview and not stored (O3).
+
+**Story 2.4: Mode-aware preferences questionnaire**
+As a user, I want to set my experience and brief format so that the brief suits me.
+1. In `format_only`, only format fields render. There are no goal, horizon, or risk questions (FR6).
+2. In `goal_aware`, the extra fields render and `risk_score` is computed client-side.
+3. Output validates against CONTRACTS §questionnaire with `version: 1`, is stored in `profiles.questionnaire`, and sets `onboarding_done`.
+4. Delivery time options are 07:00–21:00 local in quarter hours for email, and 08:00–20:45 when the channel includes SMS (D8, O6; TCPA margin), validated server-side as well. The timezone defaults from the browser if it is a US zone.
+
+**Story 2.5: Settings & account deletion**
+As a user, I want to change delivery and preferences, or delete my account, so that I stay in control.
+1. Users can edit channel (SMS "coming soon" when disabled, FR8), time, timezone, and questionnaire.
+2. An email subscription toggle resubscribes (with an `email_resubscribe` consent row) or links to the unsubscribe flow.
+3. "Delete account" requires typing a confirmation and performs D15. The user is signed out.
+
+**Story 2.6: Legal pages & footer**
+As a user or regulator, I want clear terms, privacy, disclaimer, and SMS terms so that the service's nature is unambiguous.
+1. `/legal/terms`, `/legal/privacy`, `/legal/disclaimer`, and `/legal/sms` are published with version dates, and the disclaimer text matches CONTRACTS.
+2. The SMS terms include the program description, frequency, "Msg & data rates may apply", STOP/HELP, and sample messages.
+3. The footer on all pages links to the legal pages, and there are no "advisor" or performance claims (NFR1).
+4. Pages are marked "draft pending counsel review" until the Launch Checklist item is signed.
+
+**Story 2.7: Dashboard**
+As a user, I want a home page showing my status so that I know what to expect tomorrow.
+1. It shows holdings count, the next delivery (local time, skipping weekends and holidays), and the latest brief link or unavailable state.
+2. The empty state before the first brief says "Your first brief arrives on the next trading day at HH:MM."
+3. It links to holdings, settings, archive, and chat.

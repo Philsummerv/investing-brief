@@ -1,0 +1,162 @@
+"""Stage 1: collect raw data for every unique symbol across holdings and watchlists."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable, Sequence
+from datetime import UTC, date, datetime, timedelta
+
+import httpx
+
+from research.calendar_utils import collection_window_start, previous_trading_day
+from research.collect.edgar import EdgarClient
+from research.collect.http import CollectorError
+from research.collect.market_data import MarketDataProvider, build_provider
+from research.config import Settings
+from research.db import Storage
+from research.models import RawTickerData, Security
+
+log = logging.getLogger(__name__)
+
+FUND_TYPES = frozenset({"etf", "mutual_fund"})
+
+
+def unique_symbols(storage: Storage, user_ids: Sequence[str]) -> list[str]:
+    symbols = {h.symbol.upper() for h in storage.list_holdings(user_ids)}
+    symbols |= {w.symbol.upper() for w in storage.list_watchlist(user_ids)}
+    return sorted(symbols)
+
+
+async def _capture[T](label: str, errors: list[str], coro: Awaitable[T], default: T) -> T:
+    try:
+        return await coro
+    except CollectorError as exc:
+        errors.append(f"{label}: {exc}")
+    except Exception as exc:  # a single source must never sink the symbol
+        log.exception("%s collector crashed", label)
+        errors.append(f"{label}: {exc.__class__.__name__}")
+    return default
+
+
+async def collect_symbol(
+    symbol: str,
+    security: Security | None,
+    run_date: date,
+    *,
+    market: MarketDataProvider,
+    edgar: EdgarClient,
+    max_news: int = 8,
+) -> RawTickerData:
+    errors: list[str] = []
+    since = collection_window_start(run_date)
+    news_start = previous_trading_day(run_date)
+    sec_type = security.type if security else "stock"
+
+    async def filings():
+        cik = await edgar.cik_for(symbol, security.cik if security else None)
+        if cik is None:
+            if sec_type in FUND_TYPES:
+                return []
+            raise CollectorError("CIK not found")
+        return await edgar.recent_filings(cik, since)
+
+    quote, news, filing_list, earnings, dividends = await asyncio.gather(
+        _capture("quote", errors, market.quote(symbol), None),
+        _capture(
+            "news",
+            errors,
+            market.company_news(symbol, news_start, run_date, published_after=since, limit=max_news),
+            [],
+        ),
+        _capture("filings", errors, filings(), []),
+        _capture(
+            "earnings", errors, market.next_earnings(symbol, run_date, run_date + timedelta(days=14)), None
+        ),
+        _capture(
+            "dividends",
+            errors,
+            market.dividends(symbol, run_date - timedelta(days=7), run_date + timedelta(days=30)),
+            [],
+        ),
+    )
+    return RawTickerData(
+        symbol=symbol,
+        name=security.name if security else symbol,
+        type=sec_type,
+        quote=quote,
+        news=news,
+        filings=filing_list,
+        earnings=earnings,
+        dividends=dividends,
+        errors=errors,
+    )
+
+
+async def collect(
+    storage: Storage,
+    settings: Settings,
+    run_date: date,
+    symbols: Sequence[str],
+    *,
+    http: httpx.AsyncClient | None = None,
+    market: MarketDataProvider | None = None,
+    deadline: datetime | None = None,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> dict[str, RawTickerData]:
+    """At `deadline`, unfinished symbols are canceled and stored with errors ["collect: deadline"]."""
+    owns_http = http is None
+    http = http or httpx.AsyncClient(timeout=settings.http_timeout_seconds, follow_redirects=True)
+    try:
+        market = market or build_provider(settings, http)
+        edgar = EdgarClient(
+            http,
+            settings.sec_user_agent,
+            min_interval=settings.sec_min_interval_seconds,
+            attempts=settings.http_attempts,
+        )
+        securities = storage.get_securities(symbols)
+        sem = asyncio.Semaphore(settings.collector_concurrency)
+
+        async def one(symbol: str) -> RawTickerData:
+            async with sem:
+                data = await collect_symbol(
+                    symbol,
+                    securities.get(symbol),
+                    run_date,
+                    market=market,
+                    edgar=edgar,
+                    max_news=settings.max_news_per_symbol,
+                )
+            storage.upsert_raw_ticker_data(run_date, data)
+            if data.errors:
+                log.warning("collect %s partial: %s", symbol, "; ".join(data.errors))
+            return data
+
+        tasks = {asyncio.create_task(one(s)): s for s in symbols}
+        timeout = None if deadline is None else max(0.0, (deadline - clock()).total_seconds())
+        done, pending = await asyncio.wait(tasks, timeout=timeout) if tasks else (set(), set())
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        results = {r.symbol: r for r in (t.result() for t in done if not t.cancelled() and not t.exception())}
+        for task in done:
+            if not task.cancelled() and task.exception():
+                log.error("collect %s crashed: %r", tasks[task], task.exception())
+        for symbol in symbols:
+            if symbol not in results:
+                security = securities.get(symbol)
+                data = RawTickerData(
+                    symbol=symbol,
+                    name=security.name if security else symbol,
+                    type=security.type if security else "stock",
+                    errors=["collect: deadline" if deadline is not None else "collect: failed"],
+                )
+                storage.upsert_raw_ticker_data(run_date, data)
+                results[symbol] = data
+        if pending:
+            log.warning("collect: deadline %s reached; %d symbols not collected", deadline, len(pending))
+        return results
+    finally:
+        if owns_http:
+            await http.aclose()

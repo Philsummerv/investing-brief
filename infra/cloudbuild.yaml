@@ -1,0 +1,37 @@
+# Builds and pushes both backend images. Invoked by infra/deploy.sh (step "build"):
+#   gcloud builds submit . --config infra/cloudbuild.yaml --ignore-file infra/.gcloudignore \
+#     --substitutions _REGION=us-east1,_REPO=investing-brief,_TAG=20260916-120000
+substitutions:
+  _REGION: us-east1
+  _REPO: investing-brief
+  _TAG: latest
+
+steps:
+  - id: build-chat
+    name: gcr.io/cloud-builders/docker
+    waitFor: ["-"]
+    args:
+      - build
+      - --tag=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/chat:${_TAG}
+      - --tag=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/chat:latest
+      - services/chat
+
+  - id: build-research
+    name: gcr.io/cloud-builders/docker
+    waitFor: ["-"]
+    args:
+      - build
+      - --tag=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/research:${_TAG}
+      - --tag=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/research:latest
+      - services/research
+
+images:
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/chat:${_TAG}
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/chat:latest
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/research:${_TAG}
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/research:latest
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+timeout: 1200s

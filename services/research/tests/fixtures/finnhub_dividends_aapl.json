@@ -1,0 +1,13 @@
+[
+  {
+    "symbol": "AAPL",
+    "date": "2026-08-10",
+    "amount": 0.26,
+    "adjustedAmount": 0.26,
+    "payDate": "2026-08-14",
+    "recordDate": "2026-08-11",
+    "declarationDate": "2026-07-30",
+    "currency": "USD",
+    "freq": "Quarterly"
+  }
+]

@@ -1,0 +1,186 @@
+"""Stage 3: one market overview per day (index moves, economic calendar, Fed, big headlines)."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable
+from datetime import UTC, date, datetime, timedelta
+
+import httpx
+from pydantic import ValidationError
+
+from research.agents.claude_client import LLMClient, LLMError, LLMRequest, output_schema, web_search_tool
+from research.agents.digest_utils import clean_sources, dumps, remap_ids
+from research.collect.http import CollectorError
+from research.collect.market_data import MarketDataProvider, build_provider
+from research.config import INDEX_PROXIES, Settings
+from research.db import Storage
+from research.models import IndexMove, MarketDigest
+from research.policy import ADVICE_POLICY
+
+log = logging.getLogger(__name__)
+
+RESEARCH_SYSTEM = f"""\
+You are the markets editor for Investing Brief, an educational morning news service for US retail \
+investors. Each request gives you a date and the latest index ETF quotes we collected.
+
+Build a short pre-market picture for that date:
+- How US stock index futures are trading this morning, if reported.
+- Economic releases scheduled for today with their times in ET (for example CPI, jobs report, \
+retail sales, jobless claims), and any Federal Reserve meetings, minutes, or scheduled speeches.
+- The two to four biggest overnight or pre-market stories that affect the broad market (not single \
+stocks unless they move the whole market).
+
+Use web search, preferring official sources (federalreserve.gov, bls.gov, bea.gov) for the calendar \
+and established newswires for headlines. Stop once you have enough. Keep facts and interpretation \
+separate, never state a forecast as fact, and never recommend any action.
+
+Output plain-text notes with the exact source URL for each claim:
+HEADLINE, SUMMARY (2-4 sentences), INDICES (name and % change), CALENDAR (time ET and event), THEMES.
+
+Content policy:
+{ADVICE_POLICY}
+"""
+
+STRUCTURE_SYSTEM = """\
+You convert market research notes into Investing Brief's market digest JSON. The response format is \
+enforced by a schema; fill it faithfully.
+
+Rules:
+- Use only facts in the notes. Do not add claims.
+- `headline`: one neutral line. `summary`: 2-4 plain sentences.
+- `indices`: use the provided quotes and any futures moves in the notes; `change_pct` is a number \
+such as -0.4.
+- `calendar`: today's scheduled events with `time` like "08:30 ET" (or "" if unknown).
+- `themes`: at most 4, each citing at least one source id.
+- `sources`: every cited URL, numbered from 0. Only URLs that appear in the notes. Never invent a URL.
+- No recommendations, price targets, or predictions stated as fact.
+"""
+
+
+async def index_quotes(
+    settings: Settings, http: httpx.AsyncClient | None = None, market: MarketDataProvider | None = None
+) -> list[IndexMove]:
+    owns = http is None
+    http = http or httpx.AsyncClient(timeout=settings.http_timeout_seconds)
+    try:
+        market = market or build_provider(settings, http)
+
+        async def one(symbol: str, name: str) -> IndexMove | None:
+            try:
+                q = await market.quote(symbol)
+            except CollectorError as exc:
+                log.warning("macro: %s quote failed: %s", symbol, exc)
+                return None
+            return IndexMove(name=name, change_pct=q.change_pct) if q else None
+
+        moves = await asyncio.gather(*(one(s, n) for s, n in INDEX_PROXIES.items()))
+        return [m for m in moves if m]
+    finally:
+        if owns:
+            await http.aclose()
+
+
+def fallback_market_digest(indices: list[IndexMove]) -> MarketDigest:
+    if indices:
+        moves = ", ".join(f"{m.name} {m.change_pct:+.1f}%" for m in indices)
+        summary = f"Latest session moves for major index funds: {moves}."
+    else:
+        summary = "A market overview is not available this morning."
+    return MarketDigest(
+        headline="Market overview", summary=summary, indices=indices, calendar=[], themes=[], sources=[]
+    )
+
+
+def finalize_market_digest(digest: MarketDigest, known_urls: set[str], settings: Settings) -> MarketDigest:
+    sources, remap = clean_sources(
+        digest.sources, known_urls=known_urls, allowed_domains=settings.reputable_domains
+    )
+    themes = [
+        t.model_copy(update={"source_ids": ids})
+        for t in digest.themes
+        if (ids := remap_ids(t.source_ids, remap))
+    ]
+    return digest.model_copy(update={"sources": sources, "themes": themes})
+
+
+async def run_macro(
+    storage: Storage,
+    llm: LLMClient,
+    settings: Settings,
+    run_date: date,
+    *,
+    force: bool = False,
+    http: httpx.AsyncClient | None = None,
+    market: MarketDataProvider | None = None,
+    deadline: datetime | None = None,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> MarketDigest:
+    """Same deadline rule as the analysts: no model call after deadline - margin, cancel at the deadline,
+    and fall back to the index-quote digest."""
+    existing = storage.get_market_digest(run_date)
+    if existing and existing.model and existing.model != "fallback" and not force:
+        return existing.digest
+
+    indices = await index_quotes(settings, http, market)
+    if deadline is not None:
+        cutoff = deadline - timedelta(minutes=settings.batch_fallback_margin_minutes)
+        if clock() >= cutoff:
+            log.warning("macro: past dispatch cutoff %s; using fallback digest", cutoff)
+            digest = fallback_market_digest(indices)
+            storage.upsert_market_digest(run_date, digest, model="fallback")
+            return digest
+        try:
+            digest, model = await asyncio.wait_for(
+                _macro_with_model(llm, settings, run_date, indices),
+                timeout=max(0.0, (deadline - clock()).total_seconds()),
+            )
+        except TimeoutError:
+            log.warning("macro: canceled at deadline %s; using fallback digest", deadline)
+            digest, model = fallback_market_digest(indices), "fallback"
+    else:
+        digest, model = await _macro_with_model(llm, settings, run_date, indices)
+    storage.upsert_market_digest(run_date, digest, model=model)
+    return digest
+
+
+async def _macro_with_model(
+    llm: LLMClient, settings: Settings, run_date: date, indices: list[IndexMove]
+) -> tuple[MarketDigest, str]:
+    quotes = [m.model_dump() for m in indices]
+    try:
+        research = await llm.complete(
+            LLMRequest(
+                model=settings.model_macro,
+                system=RESEARCH_SYSTEM,
+                user=f"Date: {run_date.isoformat()} ({run_date.strftime('%A')})\n\nIndex ETF quotes:\n{dumps(quotes)}",
+                max_tokens=settings.max_tokens_research,
+                effort=settings.effort_research,
+                tools=[web_search_tool(settings.macro_web_search_max_uses, settings.reputable_domains)],
+            ),
+            tag="macro:research",
+        )
+        structured = await llm.complete(
+            LLMRequest(
+                model=settings.model_macro,
+                system=STRUCTURE_SYSTEM,
+                user=(
+                    f"Date: {run_date.isoformat()}\n\n<index_quotes>\n{dumps(quotes)}\n</index_quotes>\n\n"
+                    f"<research_notes>\n{research.text}\n</research_notes>\n\n"
+                    "<urls_seen_during_research>\n"
+                    + "\n".join(research.source_urls)
+                    + "\n</urls_seen_during_research>"
+                ),
+                max_tokens=settings.max_tokens_structure,
+                effort=settings.effort_structure,
+                output_schema=output_schema(MarketDigest),
+            ),
+            tag="macro:structure",
+        )
+        digest = finalize_market_digest(structured.parse(MarketDigest), set(research.source_urls), settings)
+        model: str = structured.model
+    except (LLMError, ValidationError) as exc:
+        log.error("macro failed, using fallback digest: %s", exc)
+        digest, model = fallback_market_digest(indices), "fallback"
+    return digest, model

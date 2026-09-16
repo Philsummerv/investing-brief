@@ -1,0 +1,332 @@
+"""CLI entry point: python -m research.run --stage all --date today [--dry-run]."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import sys
+from collections.abc import Callable, Sequence
+from datetime import date, datetime
+from pathlib import Path
+
+import httpx
+from pydantic import SecretStr
+
+from research.agents.claude_client import LazyClaudeClient, LLMClient
+from research.agents.composer import build_context, compose
+from research.agents.macro import run_macro
+from research.agents.reviewer import review
+from research.agents.ticker_analyst import DEADLINE_MODEL_TAG, analyze
+from research.calendar_utils import is_trading_day, market_today, stage_deadline
+from research.collect.collector import collect, unique_symbols
+from research.collect.market_data import build_provider
+from research.config import Settings, get_settings
+from research.db import InMemoryStorage, PostgresStorage, Storage
+from research.deliver.deliverer import HttpSenders, deliver
+from research.deliver.render import render_brief
+from research.models import Brief, Profile
+from research.pipeline_runs import StageRun, record_skipped, utc_now
+
+log = logging.getLogger("research.run")
+
+STAGES = ("collect", "analyze", "macro", "compose", "review", "deliver")
+
+
+def parse_stages(value: str) -> tuple[str, ...]:
+    requested = {s.strip() for s in value.split(",") if s.strip()}
+    if "all" in requested:
+        return STAGES
+    unknown = requested - set(STAGES)
+    if unknown or not requested:
+        raise argparse.ArgumentTypeError(
+            f"unknown stage(s) {sorted(unknown)}; choose from {', '.join(STAGES)}, all"
+        )
+    return tuple(s for s in STAGES if s in requested)
+
+
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="python -m research.run",
+        description="Investing Brief morning pipeline. Each stage reads and writes Postgres and can be rerun alone.",
+    )
+    parser.add_argument(
+        "--stage",
+        type=parse_stages,
+        default=STAGES,
+        help=f"comma-separated stages to run in pipeline order: {','.join(STAGES)} or all (default: all)",
+    )
+    parser.add_argument(
+        "--date", default="today", help="run date YYYY-MM-DD, or 'today' in US/Eastern (default)"
+    )
+    parser.add_argument(
+        "--user", action="append", dest="users", metavar="USER_ID", help="limit to a user (repeatable)"
+    )
+    parser.add_argument(
+        "--symbols", help="comma-separated symbols to collect/analyze instead of all held symbols"
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="work on an in-memory copy, write out/<user>/brief.html, brief.txt, sms.txt, digests.json; send nothing",
+    )
+    parser.add_argument(
+        "--fixtures", type=Path, help="load an InMemoryStorage from this JSON file instead of Postgres"
+    )
+    parser.add_argument(
+        "--no-batch", action="store_true", help="call the Messages API directly instead of Batches"
+    )
+    parser.add_argument(
+        "--force", action="store_true", help="redo work that already exists and run on market holidays"
+    )
+    parser.add_argument(
+        "--ignore-deadlines",
+        action="store_true",
+        help="don't enforce DEADLINE_*_ET (manual reruns). Implied by --dry-run and --no-batch",
+    )
+    parser.add_argument(
+        "--out", type=Path, default=Path("out"), help="dry-run output directory (default: out)"
+    )
+    parser.add_argument("-v", "--verbose", action="store_true", help="debug logging")
+    return parser.parse_args(argv)
+
+
+def resolve_date(value: str) -> date:
+    return market_today() if value == "today" else date.fromisoformat(value)
+
+
+def open_storage(args: argparse.Namespace, settings: Settings, run_date: date) -> Storage:
+    if args.fixtures:
+        return InMemoryStorage.from_fixture(args.fixtures)
+    if not settings.database_url:
+        raise SystemExit("DATABASE_URL is not set (or pass --fixtures)")
+    pg = PostgresStorage(settings.database_url)
+    if not args.dry_run:
+        return pg
+    try:
+        return InMemoryStorage.snapshot_from(pg, run_date, args.users)
+    finally:
+        pg.close()
+
+
+def write_dry_run_outputs(
+    storage: Storage, settings: Settings, run_date: date, profiles: Sequence[Profile], out: Path
+) -> None:
+    for profile in profiles:
+        record = storage.get_brief(profile.user_id, run_date)
+        if record is None:
+            log.info("dry-run: no brief for %s", profile.user_id)
+            continue
+        ctx = build_context(storage, profile, run_date, mode=settings.personalization_mode)
+        rendered = render_brief(Brief.model_validate(record.items), profile, run_date, settings)
+        folder = out / profile.user_id
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "brief.html").write_text(rendered.html, encoding="utf-8")
+        (folder / "brief.txt").write_text(rendered.text, encoding="utf-8")
+        (folder / "sms.txt").write_text(rendered.sms, encoding="utf-8")
+        symbols = [w.symbol for w in ctx.weights] if ctx else []
+        digests = {
+            "date": run_date.isoformat(),
+            "review_status": record.review_status,
+            "status": record.status,
+            "review_notes": record.review_notes,
+            "weights": {w.symbol: w.weight_pct for w in ctx.weights} if ctx else {},
+            "ticker_digests": {
+                s: d.digest.model_dump(mode="json")
+                for s, d in storage.get_ticker_digests(run_date, symbols).items()
+            },
+            "market_digest": ctx.market.model_dump(mode="json") if ctx and ctx.market else None,
+        }
+        (folder / "digests.json").write_text(json.dumps(digests, indent=2), encoding="utf-8")
+        log.info("dry-run: wrote %s (review_status=%s)", folder, record.review_status)
+
+
+def stage_deadlines(settings: Settings, run_date: date) -> dict[str, datetime]:
+    """docs/CONTRACTS.md#pipeline-schedule. Macro shares the analyze deadline; deliver has none."""
+    return {
+        "collect": stage_deadline(run_date, settings.deadline_collect_et),
+        "analyze": stage_deadline(run_date, settings.deadline_analyze_et),
+        "macro": stage_deadline(run_date, settings.deadline_analyze_et),
+        "compose": stage_deadline(run_date, settings.deadline_compose_et),
+        "review": stage_deadline(run_date, settings.deadline_review_et),
+    }
+
+
+def _compose_counts(
+    storage: Storage, run_date: date, profiles: Sequence[Profile]
+) -> tuple[dict[str, int], bool]:
+    records = storage.list_briefs(dates=[run_date], user_ids=[p.user_id for p in profiles])
+    failed = [r for r in records if r.status == "failed"]
+    missed = any((r.review_notes or {}).get("compose_failure") == "deadline_missed" for r in failed)
+    composed = sum(1 for r in records if r.status != "failed")
+    return {"users": len(profiles), "composed": composed, "failed": len(failed)}, missed
+
+
+def _analyze_counts(storage: Storage, run_date: date, symbols: Sequence[str]) -> tuple[dict[str, int], bool]:
+    digests = storage.get_ticker_digests(run_date, symbols)
+    models = [d.model for d in digests.values()]
+    counts = {
+        "symbols": len(symbols),
+        "quiet": sum(1 for m in models if m is None),
+        "analyzed": sum(1 for m in models if m and not m.startswith("fallback")),
+        "degraded": sum(1 for m in models if m and m.startswith("fallback")),
+        "failed": len(symbols) - len(digests),
+    }
+    return counts, any(m == DEADLINE_MODEL_TAG for m in models)
+
+
+async def run_pipeline(
+    args: argparse.Namespace,
+    settings: Settings,
+    storage: Storage,
+    llm: LLMClient,
+    *,
+    http: httpx.AsyncClient | None = None,
+    now: datetime | None = None,
+    clock: Callable[[], datetime] = utc_now,
+) -> int:
+    run_date = resolve_date(args.date)
+    stages: tuple[str, ...] = args.stage
+
+    if not settings.pipeline_enabled:
+        log.warning("PIPELINE_ENABLED=false; skipping %s", ",".join(stages))
+        for stage in stages:
+            record_skipped(storage, run_date, stage, "PIPELINE_ENABLED=false", clock=clock)
+        return 0
+
+    research_stages = [s for s in stages if s != "deliver"]
+    if research_stages and not is_trading_day(run_date) and not args.force:
+        log.info("market closed on %s; skipping %s", run_date, ",".join(research_stages))
+        for stage in research_stages:
+            record_skipped(storage, run_date, stage, "market closed", clock=clock)
+        research_stages = []
+
+    enforce_deadlines = not (args.ignore_deadlines or args.dry_run or args.no_batch)
+    deadlines = stage_deadlines(settings, run_date) if enforce_deadlines else {}
+    use_batch = not args.no_batch
+    profiles = storage.list_profiles(args.users)
+    symbols = (
+        sorted({s.strip().upper() for s in args.symbols.split(",") if s.strip()})
+        if args.symbols
+        else unique_symbols(storage, [p.user_id for p in profiles])
+    )
+    log.info(
+        "run date=%s stages=%s users=%d symbols=%d dry_run=%s deadlines=%s",
+        run_date, ",".join(stages), len(profiles), len(symbols), args.dry_run, enforce_deadlines,
+    )  # fmt: skip
+
+    owns_http = http is None
+    http = http or httpx.AsyncClient(timeout=settings.http_timeout_seconds, follow_redirects=True)
+    market = build_provider(settings, http)
+    exit_code = 0
+    try:
+        if "collect" in research_stages:
+            with StageRun(
+                storage, run_date, "collect", deadline=deadlines.get("collect"), clock=clock
+            ) as run:
+                results = await collect(
+                    storage, settings, run_date, symbols, http=http, market=market,
+                    deadline=deadlines.get("collect"), clock=clock,
+                )  # fmt: skip
+                missed = sum(1 for r in results.values() if "collect: deadline" in r.errors)
+                run.counts = {"symbols": len(symbols), "collected": len(results) - missed, "failed": missed}
+                run.partial, run.deadline_missed = missed > 0, missed > 0
+        if "analyze" in research_stages:
+            with StageRun(
+                storage, run_date, "analyze", deadline=deadlines.get("analyze"), clock=clock
+            ) as run:
+                await analyze(
+                    storage, llm, settings, run_date, symbols, force=args.force,
+                    deadline=deadlines.get("analyze"), clock=clock,
+                )  # fmt: skip
+                run.counts, run.deadline_missed = _analyze_counts(storage, run_date, symbols)
+                run.partial = run.counts["degraded"] > 0 or run.counts["failed"] > 0
+        if "macro" in research_stages:
+            with StageRun(storage, run_date, "macro", deadline=deadlines.get("macro"), clock=clock) as run:
+                await run_macro(
+                    storage, llm, settings, run_date, force=args.force, http=http, market=market,
+                    deadline=deadlines.get("macro"), clock=clock,
+                )  # fmt: skip
+                stored = storage.get_market_digest(run_date)
+                degraded = stored is None or stored.model == "fallback"
+                run.counts = {"degraded": 1} if degraded else {"analyzed": 1}
+                run.partial = degraded
+        if "compose" in research_stages:
+            with StageRun(
+                storage, run_date, "compose", deadline=deadlines.get("compose"), clock=clock
+            ) as run:
+                await compose(
+                    storage, llm, settings, run_date, profiles, use_batch=use_batch, force=args.force,
+                    deadline=deadlines.get("compose"),
+                )  # fmt: skip
+                run.counts, run.deadline_missed = _compose_counts(storage, run_date, profiles)
+                run.partial = run.counts["failed"] > 0
+        if "review" in research_stages:
+            with StageRun(storage, run_date, "review", deadline=deadlines.get("review"), clock=clock) as run:
+                statuses = await review(
+                    storage, llm, settings, run_date, profiles, use_batch=use_batch, force=args.force,
+                    deadline=deadlines.get("review"),
+                )  # fmt: skip
+                values = list(statuses.values())
+                run.counts = {
+                    "users": len(profiles),
+                    "passed": values.count("passed"),
+                    "rewritten": values.count("rewritten"),
+                    "flagged": values.count("flagged"),
+                    "unreviewed": values.count("pending"),
+                }
+                pending = storage.list_briefs(
+                    dates=[run_date], review_statuses=["pending"], statuses=["draft"]
+                )
+                run.deadline_missed = any("deadline" in json.dumps(r.review_notes or {}) for r in pending)
+                run.partial = run.counts["unreviewed"] > 0
+        if "deliver" in stages:
+            with StageRun(storage, run_date, "deliver", deadline=None, clock=clock) as run:
+                if args.dry_run:
+                    write_dry_run_outputs(storage, settings, run_date, profiles, args.out)
+                else:
+                    report = await deliver(
+                        storage, settings, profiles, now=now or clock(), senders=HttpSenders(http, settings)
+                    )
+                    run.counts = {
+                        "sent": len(report.sent),
+                        "skipped": len(report.skipped),
+                        "delivery_failed": len(report.failed),
+                    }
+                    run.partial = bool(report.failed)
+                    exit_code = 1 if report.failed else 0
+    finally:
+        if owns_http:
+            await http.aclose()
+    return exit_code
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = parse_args(argv)
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    settings = get_settings()
+    if args.dry_run and not settings.unsubscribe_signing_secret:
+        settings = settings.model_copy(update={"unsubscribe_signing_secret": SecretStr("dry-run-secret")})
+    if (
+        not args.dry_run
+        and {"review", "deliver"} & set(args.stage)
+        and not settings.unsubscribe_signing_secret
+    ):
+        raise SystemExit("UNSUBSCRIBE_SIGNING_SECRET is required to render emails")
+    run_date = resolve_date(args.date)
+    storage = open_storage(args, settings, run_date)
+    try:
+        return asyncio.run(run_pipeline(args, settings, storage, LazyClaudeClient(settings)))
+    finally:
+        close = getattr(storage, "close", None)
+        if close:
+            close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

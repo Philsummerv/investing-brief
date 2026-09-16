@@ -1,0 +1,165 @@
+"""SEC EDGAR: ticker -> CIK map and recent filings from the submissions API."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Collection
+from datetime import datetime
+from typing import Any
+
+import httpx
+
+from research.calendar_utils import MARKET_TZ
+from research.collect.http import CollectorError, RateLimiter, get_json
+from research.config import MATERIAL_FORMS
+from research.models import Filing
+
+COMPANY_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
+SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik}.json"
+ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{accession}/{document}"
+
+FORM_DESCRIPTIONS = {
+    "8-K": "Current report",
+    "10-Q": "Quarterly report",
+    "10-K": "Annual report",
+    "4": "Insider transaction (Form 4)",
+    "6-K": "Foreign issuer current report",
+    "20-F": "Foreign issuer annual report",
+    "DEF 14A": "Proxy statement",
+}
+
+EIGHT_K_ITEMS = {
+    "1.01": "Entry into a material agreement",
+    "1.02": "Termination of a material agreement",
+    "1.05": "Material cybersecurity incident",
+    "2.01": "Completion of acquisition or disposition",
+    "2.02": "Results of operations",
+    "2.05": "Exit or restructuring costs",
+    "2.06": "Material impairments",
+    "3.01": "Delisting notice",
+    "4.02": "Non-reliance on prior financial statements",
+    "5.02": "Officer or director change",
+    "5.07": "Shareholder vote results",
+    "7.01": "Regulation FD disclosure",
+    "8.01": "Other events",
+}
+
+
+def normalize_cik(value: str | int) -> str:
+    return str(int(str(value))).zfill(10)
+
+
+def _normalize_ticker(symbol: str) -> str:
+    return symbol.upper().replace(".", "-")
+
+
+def _describe(form: str, items: str, primary_desc: str) -> str:
+    base = form.removesuffix("/A")
+    if base == "8-K" and items:
+        codes = [code.strip() for code in items.split(",")]
+        labels = [EIGHT_K_ITEMS[code] for code in codes if code in EIGHT_K_ITEMS]
+        if labels:
+            return "; ".join(labels)
+    if base.startswith(("SC 13", "SCHEDULE 13")):
+        return "Beneficial ownership report (5%+ holder)"
+    return FORM_DESCRIPTIONS.get(base) or primary_desc or form
+
+
+def _accepted_at(raw: str, filing_date: str) -> datetime:
+    # The "Z" suffix is ignored and the wall-clock treated as US/Eastern. Whichever zone EDGAR really
+    # means, this can only shift a filing later, so boundary filings are re-included, never dropped.
+    if raw:
+        try:
+            naive = datetime.fromisoformat(raw.replace("Z", "")).replace(tzinfo=None)
+            return naive.replace(tzinfo=MARKET_TZ)
+        except ValueError:
+            pass
+    return datetime.fromisoformat(filing_date).replace(hour=23, minute=59, tzinfo=MARKET_TZ)
+
+
+def filter_filings(
+    submissions: dict[str, Any],
+    since: datetime,
+    forms: Collection[str] = MATERIAL_FORMS,
+    limit: int = 20,
+) -> list[Filing]:
+    """Filings accepted after `since` (tz-aware), newest first."""
+    recent = submissions.get("filings", {}).get("recent", {})
+    cik = normalize_cik(submissions.get("cik", 0))
+    n = len(recent.get("accessionNumber", []))
+
+    def col(name: str, i: int) -> str:
+        values = recent.get(name) or []
+        return str(values[i]) if i < len(values) and values[i] is not None else ""
+
+    out: list[tuple[datetime, Filing]] = []
+    for i in range(n):
+        form = col("form", i)
+        if form not in forms:
+            continue
+        filing_date = col("filingDate", i)
+        accepted = _accepted_at(col("acceptanceDateTime", i), filing_date)
+        if accepted <= since:
+            continue
+        accession = col("accessionNumber", i)
+        document = col("primaryDocument", i)
+        url = (
+            ARCHIVE_URL.format(cik=int(cik), accession=accession.replace("-", ""), document=document)
+            if accession and document
+            else f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={cik}"
+        )
+        out.append(
+            (
+                accepted,
+                Filing(
+                    form=form,
+                    filed_at=filing_date,
+                    description=_describe(form, col("items", i), col("primaryDocDescription", i)),
+                    url=url,
+                ),
+            )
+        )
+    out.sort(key=lambda pair: pair[0], reverse=True)
+    return [f for _, f in out[:limit]]
+
+
+class EdgarClient:
+    def __init__(
+        self, http: httpx.AsyncClient, user_agent: str, *, min_interval: float = 0.11, attempts: int = 3
+    ):
+        self._http = http
+        self._headers = {"User-Agent": user_agent, "Accept-Encoding": "gzip, deflate"}
+        self._limiter = RateLimiter(min_interval)
+        self._attempts = attempts
+        self._ticker_map: dict[str, str] | None = None
+        self._map_lock = asyncio.Lock()
+
+    async def _get(self, url: str) -> Any:
+        return await get_json(
+            self._http, url, headers=self._headers, attempts=self._attempts, limiter=self._limiter
+        )
+
+    async def ticker_map(self) -> dict[str, str]:
+        async with self._map_lock:
+            if self._ticker_map is None:
+                data = await self._get(COMPANY_TICKERS_URL)
+                rows = data.values() if isinstance(data, dict) else data
+                self._ticker_map = {
+                    _normalize_ticker(row["ticker"]): normalize_cik(row["cik_str"])
+                    for row in rows
+                    if row.get("ticker")
+                }
+            return self._ticker_map
+
+    async def cik_for(self, symbol: str, known_cik: str | None = None) -> str | None:
+        if known_cik:
+            return normalize_cik(known_cik)
+        return (await self.ticker_map()).get(_normalize_ticker(symbol))
+
+    async def recent_filings(
+        self, cik: str, since: datetime, forms: Collection[str] = MATERIAL_FORMS
+    ) -> list[Filing]:
+        data = await self._get(SUBMISSIONS_URL.format(cik=normalize_cik(cik)))
+        if not isinstance(data, dict):
+            raise CollectorError("unexpected submissions payload")
+        return filter_filings(data, since, forms)

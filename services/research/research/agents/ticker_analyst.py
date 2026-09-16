@@ -1,0 +1,348 @@
+"""Stage 2: one analyst per ticker turns raw data into a shared, cited digest.
+
+Two calls per ticker with news: a web-search research pass, then a structured-output pass. Web search
+results carry citations, and citations can't be combined with structured outputs in one request.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable, Sequence
+from datetime import UTC, date, datetime, timedelta
+
+from pydantic import ValidationError
+
+from research.agents.claude_client import LLMClient, LLMError, LLMRequest, output_schema, web_search_tool
+from research.agents.digest_utils import clean_sources, dumps, remap_ids
+from research.config import Settings
+from research.db import Storage
+from research.models import Development, RawTickerData, Source, TickerDigest, UpcomingEvent
+from research.policy import ADVICE_POLICY
+
+log = logging.getLogger(__name__)
+
+FALLBACK_MODEL_TAG = "fallback:raw-data"
+DEADLINE_MODEL_TAG = "fallback:deadline"
+
+RESEARCH_SYSTEM = f"""\
+You are an equity research analyst for Investing Brief, an educational news service for US retail \
+investors. Each request gives you one security and the raw data our collectors gathered since the \
+previous trading session: a quote, vendor news, SEC filings, the next earnings date, and dividends.
+
+Your job is to work out what actually changed for this security and why it may matter to a long-term \
+holder.
+
+How to work:
+- Start from the raw data. Use web search only to confirm, clarify, or add context to items in it \
+(for example, the substance of an 8-K, or why the stock moved), or to check for a major development \
+the vendor feed missed. Stop searching once the picture is clear.
+- Prefer primary sources (SEC filings, company press releases) and established newswires.
+- Separate facts from interpretation. Never present a forecast as fact.
+- Ignore stale stories (older than the previous trading session) unless they explain today's news.
+- Do not speculate about price direction and do not give price targets or recommendations.
+
+Output plain-text research notes, not JSON:
+1. PRICE: one line on the latest move and its likely cause if reported.
+2. DEVELOPMENTS: for each distinct development, the facts, why it may matter, a category \
+(earnings, filing, news, analyst, dividend, macro, other), and the exact source URL(s).
+3. UPCOMING: dated events (earnings, ex-dividend, shareholder votes) with dates as YYYY-MM-DD.
+4. MATERIALITY: a 0-5 score with a one-line justification, using this rubric:
+   0 nothing notable; 1 minor or routine (small insider sale, routine filing); 2 worth knowing \
+(modest news, move of 2-4% on reported news); 3 meaningful (earnings release, guidance update, \
+executive departure, notable analyst action); 4 major (guidance cut, large acquisition, regulatory \
+action, move over 8% on news); 5 thesis-level (merger agreement, fraud or restatement, bankruptcy risk).
+
+Content policy that applies to everything you write:
+{ADVICE_POLICY}
+"""
+
+STRUCTURE_SYSTEM = """\
+You convert an analyst's research notes into Investing Brief's ticker digest JSON. The response \
+format is enforced by a schema; your job is to fill it faithfully.
+
+Rules:
+- Use only facts present in the research notes or raw data. Do not add new claims.
+- `headline`: one neutral line (under 110 characters) summarizing what changed.
+- `materiality`: integer 0-5 taken from the notes.
+- `price_context`: one sentence on the latest move; empty string if there is no quote.
+- `developments`: at most 5, most important first. `what_happened` is factual; `why_it_matters` \
+explains relevance for a long-term holder without recommending any action. Every development \
+must cite at least one source by id.
+- `sources`: every URL you cite, numbered from 0, with a short title and the publisher name. Only \
+use URLs that appear in the notes or raw data. Never invent or shorten a URL.
+- `upcoming`: dated events only, dates as YYYY-MM-DD.
+- Never tell the reader to buy, sell, hold, trim, or add; no price targets; no guarantees.
+"""
+
+
+def needs_llm(
+    raw: RawTickerData, run_date: date, *, quiet_move_pct: float = 1.0, event_window_days: int = 7
+) -> bool:
+    """False only for the CONTRACTS quiet-ticker shortcut: no news, no filings, no earnings or dividend
+    event in the window, and |change_pct| below the threshold (or no quote). Mutual funds always qualify."""
+    if raw.type == "mutual_fund":
+        return False
+    if raw.news or raw.filings:
+        return True
+    start, end = run_date.isoformat(), (run_date + timedelta(days=event_window_days)).isoformat()
+    if raw.earnings and start <= raw.earnings.date <= end:
+        return True
+    if any(start <= d.ex_date <= end for d in raw.dividends):
+        return True
+    return raw.quote is not None and abs(raw.quote.change_pct) >= quiet_move_pct
+
+
+def price_context(raw: RawTickerData) -> str:
+    q = raw.quote
+    if q is None:
+        return ""
+    direction = "up" if q.change_pct > 0 else "down" if q.change_pct < 0 else "flat"
+    change = f" {abs(q.change_pct):.1f}%" if direction != "flat" else ""
+    return f"Last price ${q.price:,.2f}, {direction}{change} from the prior close of ${q.prev_close:,.2f}."
+
+
+def data_upcoming(raw: RawTickerData, run_date: date) -> list[UpcomingEvent]:
+    events: list[UpcomingEvent] = []
+    if raw.earnings and raw.earnings.date >= run_date.isoformat():
+        when = {"bmo": " before the open", "amc": " after the close"}.get(raw.earnings.time, "")
+        events.append(UpcomingEvent(date=raw.earnings.date, event=f"Earnings report{when}"))
+    for div in raw.dividends:
+        if div.ex_date >= run_date.isoformat():
+            events.append(
+                UpcomingEvent(date=div.ex_date, event=f"Ex-dividend date (${div.amount:.4g} per share)")
+            )
+    return sorted(events, key=lambda e: e.date)
+
+
+def quiet_digest(raw: RawTickerData, run_date: date) -> TickerDigest:
+    return TickerDigest(
+        symbol=raw.symbol,
+        headline="No notable news or filings since the last session",
+        materiality=0,
+        price_context=price_context(raw),
+        developments=[],
+        upcoming=data_upcoming(raw, run_date),
+        sources=[],
+    )
+
+
+def raw_data_digest(raw: RawTickerData, run_date: date) -> TickerDigest:
+    """Used when the model call fails: summarizes collector data without interpretation."""
+    sources: list[Source] = []
+    developments: list[Development] = []
+    for filing in raw.filings[:3]:
+        sources.append(
+            Source(id=len(sources), title=f"Form {filing.form}", url=filing.url, publisher="SEC EDGAR")
+        )
+        developments.append(
+            Development(
+                title=f"Filed Form {filing.form}",
+                what_happened=f"{filing.description} filed {filing.filed_at}.",
+                why_it_matters="An automated summary is unavailable; see the filing for details.",
+                category="filing",
+                source_ids=[len(sources) - 1],
+            )
+        )
+    for item in raw.news[: 5 - len(developments)]:
+        if not item.url:
+            continue
+        sources.append(Source(id=len(sources), title=item.headline, url=item.url, publisher=item.source))
+        developments.append(
+            Development(
+                title=item.headline,
+                what_happened=item.summary or item.headline,
+                why_it_matters="An automated summary is unavailable; see the source for details.",
+                category="news",
+                source_ids=[len(sources) - 1],
+            )
+        )
+    moved = raw.quote is not None and abs(raw.quote.change_pct) > 2
+    return TickerDigest(
+        symbol=raw.symbol,
+        headline=developments[0].title if developments else "Price move without reported news",
+        materiality=2 if moved else 1,
+        price_context=price_context(raw),
+        developments=developments,
+        upcoming=data_upcoming(raw, run_date),
+        sources=sources,
+    )
+
+
+def raw_urls(raw: RawTickerData) -> set[str]:
+    return {n.url for n in raw.news if n.url} | {f.url for f in raw.filings if f.url}
+
+
+def finalize_digest(
+    digest: TickerDigest,
+    raw: RawTickerData,
+    run_date: date,
+    *,
+    known_urls: set[str],
+    allowed_domains: Sequence[str],
+) -> TickerDigest:
+    sources, remap = clean_sources(digest.sources, known_urls=known_urls, allowed_domains=allowed_domains)
+    developments = []
+    for dev in digest.developments:
+        ids = remap_ids(dev.source_ids, remap)
+        if ids:
+            developments.append(dev.model_copy(update={"source_ids": ids}))
+        else:
+            log.info("%s: dropping uncited development %r", raw.symbol, dev.title)
+    upcoming = {(u.date, u.event): u for u in digest.upcoming if u.date >= run_date.isoformat()}
+    for event in data_upcoming(raw, run_date):
+        if not any(u.date == event.date for u in upcoming.values()):
+            upcoming[(event.date, event.event)] = event
+    return digest.model_copy(
+        update={
+            "symbol": raw.symbol,
+            "sources": sources,
+            "developments": developments,
+            "upcoming": sorted(upcoming.values(), key=lambda e: e.date),
+            "price_context": digest.price_context or price_context(raw),
+            "materiality": digest.materiality if developments or digest.materiality <= 1 else 1,
+        }
+    )
+
+
+def research_request(raw: RawTickerData, run_date: date, settings: Settings) -> LLMRequest:
+    user = (
+        f"Run date: {run_date.isoformat()}\n"
+        f"Security: {raw.symbol} ({raw.name}, {raw.type})\n\n"
+        f"Raw data:\n{dumps(raw.model_dump(mode='json'))}"
+    )
+    return LLMRequest(
+        model=settings.model_ticker_analyst,
+        system=RESEARCH_SYSTEM,
+        user=user,
+        max_tokens=settings.max_tokens_research,
+        effort=settings.effort_research,
+        tools=[web_search_tool(settings.analyst_web_search_max_uses, settings.reputable_domains)],
+    )
+
+
+def structure_request(
+    raw: RawTickerData, notes: str, urls: Sequence[str], run_date: date, settings: Settings
+) -> LLMRequest:
+    user = (
+        f"Run date: {run_date.isoformat()}\nSymbol: {raw.symbol}\n\n"
+        f"<raw_data>\n{dumps(raw.model_dump(mode='json'))}\n</raw_data>\n\n"
+        f"<research_notes>\n{notes}\n</research_notes>\n\n"
+        f"<urls_seen_during_research>\n" + "\n".join(urls) + "\n</urls_seen_during_research>"
+    )
+    return LLMRequest(
+        model=settings.model_ticker_analyst,
+        system=STRUCTURE_SYSTEM,
+        user=user,
+        max_tokens=settings.max_tokens_structure,
+        effort=settings.effort_structure,
+        output_schema=output_schema(TickerDigest),
+    )
+
+
+async def analyze_symbol(
+    raw: RawTickerData, run_date: date, llm: LLMClient, settings: Settings
+) -> tuple[TickerDigest, str | None, int | None, int | None]:
+    """Returns (digest, model, input_tokens, output_tokens)."""
+    if not needs_llm(
+        raw,
+        run_date,
+        quiet_move_pct=settings.quiet_move_pct,
+        event_window_days=settings.quiet_event_window_days,
+    ):
+        return quiet_digest(raw, run_date), None, None, None
+    try:
+        research = await llm.complete(
+            research_request(raw, run_date, settings), tag=f"analyst:{raw.symbol}:research"
+        )
+        structured = await llm.complete(
+            structure_request(raw, research.text, research.source_urls, run_date, settings),
+            tag=f"analyst:{raw.symbol}:structure",
+        )
+        digest = structured.parse(TickerDigest)
+    except (LLMError, ValidationError) as exc:
+        log.error("analyst %s failed, using raw-data digest: %s", raw.symbol, exc)
+        return raw_data_digest(raw, run_date), FALLBACK_MODEL_TAG, None, None
+    digest = finalize_digest(
+        digest,
+        raw,
+        run_date,
+        known_urls=raw_urls(raw) | set(research.source_urls),
+        allowed_domains=settings.reputable_domains,
+    )
+    return (
+        digest,
+        structured.model,
+        research.input_tokens + structured.input_tokens,
+        research.output_tokens + structured.output_tokens,
+    )
+
+
+async def analyze(
+    storage: Storage,
+    llm: LLMClient,
+    settings: Settings,
+    run_date: date,
+    symbols: Sequence[str],
+    *,
+    force: bool = False,
+    deadline: datetime | None = None,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> dict[str, TickerDigest]:
+    """With a deadline: no new analyst calls after deadline - BATCH_FALLBACK_MARGIN_MINUTES, and calls still
+    running at the deadline are canceled. Those tickers get the raw-data digest (model "fallback:deadline")."""
+    dispatch_cutoff = (
+        deadline - timedelta(minutes=settings.batch_fallback_margin_minutes) if deadline is not None else None
+    )
+    raw_by_symbol = storage.get_raw_ticker_data(run_date, symbols)
+    existing = storage.get_ticker_digests(run_date, symbols)
+    missing = sorted(set(symbols) - set(raw_by_symbol))
+    if missing:
+        log.warning("analyze: no raw data for %s (run collect first)", ", ".join(missing))
+
+    sem = asyncio.Semaphore(settings.analyst_concurrency)
+    out: dict[str, TickerDigest] = {}
+
+    async def one(raw: RawTickerData) -> None:
+        stored = existing.get(raw.symbol)
+        if stored and not force and stored.model and not stored.model.startswith("fallback"):
+            out[raw.symbol] = stored.digest
+            return
+        async with sem:
+            quiet = not needs_llm(
+                raw,
+                run_date,
+                quiet_move_pct=settings.quiet_move_pct,
+                event_window_days=settings.quiet_event_window_days,
+            )
+            if deadline is None or quiet:
+                digest, model, tokens_in, tokens_out = await analyze_symbol(raw, run_date, llm, settings)
+            elif dispatch_cutoff is not None and clock() >= dispatch_cutoff:
+                log.warning("analyst %s not dispatched: past cutoff %s", raw.symbol, dispatch_cutoff)
+                digest, model, tokens_in, tokens_out = (
+                    raw_data_digest(raw, run_date),
+                    DEADLINE_MODEL_TAG,
+                    None,
+                    None,
+                )
+            else:
+                remaining = max(0.0, (deadline - clock()).total_seconds())
+                try:
+                    digest, model, tokens_in, tokens_out = await asyncio.wait_for(
+                        analyze_symbol(raw, run_date, llm, settings), timeout=remaining
+                    )
+                except TimeoutError:
+                    log.warning("analyst %s canceled at deadline %s", raw.symbol, deadline)
+                    digest, model, tokens_in, tokens_out = (
+                        raw_data_digest(raw, run_date),
+                        DEADLINE_MODEL_TAG,
+                        None,
+                        None,
+                    )
+        storage.upsert_ticker_digest(
+            run_date, digest, model=model, input_tokens=tokens_in, output_tokens=tokens_out
+        )
+        out[raw.symbol] = digest
+
+    await asyncio.gather(*(one(raw_by_symbol[s]) for s in symbols if s in raw_by_symbol))
+    return out

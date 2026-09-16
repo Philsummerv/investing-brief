@@ -1,0 +1,46 @@
+"""Vendor-neutral market data interface. Collectors and agents depend only on this module."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import Protocol
+
+import httpx
+
+from research.config import Settings
+from research.models import Dividend, Earnings, NewsItem, Quote
+
+
+class MarketDataProvider(Protocol):
+    """Quotes, company news, earnings dates and dividends for one symbol.
+
+    Implementations raise `research.collect.http.CollectorError` for recoverable failures so the
+    collector can record them per source.
+    """
+
+    name: str
+
+    async def quote(self, symbol: str) -> Quote | None: ...
+
+    async def company_news(
+        self, symbol: str, start: date, end: date, *, published_after: datetime | None = None, limit: int = 8
+    ) -> list[NewsItem]: ...
+
+    async def next_earnings(self, symbol: str, start: date, end: date) -> Earnings | None: ...
+
+    async def dividends(self, symbol: str, start: date, end: date) -> list[Dividend]: ...
+
+
+def build_provider(settings: Settings, http: httpx.AsyncClient) -> MarketDataProvider:
+    """One provider per process run: its rate limiter is shared by collect and the macro index quotes."""
+    if settings.market_data_provider == "finnhub":
+        from research.collect.finnhub import FinnhubClient
+        from research.collect.http import RateLimiter
+
+        return FinnhubClient(
+            http,
+            settings.finnhub_api_key.get_secret_value() if settings.finnhub_api_key else None,
+            limiter=RateLimiter(settings.finnhub_min_interval_seconds),
+            attempts=settings.http_attempts,
+        )
+    raise ValueError(f"Unknown MARKET_DATA_PROVIDER {settings.market_data_provider!r}")

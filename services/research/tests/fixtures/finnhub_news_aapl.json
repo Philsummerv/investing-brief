@@ -1,0 +1,46 @@
+[
+  {
+    "category": "company",
+    "datetime": 1789506600,
+    "headline": "Apple announces expanded share repurchase authorization",
+    "id": 1301,
+    "image": "",
+    "related": "AAPL",
+    "source": "Business Wire",
+    "summary": "Apple's board authorized an additional $50 billion for share repurchases, the company said in a press release.",
+    "url": "https://www.businesswire.com/news/home/20260915005501/en/"
+  },
+  {
+    "category": "company",
+    "datetime": 1789481100,
+    "headline": "Apple shares rise after iPhone event reviews",
+    "id": 1300,
+    "image": "",
+    "related": "AAPL",
+    "source": "Reuters",
+    "summary": "Apple shares gained more than 2% as early reviews of new iPhone models were broadly positive.",
+    "url": "https://www.reuters.com/technology/apple-shares-rise-2026-09-15/"
+  },
+  {
+    "category": "company",
+    "datetime": 1789477200,
+    "headline": "Apple shares rise after iPhone event reviews",
+    "id": 1299,
+    "image": "",
+    "related": "AAPL",
+    "source": "Yahoo",
+    "summary": "Duplicate syndicated copy.",
+    "url": "https://finance.yahoo.com/news/apple-shares-rise-dup.html"
+  },
+  {
+    "category": "company",
+    "datetime": 1789398000,
+    "headline": "Older story from before the window",
+    "id": 1200,
+    "image": "",
+    "related": "AAPL",
+    "source": "MarketWatch",
+    "summary": "Stale.",
+    "url": "https://www.marketwatch.com/story/old"
+  }
+]

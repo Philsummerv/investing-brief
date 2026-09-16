@@ -1,0 +1,55 @@
+# {{ brief.title }}
+
+_{{ disclaimer_short }}_
+
+{% if greeting_name %}Good morning, {{ greeting_name }}. {% endif %}{{ brief.intro }}
+
+{% for item in brief.items %}
+## {{ item.symbol }}: {{ item.headline }}
+
+{{ item.body }}
+
+{% if item.relevance_to_goals %}
+**Why it may matter to you:** {{ item.relevance_to_goals }}
+
+{% endif %}
+{% for url in item.source_urls %}
+[{{ loop.index }}] {{ url }}
+{% endfor %}
+
+{% endfor %}
+{% if brief.quiet_holdings %}
+**Nothing notable today:** {{ brief.quiet_holdings | join(", ") }}
+
+{% endif %}
+{% if brief.market.summary %}
+## Markets
+
+{{ brief.market.summary }}
+{% for url in brief.market.source_urls %}
+[{{ loop.index }}] {{ url }}
+{% endfor %}
+
+{% endif %}
+{% if brief.upcoming %}
+## Coming up
+
+{% for up in brief.upcoming %}
+- {{ up.date }} {{ up.symbol }}: {{ up.event }}
+{% endfor %}
+
+{% endif %}
+{% if brief.learning_note %}
+## Learn: {{ brief.learning_note.term }}
+
+{{ brief.learning_note.explanation }}
+
+{% endif %}
+Read online: {{ brief_url }}
+Questions? Reply to this email.
+
+---
+{{ disclaimer_long }}
+
+Unsubscribe: {{ unsubscribe_url }}
+{{ physical_address }}

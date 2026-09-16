@@ -1,0 +1,126 @@
+import type { BriefContent } from "@/lib/brief";
+import { hostname, safeUrl, significanceLabel } from "@/lib/brief";
+import { formatShortDate, isIsoDate } from "@/lib/dates";
+import { cn } from "@/components/ui";
+
+function SourceLinks({ urls }: { urls: string[] }) {
+  const safe = urls.map(safeUrl).filter((u): u is string => Boolean(u));
+  if (safe.length === 0) return null;
+  return (
+    <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-stone-500">
+      <span>Sources:</span>
+      {safe.map((url) => (
+        <a key={url} href={url} target="_blank" rel="noopener noreferrer nofollow" className="underline underline-offset-2 hover:text-stone-800">
+          {hostname(url)}
+        </a>
+      ))}
+    </p>
+  );
+}
+
+/**
+ * Significance badge (spec §5.2): five neutral squares + a text label, one hue at every level.
+ * No red/green/amber, no "Major"/"Critical". Level 0 gets no badge.
+ */
+function SignificanceBadge({ value }: { value: number }) {
+  const level = Math.max(0, Math.min(5, Math.round(value)));
+  const label = significanceLabel(level);
+  if (!label) return null;
+  return (
+    <span className="inline-flex items-center gap-2 text-xs text-stone-700">
+      <span aria-hidden className="inline-flex gap-0.5">
+        {[1, 2, 3, 4, 5].map((i) => (
+          <span key={i} className={cn("h-2 w-2 rounded-[1px] border border-stone-600", i <= level && "bg-stone-600")} />
+        ))}
+      </span>
+      <span className="sr-only">
+        Significance: {label}, {level} of 5
+      </span>
+      <span aria-hidden>{label}</span>
+    </span>
+  );
+}
+
+export function BriefView({ brief }: { brief: BriefContent }) {
+  return (
+    <article className="space-y-8">
+      {/* Order per spec §4.5: intro, your holdings, market overview, coming up, learn a term. */}
+      {brief.intro ? <p className="text-lg leading-relaxed text-stone-700">{brief.intro}</p> : null}
+
+      <section aria-labelledby="holdings-heading">
+        <h2 id="holdings-heading" className="mb-3 text-sm font-semibold uppercase tracking-wide text-stone-500">
+          {brief.items.length === 0 ? "A quiet day for your holdings." : "Your holdings with news"}
+        </h2>
+        {brief.items.length === 0 ? (
+          <p className="text-stone-700">
+            We didn&apos;t find news, SEC filings, or price moves of 1% or more for any of your{" "}
+            {brief.quiet_holdings.length || ""} holdings since the last brief. Most days look like this.
+          </p>
+        ) : (
+          <ul className="space-y-4">
+            {brief.items.map((item, i) => (
+              <li key={`${item.symbol}-${i}`} className="rounded-lg border border-stone-200 bg-white p-5">
+                <div className="mb-2 flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-sm font-semibold text-stone-900">{item.symbol}</span>
+                  <SignificanceBadge value={item.materiality} />
+                </div>
+                <h3 className="text-base font-semibold text-stone-900">{item.headline}</h3>
+                {item.body ? <p className="mt-2 leading-relaxed text-stone-700">{item.body}</p> : null}
+                {/* Only non-empty in goal_aware mode (parseBriefContent blanks it in format_only). */}
+                {item.relevance_to_goals.trim() ? (
+                  <p className="mt-3 border-l-2 border-emerald-700 pl-3 text-sm text-stone-600">
+                    <span className="font-medium text-stone-800">Why it may matter for your goals: </span>
+                    {item.relevance_to_goals}
+                  </p>
+                ) : null}
+                <SourceLinks urls={item.source_urls} />
+              </li>
+            ))}
+          </ul>
+        )}
+        {brief.quiet_holdings.length > 0 ? (
+          <div className="mt-4 text-sm text-stone-700">
+            <p className="font-medium">Nothing notable today</p>
+            <p className="font-mono">{brief.quiet_holdings.join(", ")}</p>
+          </div>
+        ) : null}
+      </section>
+
+      {brief.market?.summary ? (
+        <section aria-labelledby="market-heading" className="rounded-lg border border-stone-200 bg-white p-5">
+          <h2 id="market-heading" className="mb-2 text-sm font-semibold uppercase tracking-wide text-stone-500">
+            Market overview
+          </h2>
+          <p className="leading-relaxed text-stone-800">{brief.market.summary}</p>
+          <SourceLinks urls={brief.market.source_urls} />
+        </section>
+      ) : null}
+
+      {brief.upcoming.length > 0 ? (
+        <section aria-labelledby="upcoming-heading">
+          <h2 id="upcoming-heading" className="mb-3 text-sm font-semibold uppercase tracking-wide text-stone-500">
+            Coming up
+          </h2>
+          <ul className="divide-y divide-stone-100 rounded-lg border border-stone-200 bg-white">
+            {brief.upcoming.map((e, i) => (
+              <li key={`${e.date}-${e.symbol}-${i}`} className="flex flex-wrap gap-x-4 px-5 py-3 text-sm">
+                <span className="w-28 shrink-0 text-stone-500">{isIsoDate(e.date) ? formatShortDate(e.date) : e.date}</span>
+                {e.symbol ? <span className="w-16 shrink-0 font-mono font-semibold">{e.symbol}</span> : null}
+                <span className="text-stone-700">{e.event}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      {brief.learning_note?.term ? (
+        <section aria-labelledby="learning-heading" className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-5">
+          <h2 id="learning-heading" className="mb-1 text-sm font-semibold uppercase tracking-wide text-emerald-900">
+            Learn a term: {brief.learning_note.term}
+          </h2>
+          <p className="leading-relaxed text-stone-700">{brief.learning_note.explanation}</p>
+        </section>
+      ) : null}
+    </article>
+  );
+}

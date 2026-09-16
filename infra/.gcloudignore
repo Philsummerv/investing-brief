@@ -1,0 +1,15 @@
+# Upload only what the Docker builds need.
+.git
+.gitignore
+.env
+.env.*
+apps/
+supabase/
+docs/
+**/node_modules/
+**/.venv/
+**/__pycache__/
+**/.pytest_cache/
+**/.ruff_cache/
+**/out/
+**/*.egg-info/

@@ -1,0 +1,110 @@
+"""Disclaimers (verbatim from docs/CONTRACTS.md), the advice policy, and a cheap regex pre-check."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from research.models import Brief
+
+DISCLAIMER_SHORT = "Educational information only — not investment, tax, or legal advice."
+DISCLAIMER_LONG = (
+    "Investing Brief provides general educational information and news summaries. It is not a "
+    "registered investment adviser or broker-dealer, and nothing it sends is a recommendation to buy, "
+    "sell, or hold any security. Information may be incomplete or delayed. Consider consulting a "
+    "licensed financial professional before making investment decisions."
+)
+DISCLAIMER_VERSION = "2026-09-16"
+DISCLAIMER_SMS = "Educational info only - not investment, tax, or legal advice."
+SMS_FOOTER = "Info only, not advice. Reply STOP to opt out, HELP for help."
+
+# GSM 03.38 basic set plus the extension table (extension characters cost two septets).
+GSM7_BASIC = frozenset(
+    "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?"
+    "¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà"
+)
+GSM7_EXTENDED = frozenset("^{}\\[~]|€\f")
+_GSM7_REPLACEMENTS = {
+    "—": "-", "–": "-", "‘": "'", "’": "'", "“": '"', "”": '"',
+    "…": "...", " ": " ",
+}  # fmt: skip
+
+
+def to_gsm7(text: str) -> str:
+    """Make an SMS body pure GSM-7 (docs/CONTRACTS.md "SMS encoding"): map common punctuation, drop the rest."""
+    out: list[str] = []
+    for ch in text:
+        ch = _GSM7_REPLACEMENTS.get(ch, ch)
+        if ch in GSM7_BASIC or ch in GSM7_EXTENDED or len(ch) > 1:
+            out.append(ch)
+    return "".join(out)
+
+
+ADVICE_POLICY = """\
+Allowed: explaining what happened, why it may matter, risks and trade-offs, concepts, questions an \
+investor might research, how an event relates to the user's *stated* goals.
+
+Not allowed: telling the user to buy/sell/hold/trim/add any security; timing calls; price targets; \
+specific allocation percentages or dollar amounts; predictions stated as fact; tax or legal \
+determinations; guarantees. Directive questions get an educational reframe plus a suggestion to \
+consult a licensed professional."""
+
+_ACTIONS = r"(?:buy(?:ing)?|sell(?:ing)?|hold(?:ing)?|trim(?:ming)?|add(?:ing)?(?: to)?|purchas(?:e|ing)|dump(?:ing)?|short(?:ing)?|accumulat(?:e|ing))"
+
+DIRECTIVE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("directive_language", re.compile(rf"\byou (?:should|must|need to|ought to)(?: (?:really|definitely|probably|strongly))?(?: consider)? {_ACTIONS}\b", re.I)),
+    ("directive_language", re.compile(r"\b(?:we|i) (?:recommend|suggest|advise)(?: that you)? (?:buy|sell|hold|trim|add|purchas)", re.I)),
+    ("directive_language", re.compile(r"\b(?:is|looks like|remains) an? (?:strong |good |great |clear )?(?:buy|sell)\b(?! rating)", re.I)),
+    ("directive_language", re.compile(r"\bload up on\b", re.I)),
+    ("timing_call", re.compile(r"\b(?:buy|sell|get out) (?:now|today|immediately)\b", re.I)),
+    ("timing_call", re.compile(r"\b(?:now is|it'?s) (?:a |the )?(?:good |great |right |perfect )?time to (?:buy|sell|trim|add)\b", re.I)),
+    ("price_target", re.compile(r"\bprice targets? (?:of|to|at|near|around)\b", re.I)),
+    ("price_target", re.compile(r"\b(?:target|fair value) (?:price )?of \$\d", re.I)),
+    ("allocation", re.compile(r"\ballocat(?:e|ing)\s+(?:about |around |roughly )?\$?\d+(?:\.\d+)?\s*(?:%|percent)", re.I)),
+    ("allocation", re.compile(r"\b(?:put|invest|move)\s+(?:about |around |roughly )?\d+(?:\.\d+)?\s*(?:%|percent) of your\b", re.I)),
+    ("guarantee", re.compile(r"\bguarantee(?:d|s)? (?:returns?|profits?|gains?|income)\b", re.I)),
+    ("guarantee", re.compile(r"\b(?:risk-free|can'?t lose|cannot lose)\b", re.I)),
+    ("prediction_as_fact", re.compile(r"\bwill (?:definitely|certainly|surely) (?:rise|fall|rally|drop|go up|go down|climb|crash)\b", re.I)),
+)  # fmt: skip
+
+
+@dataclass(frozen=True)
+class PolicyHit:
+    rule: str
+    field: str
+    excerpt: str
+
+
+def find_directive_phrases(text: str, field: str = "text") -> list[PolicyHit]:
+    hits: list[PolicyHit] = []
+    for rule, pattern in DIRECTIVE_PATTERNS:
+        for match in pattern.finditer(text or ""):
+            hits.append(PolicyHit(rule=rule, field=field, excerpt=match.group(0)))
+    return hits
+
+
+def brief_text_fields(brief: Brief) -> list[tuple[str, str]]:
+    fields: list[tuple[str, str]] = [
+        ("title", brief.title),
+        ("intro", brief.intro),
+        ("market.summary", brief.market.summary),
+        ("sms_text", brief.sms_text),
+    ]
+    for i, item in enumerate(brief.items):
+        fields += [
+            (f"items[{i}].headline", item.headline),
+            (f"items[{i}].body", item.body),
+            (f"items[{i}].relevance_to_goals", item.relevance_to_goals),
+        ]
+    for i, up in enumerate(brief.upcoming):
+        fields.append((f"upcoming[{i}].event", up.event))
+    if brief.learning_note:
+        fields.append(("learning_note.explanation", brief.learning_note.explanation))
+    return fields
+
+
+def scan_brief(brief: Brief) -> list[PolicyHit]:
+    hits: list[PolicyHit] = []
+    for field, text in brief_text_fields(brief):
+        hits.extend(find_directive_phrases(text, field))
+    return hits

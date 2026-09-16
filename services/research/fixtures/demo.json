@@ -1,0 +1,52 @@
+{
+  "profiles": [
+    {
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "display_name": "Demo Investor",
+      "email": "demo@example.com",
+      "email_verified": true,
+      "phone_e164": "+14155550123",
+      "phone_verified": true,
+      "timezone": "America/New_York",
+      "delivery_channel": "both",
+      "delivery_time": "07:00:00",
+      "weekend_recap": false,
+      "onboarding_done": true,
+      "sms_opted_out": false,
+      "email_unsubscribed": false,
+      "questionnaire": {
+        "version": 1,
+        "goals": ["growth", "income"],
+        "specific_target": { "description": "Retirement", "year": 2050 },
+        "time_horizon": "gt_10y",
+        "risk_answers": [3, 4, 3, 3, 4],
+        "risk_score": 3,
+        "drawdown_reaction": "hold",
+        "experience": "beginner",
+        "account_types": ["taxable", "401k", "roth_ira"],
+        "interests": ["dividends", "tech"],
+        "exclusions": "crypto",
+        "brief_length": "standard",
+        "tone": "plain",
+        "chat_style": "simple",
+        "chat_glossary": true,
+        "chat_focus": "dividends"
+      }
+    }
+  ],
+  "securities": [
+    { "symbol": "AAPL", "name": "Apple Inc.", "type": "stock", "exchange": "NASDAQ", "cik": "0000320193" },
+    { "symbol": "MSFT", "name": "Microsoft Corporation", "type": "stock", "exchange": "NASDAQ", "cik": "0000789019" },
+    { "symbol": "VTI", "name": "Vanguard Total Stock Market ETF", "type": "etf", "exchange": "NYSE Arca", "cik": null },
+    { "symbol": "JNJ", "name": "Johnson & Johnson", "type": "stock", "exchange": "NYSE", "cik": "0000200406" },
+    { "symbol": "O", "name": "Realty Income Corporation", "type": "reit", "exchange": "NYSE", "cik": "0000726728" }
+  ],
+  "holdings": [
+    { "user_id": "11111111-1111-4111-8111-111111111111", "symbol": "AAPL", "shares": 40, "weight_pct": null, "account_type": "taxable" },
+    { "user_id": "11111111-1111-4111-8111-111111111111", "symbol": "MSFT", "shares": 15, "weight_pct": null, "account_type": "taxable" },
+    { "user_id": "11111111-1111-4111-8111-111111111111", "symbol": "VTI", "shares": null, "weight_pct": 35, "account_type": "401k" },
+    { "user_id": "11111111-1111-4111-8111-111111111111", "symbol": "JNJ", "shares": 20, "weight_pct": null, "account_type": "roth_ira" },
+    { "user_id": "11111111-1111-4111-8111-111111111111", "symbol": "O", "shares": 60, "weight_pct": null, "account_type": "roth_ira" }
+  ],
+  "watchlist": []
+}

@@ -1,0 +1,454 @@
+# Shared contracts
+
+The web app (TypeScript), the research service (Python) and the chat service (Python) all read
+and write the same Postgres tables (`supabase/migrations/`). The JSON shapes below are the
+contract between them. Change them here first.
+
+## Disclaimer (verbatim, code-inserted — never left to the model)
+
+```
+DISCLAIMER_SHORT = "Educational information only — not investment, tax, or legal advice."
+DISCLAIMER_LONG  = "Investing Brief provides general educational information and news summaries. It is not a registered investment adviser or broker-dealer, and nothing it sends is a recommendation to buy, sell, or hold any security. Information may be incomplete or delayed. Consider consulting a licensed financial professional before making investment decisions."
+DISCLAIMER_VERSION = "2026-09-16"
+```
+
+SMS footer: `"Info only, not advice. Reply STOP to opt out, HELP for help."`
+
+Where each disclaimer goes (PRD D13, C9):
+
+| Surface | Disclaimer inserted by code |
+|---|---|
+| Brief email (HTML + text) | `DISCLAIMER_LONG` in the footer (plus postal address and unsubscribe link) |
+| Brief SMS | **SMS footer only.** Body is `to_gsm7(sms_text + "\n" + brief_url + "\n" + SMS_FOOTER)`. No `DISCLAIMER_SMS`: the footer already says "not advice", and the brief stays at ≤ 5 GSM-7 segments. |
+| Chat reply, SMS | `DISCLAIMER_SMS` on the first SMS reply of the user's local day; SMS footer rules per the chat service |
+| Chat reply, email | `DISCLAIMER_SHORT` on the first email reply of the day; `DISCLAIMER_LONG` in every reply footer |
+| Web chat / brief archive | `DISCLAIMER_SHORT` shown permanently in the UI |
+
+### SMS encoding (GSM-7)
+
+Every outbound SMS body (brief SMS and chat replies) must pass through `to_gsm7(text)` right before
+sending. A single non-GSM-7 character (em dash, curly quotes, emoji) switches the whole message to UCS-2
+and roughly doubles the segment count. Replacements: `— –` → `-`, `‘ ’` → `'`, `“ ”` → `"`, `…` → `...`,
+non-breaking space → space; drop any remaining non-GSM-7 characters. SMS-safe short disclaimer:
+`DISCLAIMER_SMS = "Educational info only - not investment, tax, or legal advice."`
+
+## Personalization mode {#personalization-mode}
+
+Decided by the product owner on 2026-09-16: build both modes, and default to the cautious one until a
+securities lawyer approves goal framing. Background: under Lowe v. SEC, the publisher's exclusion covers
+only content that is *impersonal*.
+
+`PERSONALIZATION_MODE` (server env) and `NEXT_PUBLIC_PERSONALIZATION_MODE` (web) take one of two values:
+
+| | `format_only` (**default**) | `goal_aware` |
+|---|---|---|
+| Questionnaire collects | experience, account_types, interests, exclusions, brief_length, tone, chat_* | all of those, plus goals, specific_target, time_horizon, risk_answers, risk_score, drawdown_reaction |
+| Brief item ranking | materiality only; holdings decide *which* tickers appear, not their order | materiality × position weight |
+| `intro` / `relevance_to_goals` | general educational context ("why this kind of news can matter to long-term investors"); `relevance_to_goals` = "" | framed around the user's stated goals |
+| Chat system prompt | experience + chat style only; no goals/risk/weights | also includes goals, horizon, risk |
+
+Every consumer must tolerate goal/risk fields being absent. Fields already stored stay in the database
+but are ignored in `format_only`.
+
+`SMS_ENABLED` (server) / `NEXT_PUBLIC_SMS_ENABLED` (web) defaults to `false`: this is an email-first
+beta. SMS registration is pending, and there is no business entity yet. When false, the web app shows
+SMS as "coming soon" and doesn't let users pick it, and the deliverer skips SMS.
+
+## Questionnaire (`profiles.questionnaire`) {#questionnaire}
+
+```jsonc
+{
+  "version": 1,
+  "goals": ["growth" | "income" | "preservation" | "specific_target"],   // 1+ values
+  "specific_target": { "description": "Down payment", "year": 2030 } | null,
+  "time_horizon": "lt_3y" | "3_10y" | "gt_10y",
+  "risk_answers": [1-5, 1-5, 1-5, 1-5, 1-5],          // 5 Likert answers
+  "risk_score": 1-5,                                    // rounded mean, computed client-side
+  "drawdown_reaction": "sell_all" | "sell_some" | "hold" | "buy_more",
+  "experience": "beginner" | "intermediate" | "advanced",
+  "account_types": ["taxable","ira","roth_ira","401k","hsa","other"],
+  "interests": ["esg","dividends","tech","healthcare","energy","financials","real_estate","international","small_caps"],
+  "exclusions": "free text, topics to skip",
+  "brief_length": "short" | "standard",                 // ~2 min vs ~5 min read
+  "tone": "plain" | "detailed",
+  "chat_style": "simple" | "balanced" | "technical",
+  "chat_glossary": true,
+  "chat_focus": "fundamentals" | "macro" | "dividends" | "general"
+}
+```
+
+## Raw ticker data (`raw_ticker_data.data`) {#raw-ticker-data}
+
+```jsonc
+{
+  "symbol": "AAPL", "name": "Apple Inc.", "type": "stock",
+  "quote": { "price": 0, "prev_close": 0, "change_pct": 0, "as_of": "ISO8601" } | null,
+  "news": [ { "headline": "", "summary": "", "source": "", "url": "", "published_at": "ISO8601" } ],
+  "filings": [ { "form": "8-K", "filed_at": "YYYY-MM-DD", "description": "", "url": "" } ],
+  "earnings": { "date": "YYYY-MM-DD", "eps_estimate": 0, "time": "bmo|amc|unknown" } | null,
+  "dividends": [ { "ex_date": "YYYY-MM-DD", "amount": 0 } ],
+  "errors": [ "news: timeout" ]                          // partial failures are recorded, not fatal
+}
+```
+
+## Ticker digest (`ticker_digests.digest`) {#ticker-digest}
+
+```jsonc
+{
+  "symbol": "AAPL",
+  "headline": "One-line summary of what changed",
+  "materiality": 0-5,          // 0 nothing notable, 5 thesis-level event (merger, guidance cut, fraud)
+  "price_context": "Up 2.1% pre-market after ...",
+  "developments": [
+    { "title": "", "what_happened": "", "why_it_matters": "", "category": "earnings|filing|news|analyst|dividend|macro|other", "source_ids": [0] }
+  ],
+  "upcoming": [ { "date": "YYYY-MM-DD", "event": "Q3 earnings after close" } ],
+  "sources": [ { "id": 0, "title": "", "url": "", "publisher": "" } ]
+}
+```
+
+## Market digest (`market_digests.digest`) {#market-digest}
+
+```jsonc
+{
+  "headline": "",
+  "summary": "2-4 sentences",
+  "indices": [ { "name": "S&P 500 futures", "change_pct": 0 } ],
+  "calendar": [ { "time": "08:30 ET", "event": "CPI (Aug)" } ],
+  "themes": [ { "title": "", "detail": "", "source_ids": [0] } ],
+  "sources": [ { "id": 0, "title": "", "url": "", "publisher": "" } ]
+}
+```
+
+## Brief (`briefs.items`) {#brief}
+
+```jsonc
+{
+  "title": "Your brief for Tue, Sep 16",
+  "intro": "1-2 sentences. format_only: general educational context for today's news. goal_aware: may relate it to the user's stated goals",
+  "market": { "summary": "", "source_urls": [""] },
+  "items": [
+    // format_only: ordered by materiality desc, then symbol; relevance_to_goals is always "".
+    // goal_aware: ordered by materiality x position weight; relevance_to_goals may be filled.
+    { "symbol": "AAPL", "headline": "", "body": "", "relevance_to_goals": "", "materiality": 0-5, "source_urls": [""] }
+  ],
+  "quiet_holdings": ["MSFT", "VTI"],          // no material news today
+  "upcoming": [ { "date": "", "symbol": "", "event": "" } ],
+  "learning_note": { "term": "", "explanation": "" } | null,
+  "sms_text": "<= 600 chars. Body only: no link, footer, or disclaimer (code appends brief URL + SMS footer)"
+}
+```
+
+## Advice policy (reviewer + chat)
+
+Allowed: explaining what happened, why it may matter, risks and trade-offs, concepts, questions an
+investor might research. **`goal_aware` mode only:** how an event relates to the user's *stated* goals.
+In `format_only` (the default), relating news to the user's goals, horizon, risk answers, or position
+weights is a policy violation, and the reviewer checks for it.
+
+Not allowed: telling the user to buy/sell/hold/trim/add any security; timing calls; price targets;
+specific allocation percentages or dollar amounts; predictions stated as fact; tax or legal
+determinations; guarantees. Directive questions get an educational reframe plus a suggestion to
+consult a licensed professional.
+
+## Cross-service conventions
+
+- **Brief URL:** `${APP_BASE_URL}/briefs/${YYYY-MM-DD}` (auth required).
+- **Unsubscribe token** (email footer link `${APP_BASE_URL}/unsubscribe?token=...`):
+  `token = base64url(user_id) + "." + hex(HMAC_SHA256(UNSUBSCRIBE_SIGNING_SECRET, user_id))`.
+  - `GET /unsubscribe?token=` changes **nothing**. It only shows a confirmation page with a button. Link
+    scanners at corporate mail servers pre-fetch GET links, so a GET that unsubscribes silently opts
+    people out.
+  - `POST /api/unsubscribe` does the unsubscribe. It takes the token as a form field or query parameter,
+    compares the signature in constant time, sets `profiles.email_unsubscribed = true`, and inserts an
+    `email_unsubscribe` consent row. It must also accept the RFC 8058 one-click body
+    `List-Unsubscribe=One-Click`.
+  - Every brief email sends both headers:
+    `List-Unsubscribe: <${APP_BASE_URL}/api/unsubscribe?token=...>` and
+    `List-Unsubscribe-Post: List-Unsubscribe=One-Click`.
+- **Web chat:** browser → Next.js route `POST /api/chat` (verifies the Supabase session server-side) →
+  chat service `POST ${CHAT_SERVICE_URL}/chat` with headers `X-Service-Secret: ${CHAT_SERVICE_SHARED_SECRET}`
+  and body `{ "user_id": "...", "message": "..." }` → `{ "reply": "...", "disclaimer": "..." }`.
+- **SMS opt-out / opt-in / help:** handled by the chat service before any LLM call. Since April 2025, FCC
+  rules let people revoke consent by any reasonable means.
+  - **Opt-out keywords:** the whole message, trimmed, case-insensitive, trailing punctuation ignored, is one
+    of STOP, STOPALL, UNSUBSCRIBE, CANCEL, END, QUIT, REVOKE, OPT OUT, OPTOUT.
+  - **Plain-language opt-out:** also catch short messages (≤ 60 characters) matching patterns like
+    "stop texting/messaging me", "don't/do not text me", "remove me", "take me off", "no more texts",
+    "unsubscribe me", "leave me alone".
+  - Either kind sets `profiles.sms_opted_out = true`, inserts a `sms_opt_out` consent row, and sends one
+    confirmation message.
+  - START / UNSTOP / YES clears the opt-out and inserts an `sms_opt_in` consent row. HELP / INFO returns
+    the help text.
+  - Keyword handling runs whether or not `SMS_ENABLED` is true. Conversational SMS replies run only when
+    it is true.
+  - **Inbound email (PRD D12 as overridden by O4): unambiguous phrases only.** The SMS keyword and
+    plain-language lists above do **not** apply to email as-is (words like "cancel", "end", "remove me", or
+    "leave me alone" are too ambiguous in a reply to a brief). An email reply unsubscribes only when its
+    stripped body (quoted history and signature removed, trimmed, case-insensitive, trailing punctuation
+    ignored) is ≤ 60 characters, contains no `?`, is not negated ("don't unsubscribe me"), and either:
+    - is exactly one of `STOP`, `UNSUBSCRIBE`, `STOPALL`, `OPT OUT`, `OPTOUT`; or
+    - matches an explicit email opt-out phrase: "unsubscribe me", "please unsubscribe", "stop emailing me",
+      "stop sending (me) (these|this|the) emails", "no more emails", "opt me out", "remove me from
+      (this|the|your) (list|mailing list|emails)", "take me off (this|the|your) (list|mailing list|emails)".
+
+    It then has the same effect as `POST /api/unsubscribe` (sets `email_unsubscribed`, inserts
+    `email_unsubscribe` with `channel_address` = sender) and gets exactly one confirmation reply:
+    "You're unsubscribed from the Investing Brief daily email. Changed your mind? Turn emails back on:
+    ${APP_BASE_URL}/settings#email". The link needs a login and re-consent (it never resubscribes on GET).
+    Everything else, including "how do I unsubscribe?", goes to chat. Every email chat reply footer carries
+    the signed unsubscribe link, so an unrecognized request still has a one-click way out. The founder or
+    counsel may extend the phrase list; changes go through this file.
+  - Consent types: `sms` (web checkbox), `sms_opt_in` (START by text), `sms_opt_out`, `email` (signup),
+    `email_resubscribe` (Settings toggle), `email_unsubscribe`, `terms`, `disclaimer`.
+  - **`consents.channel_address`** (C14) records which address the consent covers: the E.164 phone
+    number for `sms`, `sms_opt_in`, and `sms_opt_out`, and the lower-cased email address for `email`,
+    `email_resubscribe`, and `email_unsubscribe`. Every writer (web, chat, research) fills it for these
+    types. It is null for `terms` and `disclaimer`. For an SMS STOP it is the `From` number, even when
+    no profile matches.
+  The research deliverer must skip SMS when `sms_opted_out` or not `phone_verified`, and email when
+  `email_unsubscribed`.
+- **Dates:** brief date is the user's local calendar date in `profiles.timezone`.
+- **Quiet-ticker shortcut (cost control):** the ticker analyst skips the LLM and writes a template digest
+  with `materiality: 0` when **all** of these hold: no news items, no filings, no dividend or earnings
+  event (`dividends[].ex_date`, `earnings.date`) within the next 7 calendar days, and |change_pct| < 1.0
+  (or no quote). Splits are not collected in the MVP, so they are not part of the rule (C10); adding them
+  later means adding `splits[]` to raw ticker data first. Securities with `type = 'mutual_fund'` always
+  take the shortcut (PRD D9).
+- **Budget degradation:** once today's LLM spend reaches `LLM_DAILY_BUDGET_USD` (see
+  [LLM usage](#llm-usage)), low-priority tickers get the raw-data digest instead of an analyst call. Its
+  `headline` starts with `"Limited coverage today: "`. Macro, compose, and review are never skipped.
+
+## Pipeline schedule and stage deadlines {#pipeline-schedule}
+
+PRD D7 and NFR15. All times are America/New_York, on NYSE trading days only (weekends and holidays exit 0
+with "market closed"; `weekend_recap` is ignored in the MVP, D6). Deadlines are settings in
+`services/research/research/config.py` and can be overridden by env (`DEADLINE_*_ET`).
+
+| Stage | Cloud Scheduler trigger | Cloud Run Job | Hard deadline | What happens at the deadline |
+|---|---|---|---|---|
+| collect | 04:30 Mon–Fri | `research-collect` | 04:45 | Stop. Symbols not collected get a row whose `errors` contains `"collect: deadline"`. |
+| analyze + macro | 04:45 Mon–Fri | `research-analyze` | 05:45 | No new analyst calls after deadline − 10 min; in-flight calls are cancelled at the deadline. Unfinished tickers get the raw-data digest; macro falls back to indices + calendar. |
+| compose | 05:45 Mon–Fri | `research-compose` (runs compose, then review) | 06:15 | Batch cancelled at deadline − 10 min; the rest run synchronously. Users still without a brief at 06:15 get none today (archive shows unavailable) and the founder is alerted. |
+| review | immediately after compose | same job | 06:50 | Batch cancelled at deadline − 10 min; the rest run synchronously. Briefs not reviewed by 06:50 stay `pending`, are never sent, and trigger an alert. |
+| deliver | every 15 min, every day | `research-deliver` | none | Sends due briefs. Also runs the watchdog: alerts on missing or late stages and on briefs still undelivered 10 min after their time. |
+| summary | 03:30 Tue–Sat | `research-summary` | none | Daily ops email for the previous trading day (NFR22). |
+
+Batch → sync fallback: `run_batch(reqs, deadline)` polls until `deadline − BATCH_FALLBACK_MARGIN_MINUTES`,
+then cancels the batch, keeps every result that already succeeded, and completes the rest with the
+synchronous Messages API (bounded by `LLM_SYNC_CONCURRENCY`). Anything unfinished at the deadline is
+reported as an error for that user.
+
+Brief date: the pipeline's ET date. It equals the user-local date at every allowed delivery time
+(07:00–21:00 local in any US timezone), which keeps the "brief date = user-local date" rule true.
+
+Delivery times (D8): email 07:00–21:00 local, SMS 08:00–20:45 local (15-min margin inside the TCPA 8am–9pm window), quarter-hour steps. The web app
+validates this server-side, and the deliverer never sends before 07:00 local (08:00 for SMS).
+
+## Pipeline run ledger and ops alerts {#pipeline-runs}
+
+`pipeline_runs`: one row per stage execution (append-only). Stages write `status` = `running` at start
+and `succeeded` | `partial` | `failed` | `skipped` at the end, plus `deadline_at` and `deadline_missed`.
+`pipeline_stage_latest` (view) is the newest row per (run_date, stage). `counts` shape per stage:
+
+```jsonc
+{ "symbols": 0, "collected": 0, "quiet": 0, "analyzed": 0, "degraded": 0, "failed": 0,   // collect/analyze
+  "users": 0, "composed": 0, "passed": 0, "rewritten": 0, "flagged": 0, "unreviewed": 0, // compose/review
+  "sent": 0, "skipped": 0, "delivery_failed": 0 }                                         // deliver
+```
+
+Keys irrelevant to a stage are omitted. `ops_alerts` dedupes founder alerts: insert
+`(kind, dedupe_key)` with `on conflict do nothing` and send the email only if a row was inserted.
+Kinds: `job_failed`, `deadline_missed`, `brief_flagged`, `budget_80`, `budget_100`, `bounce_spike`,
+`undelivered`, `issue_report`, `other`. Alerts go to `ADMIN_ALERT_EMAIL` through Resend. Job crashes
+that can't send email are also caught by the Cloud Monitoring log-based alert.
+
+## LLM usage and daily budget {#llm-usage}
+
+Every Claude call (research stages and chat) writes one `llm_usage` row: `usage_date` (ET date),
+`stage` (`analyze|macro|compose|review|rewrite|chat|eval|other`), `model`, `symbol` or `user_id`, `batch`,
+token counts (input, output, cache read, cache write), `web_search_requests`, `cost_usd`, `outcome`.
+
+`cost_usd` comes from a price table in code (per model, USD per million tokens), halved for batch
+requests, plus web search at a per-1,000-searches rate. `claude-opus-5` list price: input $5, output $25.
+Cache reads and writes, and web search, use the rates in the table. Keep the table in one module per
+service and update it when prices change.
+
+Budget rule (D4, D5): before each analyst call, `spent = sum(cost_usd) where usage_date = today`.
+- `spent ≥ 0.8 × LLM_DAILY_BUDGET_USD`: alert `budget_80` (once per day).
+- `spent ≥ LLM_DAILY_BUDGET_USD`: alert `budget_100` (once per day). Tickers not yet analyzed get the
+  raw-data digest ("Limited coverage today"). Analysis runs in priority order, so the cap cuts the
+  lowest-priority tickers: (a) has filings or news, (b) number of holders, (c) summed position weight.
+  Priority affects only analysis depth, never how a user's brief is ordered.
+- Concurrency can overshoot the cap by up to `ANALYST_CONCURRENCY` in-flight calls. That is accepted.
+- Macro, compose, review, and chat are never blocked by the budget. They are counted toward it.
+
+## Beta access: invites, admin, and gates {#beta-access}
+
+| Env var | Where | Default | Meaning |
+|---|---|---|---|
+| `ADMIN_EMAILS` | web, research, chat (server only) | empty | Comma-separated, lower-cased. Only these signed-in emails can open `/admin`. Everyone else gets a 404. Checked server-side on every admin page and action. |
+| `ADMIN_ALERT_EMAIL` | research, chat, web | empty | Where alerts, flagged briefs, issue reports, and the daily summary go |
+| `BETA_MAX_USERS` | web | `25` | Max accounts (count of `profiles`). Invite creation and signup both refuse past it. |
+| `DATA_LICENSE_CONFIRMED` | web | `false` | While false, every invite must be email-bound to an address in `ADMIN_EMAILS` (D3). Email-less token invites are allowed only once it is true. Enforced in app code, because SQL can't see env vars. |
+| `LLM_DAILY_BUDGET_USD` | research (chat reads it for the admin view) | `10` | See [LLM usage](#llm-usage) |
+| `PIPELINE_ENABLED` | research | `true` | Kill switch. When false, every stage (including deliver) logs, writes a `skipped` run row, and exits 0. |
+
+**Invites are single-use link tokens** (the UX review amended PRD D2: binding to an exact email breaks
+aliases, Hide My Email, and work vs. personal addresses).
+
+- **Token:** 64 lower-case hex characters. The link is `${APP_BASE_URL}/signup?invite=<token>`. Only
+  `token_hash = hex(sha256(utf8(token)))` is stored; the raw token is shown once at creation and never
+  persisted. In JS: `createHash("sha256").update(token, "utf8").digest("hex")`.
+- **`invites` table:**
+  - `token_hash` (unique).
+  - `email`: optional binding, lower-case. When set, only that address can use the token.
+  - `created_by` (admin email), `expires_at` (default 14 days), `accepted_at` / `accepted_user_id`,
+    `revoked_at`.
+- **Create:**
+  - `/admin` server action. It first checks `ADMIN_EMAILS`, `BETA_MAX_USERS` (profiles plus open
+    invites), and the `DATA_LICENSE_CONFIRMED` gate (while false, `email` must be in `ADMIN_EMAILS`).
+  - Then it calls `supabase.rpc("create_invite", { p_email, p_days, p_created_by })` with the service
+    role, which returns the raw token.
+  - `create_invite` is executable only by `service_role`.
+- **Signup:**
+  - The server action hashes the token and checks the invite first, to show a friendly error:
+    `not_found | expired | revoked | used | email_mismatch`.
+  - It then calls `supabase.auth.signUp({ email, password, options: { data: { invite_token } } })`.
+- **Database backstop:** the `before insert` trigger on `auth.users`:
+  - reads `raw_user_meta_data->>'invite_token'`;
+  - atomically claims an open, unexpired, unrevoked invite with a matching hash (and matching
+    `lower(email)` when the invite is email-bound);
+  - removes `invite_token` from `raw_user_meta_data`, or rejects the insert (`signup requires a valid
+    invite`).
+  
+  An `after insert` trigger sets `accepted_user_id`. A token can't be used twice, even by concurrent
+  signups. If the signup transaction fails, the invite stays open.
+- **Tests and local seeds** must create an invite (`select public.create_invite()` as the service role or
+  postgres) and pass its token in the signup metadata.
+- **Founder bootstrap:** in the Supabase SQL editor run
+  `select public.create_invite('founder@example.com', 14, 'bootstrap');` and open
+  `${APP_BASE_URL}/signup?invite=<returned token>`. See architecture.md §11.6.
+
+## Flagged brief release {#brief-release}
+
+A brief that fails review twice has `review_status = 'flagged'` and is not sent (D1 as overridden by PRD
+O1).
+
+**Delay notice (O1).** On the deliverer tick where a flagged brief with `release_action is null` is due
+(the user's `delivery_time` has arrived), the deliverer sends a short, content-free notice instead, once
+per brief, per channel, applying the normal skip rules (unsubscribed, suppressed, SMS disabled, opted out,
+unverified):
+- Email subject and first line: "Today's brief is delayed for a quality check". Body: "If it's cleared,
+  it will arrive before noon your time. If not, your holdings will be covered in the next brief." When
+  the notice goes out at or after 12:00 user-local (release is no longer possible), the body is instead
+  "It won't arrive today. Your holdings will be covered in the next brief." No tickers, headlines,
+  holdings, or review reasons. Normal email footer (`DISCLAIMER_LONG`, postal address,
+  unsubscribe link, List-Unsubscribe headers).
+- SMS (when enabled): `to_gsm7("Investing Brief: Today's brief is delayed for a quality check. If cleared, it arrives before noon." + "\n" + SMS_FOOTER)`
+  (after noon: "...quality check. It won't arrive today.").
+- The notice is **not** a brief delivery: it must not set the brief to `delivered` and must not count in
+  the deliverer's "already sent" guard, or a later Release would never send. It is recorded in
+  **`delay_notices`**, never in `deliveries` (migration `20260916020000_delay_notice.sql`), and uses the
+  Resend idempotency key `brief-<id>-delay-email`.
+- **Storage and exactly-once:** one row per attempt: `user_id`, `notice_date` (the brief date),
+  `brief_id`, `reason`, `channel` (`email|sms`), `variant` (`before_noon|after_noon`), `status`
+  (`queued|sent|failed|delivered|bounced|complained`), `provider_id`, `error`, `sent_at`. A unique index
+  on `(user_id, notice_date, channel) where status <> 'failed'` allows at most one live notice per user,
+  day, and channel. The deliverer **claims before sending**:
+  1. `insert ... status 'queued' on conflict (user_id, notice_date, channel) where status <> 'failed' do nothing returning id`.
+     No row back means the notice is already claimed or sent: skip.
+  2. Send.
+  3. On success: `status = 'sent'`, `provider_id`, `sent_at`, and set `briefs.delay_notice_sent_at` if it
+     is null. On a send error: `status = 'failed'` with `error`, which frees the slot for a retry on a later
+     tick (at most `delivery_max_attempts` failed rows per user, day, and channel).
+  
+  A crash between claim and send leaves `queued` and blocks further notices that day (fail closed). The
+  watchdog alerts on `queued` rows older than 15 minutes. `briefs.delay_notice_sent_at` is informational
+  (admin queue: "user notified at"; archive). `delay_notices` is the source of truth. Service role only.
+- **P1 default (founder not yet decided):** `reason = 'flagged'` only. The check constraint
+  `delay_notices_reason_check` allows only `'flagged'`, and flagged notices require `brief_id`. To extend
+  to unreviewed or never-composed briefs, re-create that constraint with `'unreviewed'` and
+  `'not_composed'` (for which `brief_id` may be null) and widen the deliverer's eligibility rule.
+- If the founder releases before the user's delivery time, no notice is sent. Discard or noon sends
+  nothing further. Briefs that are unreviewed at 06:50 or never composed get no notice (unchanged).
+
+In `/admin`:
+- **Release:** allowed only before 12:00 in the user's timezone on the brief date. Sets
+  `release_action = 'release'`, `released_at`, `released_by`, `status = 'ready'`. `review_status` stays
+  `flagged` for the audit trail.
+- **Discard:** sets `release_action = 'discard'`, `released_at`, `released_by`, `status = 'skipped'`.
+
+The deliverer sends a brief when `status = 'ready'` and either `review_status in ('passed','rewritten')`,
+or `review_status = 'flagged'` with `release_action = 'release'` and user-local time before 12:00. A
+compose rerun for that user and date clears the `release_*` fields. The reviewer sets `ready_at` when it
+marks a brief ready.
+
+## Tracked links, archive views, reports, and survey {#engagement}
+
+- **Signed redirect (D16):** every outbound link in a brief email (sources, "read on the web",
+  report-issue, survey) is `${APP_BASE_URL}/r/${token}`, where
+  `token = base64url(json) + "." + hex(HMAC_SHA256(LINK_SIGNING_SECRET, base64url(json)))` and
+  `json = {"v":1,"b":"<brief_id>","k":"source|brief|report_issue|survey","u":"<absolute https URL>"}`.
+  `GET /r/{token}` needs no session. It verifies the HMAC in constant time, inserts a `link_clicks` row
+  (user id taken from the brief), and responds `302` to `u`. A bad signature returns 404 (never an open
+  redirect). If the brief no longer exists, it redirects without logging. Tokens don't expire.
+- **Archive views:** `/briefs/[date]` inserts `link_clicks` with `kind = 'archive_view'` and `url = null`
+  (server-side, at most once per user, brief, and hour).
+- **Report an issue (D17):** `${APP_BASE_URL}/briefs/${YYYY-MM-DD}/report` (auth required). Inserts
+  `issue_reports` with `kind` in `factual_error|advice_concern|broken_link|formatting|other`, an optional
+  message (≤ 4,000 characters), and `brief_id`/`brief_date`. It then alerts `ADMIN_ALERT_EMAIL`.
+- **Weekly survey:** `${APP_BASE_URL}/feedback/weekly?rating=1..5` (auth required). The GET shows the
+  pre-selected rating and a submit button, and **only the POST writes** (`kind = 'weekly_survey'`,
+  `rating`). This is the same link-scanner rule as unsubscribe.
+- Users can insert and read their own `issue_reports`. Triage (`status`, `admin_note`, `resolved_at`) is
+  admin-only.
+
+## Email events (bounces and complaints) {#email-events}
+
+Resend webhook → chat service `POST /webhooks/email-events`, verified with `RESEND_WEBHOOK_SECRET`
+(Svix signature headers, constant-time compare, 5-minute timestamp tolerance). Look up the `deliveries`
+row by `provider_id`, or the `delay_notices` row if there is none (the status updates below apply to
+whichever row is found; suppression applies either way):
+- `email.delivered`: `status = 'delivered'`.
+- `email.bounced` (hard bounce): `status = 'bounced'`, set `profiles.email_suppressed_at` and
+  `email_suppressed_reason = 'bounce'`.
+- `email.complained`: `status = 'complained'`, suppress with reason `complaint`, and also set
+  `email_unsubscribed = true` with an `email_unsubscribe` consent row.
+- Every bounce and complaint alerts the founder. `bounce_spike` fires when more than 5% of today's sends
+  (minimum 3 events) bounce or complain.
+
+The deliverer skips email when `email_unsubscribed` **or** `email_suppressed_at is not null`. Only the
+service role can clear a suppression.
+
+## Account deletion and retention {#deletion}
+
+Settings → Delete account (D15) calls `auth.admin.deleteUser` on the server. Foreign keys then:
+- **Cascade (hard delete):** profile, holdings, watchlist, briefs, deliveries, conversations, messages,
+  link clicks, issue reports, accepted invite.
+- **Detach (kept):** `consents` (`user_id` set to null; `user_hash = sha256(user_id)` stays, as proof of
+  consent and opt-out) and `llm_usage` (`user_id` set to null; aggregate cost).
+- `consents.channel_address` and the consent text (for example, the phone number that texted STOP) are
+  kept on purpose as proof. Ask counsel about retention length (PRD D15).
+
+Profiles column guard (C13): when the web app writes through the user's session, the database silently
+keeps the old values of `email`, `email_verified`, `email_suppressed_*`, and `phone_verified`. Changing
+`phone_e164` resets `phone_verified` to false. `sms_opted_out`, `email_unsubscribed`, `onboarding_done`,
+and the preference columns stay user-writable; opt-out and opt-in changes must come with a consent row.
+`email` and `email_verified` are synced from Supabase Auth by trigger. Only server code using the service
+role (after OTP), or the Python workers, can mark a phone verified.
+
+## Environment variables
+
+See `.env.example` at the repo root.
+
+## Change log
+
+| Date | Change | By |
+|---|---|---|
+| 2026-09-16 | Initial contracts | Plan / dev agents |
+| 2026-09-16 | C2/C3 goal framing is `goal_aware`-only; C9 disclaimer placement table; C10 splits dropped from the quiet rule and funds always quiet; C4 consent types; C11 schedule, run ledger, LLM usage and budget, beta access, brief release, engagement, email events, deletion | Architect |
+| 2026-09-16 | C13 profiles column guard documented; C14 `consents.channel_address` | Architect |
+| 2026-09-16 | Invites changed to single-use link tokens with optional email binding (UX override of D2) | Architect |
+| 2026-09-16 | PO alignment with adopted overrides: §brief-release adds the content-free delay notice (O1; proposed `briefs.delay_notice_sent_at`, migration pending); inbound-email opt-out narrowed to unambiguous phrases with a "Turn emails back on" link and an unsubscribe link in every email chat reply footer (O4) | PO (Sarah) |
+| 2026-09-16 | F2: delay-notice storage is the `delay_notices` table (claim-before-send, unique per user/day/channel, P1 default `reason='flagged'`) plus `briefs.delay_notice_sent_at`; email events also update `delay_notices` | Architect |

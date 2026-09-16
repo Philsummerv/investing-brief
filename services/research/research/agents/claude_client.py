@@ -1,0 +1,481 @@
+"""Shared Claude API wrapper: refusal fallbacks, stop_reason handling, batches, usage logging.
+
+Agents depend on the `LLMClient` protocol so tests can swap in a fake.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any, Protocol
+
+import anthropic
+from pydantic import BaseModel
+
+from research.config import FALLBACK_BETA, WEB_SEARCH_TOOL_TYPE, Settings
+
+log = logging.getLogger(__name__)
+
+
+class LLMError(Exception):
+    """A request finished without usable output."""
+
+
+class RefusalError(LLMError):
+    def __init__(self, category: str | None, explanation: str | None = None) -> None:
+        super().__init__(f"refused (category={category}): {explanation or ''}".strip())
+        self.category = category
+
+
+class TruncatedError(LLMError):
+    """stop_reason was max_tokens even after raising the limit."""
+
+
+BATCH_CANCEL_WAIT_SECONDS = 120.0
+
+
+class DeadlineMissedError(LLMError):
+    """The stage deadline passed before a result was available. str() is "deadline" (CONTRACTS C7)."""
+
+    def __init__(self, detail: str = "") -> None:
+        super().__init__("deadline")
+        self.detail = detail
+
+
+@dataclass
+class BatchReport:
+    tag: str
+    items: int
+    deadline: str | None = None
+    batch_id: str | None = None
+    canceled: bool = False
+    batch_succeeded: int = 0
+    sync_fallbacks: int = 0
+    sync_succeeded: int = 0
+    missed: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
+    def log(self) -> None:
+        level = logging.WARNING if self.missed or self.errors else logging.INFO
+        log.log(level, "batch_summary %s", json.dumps(asdict(self), sort_keys=True))
+
+
+@dataclass
+class LLMRequest:
+    model: str
+    system: str
+    user: str
+    max_tokens: int
+    effort: str | None = None
+    tools: list[dict[str, Any]] | None = None
+    output_schema: dict[str, Any] | None = None
+
+    def base_params(self) -> dict[str, Any]:
+        output_config: dict[str, Any] = {}
+        if self.effort:
+            output_config["effort"] = self.effort
+        if self.output_schema is not None:
+            output_config["format"] = {"type": "json_schema", "schema": self.output_schema}
+        params: dict[str, Any] = {
+            "model": self.model,
+            "max_tokens": self.max_tokens,
+            "thinking": {"type": "adaptive"},
+            # The system prompt is the stable prefix; per-request data goes in the user turn.
+            "system": [{"type": "text", "text": self.system, "cache_control": {"type": "ephemeral"}}],
+            "messages": [{"role": "user", "content": self.user}],
+        }
+        if output_config:
+            params["output_config"] = output_config
+        if self.tools:
+            params["tools"] = self.tools
+        return params
+
+
+@dataclass
+class LLMResult:
+    text: str
+    stop_reason: str
+    model: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    fallback_used: bool = False
+    source_urls: list[str] = field(default_factory=list)
+
+    def json(self) -> Any:
+        try:
+            return json.loads(self.text)
+        except json.JSONDecodeError as exc:
+            raise LLMError(f"model output was not valid JSON: {exc}") from exc
+
+    def parse(self, model_cls: type[BaseModel]) -> Any:
+        return model_cls.model_validate(self.json())
+
+
+class LLMClient(Protocol):
+    async def complete(self, req: LLMRequest, *, tag: str) -> LLMResult: ...
+
+    async def run_batch(
+        self, reqs: dict[str, LLMRequest], *, tag: str, deadline: datetime | None = None
+    ) -> dict[str, LLMResult | LLMError]: ...
+
+
+def output_schema(model_cls: type[BaseModel]) -> dict[str, Any]:
+    """JSON schema accepted by structured outputs (unsupported constraints are moved to descriptions)."""
+    return anthropic.transform_schema(model_cls)
+
+
+def web_search_tool(max_uses: int, allowed_domains: tuple[str, ...] | list[str]) -> dict[str, Any]:
+    return {
+        "type": WEB_SEARCH_TOOL_TYPE,
+        "name": "web_search",
+        "max_uses": max_uses,
+        "allowed_domains": list(allowed_domains),
+    }
+
+
+def _collect_urls(blocks: list[Any]) -> list[str]:
+    urls: list[str] = []
+    for block in blocks:
+        btype = getattr(block, "type", None)
+        if btype == "web_search_tool_result":
+            content = getattr(block, "content", None)
+            if isinstance(content, list):
+                urls += [u for u in (getattr(r, "url", None) for r in content) if u]
+        elif btype == "text":
+            for citation in getattr(block, "citations", None) or []:
+                url = getattr(citation, "url", None)
+                if url:
+                    urls.append(url)
+    return list(dict.fromkeys(urls))
+
+
+def _text_of(blocks: list[Any]) -> str:
+    return "".join(getattr(b, "text", "") for b in blocks if getattr(b, "type", None) == "text")
+
+
+class _Usage:
+    def __init__(self) -> None:
+        self.input = self.output = self.cache_read = self.cache_write = 0
+
+    def add(self, usage: Any) -> None:
+        if usage is None:
+            return
+        self.input += getattr(usage, "input_tokens", 0) or 0
+        self.output += getattr(usage, "output_tokens", 0) or 0
+        self.cache_read += getattr(usage, "cache_read_input_tokens", 0) or 0
+        self.cache_write += getattr(usage, "cache_creation_input_tokens", 0) or 0
+
+
+def _fallback_ran(message: Any) -> bool:
+    if any(getattr(b, "type", None) == "fallback" for b in message.content):
+        return True
+    iterations = getattr(message.usage, "iterations", None) or []
+    return any(getattr(i, "type", None) == "fallback_message" for i in iterations)
+
+
+class ClaudeClient:
+    def __init__(
+        self,
+        settings: Settings,
+        client: anthropic.AsyncAnthropic | None = None,
+        *,
+        clock: Callable[[], datetime] | None = None,
+        sleep: Callable[[float], Awaitable[None]] | None = None,
+    ) -> None:
+        self._settings = settings
+        if client is None:
+            api_key = settings.anthropic_api_key.get_secret_value() if settings.anthropic_api_key else None
+            client = anthropic.AsyncAnthropic(api_key=api_key)
+        self._client = client
+        self._sync_sem = asyncio.Semaphore(settings.llm_sync_concurrency)
+        self._now = clock or (lambda: datetime.now(UTC))
+        self._sleep = sleep or asyncio.sleep
+        self.reports: list[BatchReport] = []
+
+    async def complete(self, req: LLMRequest, *, tag: str, deadline: datetime | None = None) -> LLMResult:
+        """Real-time call with `fallbacks="default"`. With a deadline, the call must start and finish before it."""
+        async with self._sync_sem:
+            if deadline is None:
+                return await self._complete_with_retry(req, tag=tag)
+            remaining = (deadline - self._now()).total_seconds()
+            if remaining <= 0:
+                raise _missed(tag, "deadline passed before start", deadline)
+            try:
+                result = await asyncio.wait_for(self._complete_with_retry(req, tag=tag), timeout=remaining)
+            except TimeoutError as exc:
+                raise _missed(tag, "in-flight call canceled at deadline", deadline) from exc
+            if self._now() > deadline:
+                raise _missed(tag, "finished after deadline", deadline)
+            return result
+
+    async def _complete_with_retry(self, req: LLMRequest, *, tag: str) -> LLMResult:
+        try:
+            try:
+                return await self._complete(req, tag=tag)
+            except TruncatedError:
+                if req.max_tokens >= self._settings.max_tokens_ceiling:
+                    raise
+                bigger = min(req.max_tokens * 2, self._settings.max_tokens_ceiling)
+                log.warning("llm tag=%s hit max_tokens=%d; retrying with %d", tag, req.max_tokens, bigger)
+                return await self._complete(_with_max_tokens(req, bigger), tag=tag)
+        except anthropic.APIError as exc:
+            raise LLMError(f"{tag}: {exc.__class__.__name__}: {exc}") from exc
+
+    async def _complete(self, req: LLMRequest, *, tag: str) -> LLMResult:
+        params = req.base_params()
+        user_turn = params["messages"][0]
+        blocks: list[Any] = []
+        usage = _Usage()
+        fallback = False
+        message: Any = None
+        for _ in range(self._settings.max_pause_continuations + 1):
+            messages = [user_turn] + ([{"role": "assistant", "content": blocks}] if blocks else [])
+            async with self._client.beta.messages.stream(
+                **{**params, "messages": messages},
+                betas=[FALLBACK_BETA],
+                fallbacks="default",
+            ) as stream:
+                message = await stream.get_final_message()
+            usage.add(message.usage)
+            fallback = fallback or _fallback_ran(message)
+            blocks = blocks + list(message.content)
+            if message.stop_reason != "pause_turn":
+                break
+            log.info("llm tag=%s pause_turn; continuing", tag)
+        else:
+            raise LLMError(
+                f"{tag}: still paused after {self._settings.max_pause_continuations} continuations"
+            )
+
+        result = LLMResult(
+            text=_text_of(blocks),
+            stop_reason=message.stop_reason or "",
+            model=message.model,
+            input_tokens=usage.input,
+            output_tokens=usage.output,
+            cache_read_tokens=usage.cache_read,
+            cache_write_tokens=usage.cache_write,
+            fallback_used=fallback,
+            source_urls=_collect_urls(blocks),
+        )
+        _log_usage(tag, result)
+        _raise_for_stop(message, tag)
+        return result
+
+    async def run_batch(
+        self, reqs: dict[str, LLMRequest], *, tag: str, deadline: datetime | None = None
+    ) -> dict[str, LLMResult | LLMError]:
+        """Batches API with a hard stage deadline (docs/CONTRACTS.md#pipeline-schedule).
+
+        Polling stops at `deadline - BATCH_FALLBACK_MARGIN_MINUTES`. The batch is then canceled (waiting up to
+        2 minutes for `ended`), results that already succeeded are kept, and every remaining item (plus any
+        refused, errored, or expired item) runs in real time with `fallbacks="default"`, which the Batches
+        API rejects, under LLM_SYNC_CONCURRENCY. Work still unfinished at the deadline is canceled and
+        returned as `DeadlineMissedError` ("deadline"). `deadline=None` (manual runs) waits for the batch.
+        """
+        if not reqs:
+            return {}
+        report = BatchReport(tag=tag, items=len(reqs), deadline=deadline.isoformat() if deadline else None)
+        results: dict[str, LLMResult | LLMError] = {}
+        retry: list[str] = []
+
+        stop_waiting = (
+            deadline - timedelta(minutes=self._settings.batch_fallback_margin_minutes) if deadline else None
+        )
+
+        if stop_waiting is not None and self._now() >= stop_waiting:
+            log.warning(
+                "batch tag=%s: past the batch cutoff %s; not submitting a batch",
+                tag,
+                stop_waiting.isoformat(),
+            )
+            retry = list(reqs)
+        else:
+            batch = await self._client.messages.batches.create(
+                requests=[{"custom_id": cid, "params": req.base_params()} for cid, req in reqs.items()]  # type: ignore[misc]
+            )
+            report.batch_id = batch.id
+            log.info("batch tag=%s id=%s submitted %d requests", tag, batch.id, len(reqs))
+            batch = await self._wait_for_batch(batch, stop_waiting, tag=tag, report=report)
+            if batch.processing_status == "ended":
+                async for item in await self._client.messages.batches.results(batch.id):
+                    self._take_batch_item(item, results, retry, tag=tag)
+            report.batch_succeeded = sum(isinstance(r, LLMResult) for r in results.values())
+            retry += [cid for cid in reqs if cid not in results and cid not in retry]
+
+        report.sync_fallbacks = len(retry)
+        await self._finish_sync(reqs, retry, results, tag=tag, deadline=deadline)
+        report.sync_succeeded = sum(isinstance(results[cid], LLMResult) for cid in retry)
+        report.missed = sorted(cid for cid, r in results.items() if isinstance(r, DeadlineMissedError))
+        report.errors = sorted(
+            cid
+            for cid, r in results.items()
+            if isinstance(r, LLMError) and not isinstance(r, DeadlineMissedError)
+        )
+        report.log()
+        self.reports.append(report)
+        return results
+
+    async def _wait_for_batch(
+        self, batch: Any, stop_waiting: datetime | None, *, tag: str, report: BatchReport
+    ) -> Any:
+        delay = self._settings.batch_poll_initial_seconds
+        while batch.processing_status != "ended":
+            remaining = (stop_waiting - self._now()).total_seconds() if stop_waiting else float("inf")
+            if remaining <= 0:
+                log.warning("batch tag=%s id=%s still %s at cutoff %s; canceling",
+                            tag, batch.id, batch.processing_status, stop_waiting)  # fmt: skip
+                report.canceled = True
+                await self._client.messages.batches.cancel(batch.id)
+                return await self._drain_canceled(batch.id)
+            await self._sleep(min(delay, remaining))
+            delay = min(delay * 1.5, self._settings.batch_poll_max_seconds)
+            batch = await self._client.messages.batches.retrieve(batch.id)
+            counts = batch.request_counts
+            log.info(
+                "batch tag=%s id=%s status=%s processing=%d succeeded=%d errored=%d",
+                tag, batch.id, batch.processing_status, counts.processing, counts.succeeded, counts.errored,
+            )  # fmt: skip
+        return batch
+
+    async def _drain_canceled(self, batch_id: str) -> Any:
+        """Wait up to 2 minutes for a canceled batch to reach `ended` so finished results can be read."""
+        grace_until = self._now() + timedelta(seconds=BATCH_CANCEL_WAIT_SECONDS)
+        batch = await self._client.messages.batches.retrieve(batch_id)
+        while batch.processing_status != "ended" and self._now() < grace_until:
+            await self._sleep(min(5.0, max((grace_until - self._now()).total_seconds(), 0.0)))
+            batch = await self._client.messages.batches.retrieve(batch_id)
+        return batch
+
+    def _take_batch_item(
+        self, item: Any, results: dict[str, LLMResult | LLMError], retry: list[str], *, tag: str
+    ) -> None:
+        cid = item.custom_id
+        outcome = item.result
+        if outcome.type == "succeeded":
+            message = outcome.message
+            result = LLMResult(text=_text_of(list(message.content)), stop_reason=message.stop_reason or "",
+                               model=message.model)  # fmt: skip
+            usage = _Usage()
+            usage.add(message.usage)
+            result.input_tokens, result.output_tokens = usage.input, usage.output
+            result.cache_read_tokens, result.cache_write_tokens = usage.cache_read, usage.cache_write
+            _log_usage(f"{tag}:{cid}", result)
+            try:
+                _raise_for_stop(message, f"{tag}:{cid}")
+                results[cid] = result
+            except LLMError as exc:
+                results[cid] = exc
+                retry.append(cid)
+        elif (
+            outcome.type == "errored" and getattr(outcome.error.error, "type", "") == "invalid_request_error"
+        ):
+            results[cid] = LLMError(f"invalid request: {outcome.error.error.message}")
+        else:
+            results[cid] = LLMError(f"batch item {outcome.type}")
+            retry.append(cid)
+
+    async def _finish_sync(
+        self,
+        reqs: dict[str, LLMRequest],
+        cids: list[str],
+        results: dict[str, LLMResult | LLMError],
+        *,
+        tag: str,
+        deadline: datetime | None,
+    ) -> None:
+        async def one(cid: str) -> None:
+            try:
+                results[cid] = await self.complete(reqs[cid], tag=f"{tag}:{cid}:sync", deadline=deadline)
+            except LLMError as exc:
+                results[cid] = exc
+
+        await asyncio.gather(*(one(cid) for cid in cids))
+
+
+def _missed(tag: str, what: str, deadline: datetime) -> DeadlineMissedError:
+    detail = f"{tag}: {what} ({deadline.isoformat()})"
+    log.warning("llm %s", detail)
+    return DeadlineMissedError(detail)
+
+
+def _with_max_tokens(req: LLMRequest, max_tokens: int) -> LLMRequest:
+    return LLMRequest(
+        model=req.model,
+        system=req.system,
+        user=req.user,
+        max_tokens=max_tokens,
+        effort=req.effort,
+        tools=req.tools,
+        output_schema=req.output_schema,
+    )
+
+
+def _raise_for_stop(message: Any, tag: str) -> None:
+    reason = message.stop_reason
+    if reason in ("end_turn", "stop_sequence"):
+        return
+    if reason == "refusal":
+        details = getattr(message, "stop_details", None)
+        raise RefusalError(getattr(details, "category", None), getattr(details, "explanation", None))
+    if reason == "max_tokens":
+        raise TruncatedError(f"{tag}: output truncated at max_tokens")
+    raise LLMError(f"{tag}: unexpected stop_reason {reason!r}")
+
+
+def _log_usage(tag: str, r: LLMResult) -> None:
+    log.info(
+        "llm tag=%s model=%s stop=%s in=%d out=%d cache_read=%d cache_write=%d fallback=%s",
+        tag, r.model, r.stop_reason, r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_write_tokens,
+        r.fallback_used,
+    )  # fmt: skip
+
+
+class LazyClaudeClient:
+    """Builds the real client on first use so stages that never call the model need no API key."""
+
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+        self._client: ClaudeClient | None = None
+
+    def _get(self) -> ClaudeClient:
+        if self._client is None:
+            if not self._settings.anthropic_api_key:
+                raise LLMError("ANTHROPIC_API_KEY is not set")
+            self._client = ClaudeClient(self._settings)
+        return self._client
+
+    async def complete(self, req: LLMRequest, *, tag: str) -> LLMResult:
+        return await self._get().complete(req, tag=tag)
+
+    async def run_batch(
+        self, reqs: dict[str, LLMRequest], *, tag: str, deadline: datetime | None = None
+    ) -> dict[str, LLMResult | LLMError]:
+        return await self._get().run_batch(reqs, tag=tag, deadline=deadline)
+
+
+async def execute(
+    llm: LLMClient,
+    reqs: dict[str, LLMRequest],
+    *,
+    use_batch: bool,
+    tag: str,
+    deadline: datetime | None = None,
+) -> dict[str, LLMResult | LLMError]:
+    """Run keyed requests through the Batches API, or concurrently in real time for dev/dry runs."""
+    if use_batch:
+        return await llm.run_batch(reqs, tag=tag, deadline=deadline)
+
+    async def one(cid: str, req: LLMRequest) -> tuple[str, LLMResult | LLMError]:
+        try:
+            return cid, await llm.complete(req, tag=f"{tag}:{cid}")
+        except LLMError as exc:
+            return cid, exc
+
+    return dict(await asyncio.gather(*(one(cid, req) for cid, req in reqs.items())))
