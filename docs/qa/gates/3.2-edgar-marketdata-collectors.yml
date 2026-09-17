@@ -1,0 +1,62 @@
+schema: 1
+story: '3.2'
+story_title: EDGAR + MarketDataProvider collectors
+gate: CONCERNS
+status_reason: The collectors are vendor-neutral and fixture-tested with partial failures recorded as designed.
+  The 429 handling is weak (short backoff, no Retry-After, untested), which feeds the quiet-masking defect in 3.3.
+  The watchlist inclusion and per-client EDGAR limiter are accepted by QA.
+reviewer: Quinn (BMAD QA, emulated)
+updated: '2026-09-16T00:00:00Z'
+top_issues:
+- id: COLL-001
+  severity: medium
+  finding: 429/5xx retry is 3 attempts with 0.5 s and 1 s sleeps and ignores Retry-After, so a Finnhub per-minute
+    429 exhausts retries in about 1.5 s and the source is recorded as failed.
+  suggested_action: Honor Retry-After or back off for several seconds up to the stage deadline; make backoff injectable;
+    add respx tests for 429->200 and 429 x3.
+  refs:
+  - services/research/research/collect/http.py:46,70
+  owner: research-service
+- id: COLL-002
+  severity: low
+  finding: Synchronous psycopg upserts run inside the async gather and block the event loop.
+  suggested_action: Batch the writes after gather, or use asyncio.to_thread.
+  refs:
+  - services/research/research/collect/collector.py:131,155
+  owner: research-service
+- id: COLL-003
+  severity: low
+  finding: Symbols with no securities row default to type stock, so unseeded mutual funds skip the D9 shortcut.
+  suggested_action: Depends on 1.3; alert on unknown symbols.
+  refs:
+  - services/research/research/collect/collector.py:54
+  owner: research-service
+- id: COLL-004
+  severity: low
+  finding: One malformed questionnaire row makes list_profiles raise and aborts the run for every user.
+  suggested_action: Validate each row, and skip and log the user id on failure.
+  refs:
+  - services/research/research/db.py:404-414
+  owner: research-service
+- id: COLL-005
+  severity: low
+  finding: The retry test uses real sleeps and nothing times the limiter spacing.
+  suggested_action: Inject the sleep and assert the limiter intervals.
+  refs:
+  - services/research/tests/test_collector.py:49-79
+  owner: research-service
+nfr_validation:
+  security:
+    status: PASS
+    notes: The Finnhub token goes in a header; the SEC UA is declared; logs hold symbols only.
+  performance:
+    status: CONCERNS
+    notes: About 170 symbols per 15-minute window, as documented; sync DB writes block the event loop (COLL-002).
+  reliability:
+    status: CONCERNS
+    notes: Weak 429 handling (COLL-001); deadline handling is good.
+  maintainability:
+    status: PASS
+    notes: Protocol plus fake adapter, recorded fixtures.
+waiver:
+  active: false

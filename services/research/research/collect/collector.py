@@ -11,7 +11,7 @@ import httpx
 
 from research.calendar_utils import collection_window_start, previous_trading_day
 from research.collect.edgar import EdgarClient
-from research.collect.http import CollectorError
+from research.collect.http import CollectorError, stage_deadline
 from research.collect.market_data import MarketDataProvider, build_provider
 from research.config import Settings
 from research.db import Storage
@@ -107,6 +107,7 @@ async def collect(
     """At `deadline`, unfinished symbols are canceled and stored with errors ["collect: deadline"]."""
     owns_http = http is None
     http = http or httpx.AsyncClient(timeout=settings.http_timeout_seconds, follow_redirects=True)
+    deadline_token = stage_deadline.set(deadline)
     try:
         market = market or build_provider(settings, http)
         edgar = EdgarClient(
@@ -158,5 +159,6 @@ async def collect(
             log.warning("collect: deadline %s reached; %d symbols not collected", deadline, len(pending))
         return results
     finally:
+        stage_deadline.reset(deadline_token)
         if owns_http:
             await http.aclose()

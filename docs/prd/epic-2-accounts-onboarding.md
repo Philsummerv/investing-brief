@@ -1,6 +1,6 @@
 # Epic 2: Accounts, holdings & onboarding
 
-> Sharded by the PO ("Sarah") on 2026-09-16 from `docs/prd.md` v0.2. **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
+> Sharded by the PO ("Sarah") on 2026-09-16 from `docs/prd.md` v0.3. **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
 > Precedence: product-owner decisions (PRD §1.3) > adopted overrides O1–O6 (PRD §1.3.1) > `docs/CONTRACTS.md` > PRD > architecture > plan.
 
 ## Sharding notes (PO)
@@ -8,7 +8,8 @@
 - **Overrides in force:** **O2** (invite link tokens), **O3** (no shares or weight in `format_only`), **O6** (delivery times), plus D6, D9, D10, D15.
 - **Depends on:** E1 (migrations applied, including the `auth.users` invite trigger). The first invite comes from SQL (`docs/architecture.md` §11.6; founder confirmation A1 pending).
   - **Story 2.1 must land before any E2E signup test can pass**, because the trigger rejects signups without a token.
-- **Suggested order:** 2.1 → 2.2 → 2.3 → 2.4 → 2.7 → 2.5 → 2.6. Make the compliance hotfix from `docs/front-end-spec.md` §13.2 (G1–G5, G9, G11, G12, G33) the first story of this epic, or run it alongside 2.1.
+- **Suggested order:** 2.1 → 2.2 → 2.3 → 2.4 → 2.7 → 2.5 → 2.6 → 2.8.
+  - Story 2.8 (added by the SM, approved by the team lead) is the accessibility and design-system pass over the finished screens. It can be split into 2.8a (forms/combobox) and 2.8b (chrome/tokens/chat). AC6's remaining-count needs a CONTRACTS change first (optional `remaining` in the web chat response) or the PM drops it. Full tasks: `docs/stories/2.8.story.md`. Make the compliance hotfix from `docs/front-end-spec.md` §13.2 (G1–G5, G9, G11, G12, G33) the first story of this epic, or run it alongside 2.1.
 - **Load for dev:**
   - `docs/front-end-spec.md` §2, §3.1–3.3, §3.7, §3.9, §4.1–4.4, §4.7, §4.11, §5, §7, §11.2, §11.6, and §12 gaps G2–G10, G14, G15, G19–G24, G26–G29, G33, G34.
   - CONTRACTS §questionnaire, §personalization-mode, §beta-access, §deletion.
@@ -64,3 +65,15 @@ As a user, I want a home page showing my status so that I know what to expect to
 1. It shows holdings count, the next delivery (local time, skipping weekends and holidays), and the latest brief link or unavailable state.
 2. The empty state before the first brief says "Your first brief arrives on the next trading day at HH:MM."
 3. It links to holdings, settings, archive, and chat.
+
+**Story 2.8: Accessibility & design-system pass** *(added by the SM, approved by the team lead 2026-09-16; full tasks in `docs/stories/2.8.story.md`)*
+As a keyboard or screen-reader user on a phone, I want every web page to meet WCAG 2.2 AA and the calm design system so that I can onboard, read briefs, and chat without barriers (NFR23, NFR24).
+1. axe (`@axe-core/playwright`) runs on every route visited by the E2E suite with zero serious or critical findings, and the CI e2e job fails otherwise (front-end-spec §7 "Testing").
+2. Forms show an error summary that receives focus and lists every error with links to fields, plus inline messages with `aria-invalid` and `aria-describedby`. Questionnaire Next and Back move focus to the step heading (G22).
+3. The ticker combobox follows APG 1.2 exactly as in spec §7 (roles, keys, separate `role=status` region, no non-option children in the listbox, no lost selection on blur, lookup-error state) (G19).
+4. Site chrome has a skip link, `aria-current="page"`, a labelled "Menu" disclosure below 640px, a Holdings nav item, and an Admin item only for admins. Global CSS honors `prefers-reduced-motion`, uses the system font stack (no Geist), and placeholders have at least 4.5:1 contrast (G26, G28).
+5. The primary color uses the `accent` token (`#2F5D8A`), replacing `emerald-800` everywhere, and the tokens in spec §5.1 are defined as CSS variables. No green is left in the palette (G31).
+6. Web chat uses `role="log"` for messages, a separate `role="status"` for pending ("Working on an answer…", then "Still working. Answers can take up to a minute." after 15 s), and `role="alert"` for errors. It shows the remaining count when 5 or fewer are left, keeps a draft in `sessionStorage` on 401, doesn't auto-scroll when the user has scrolled up, and doesn't smooth-scroll under reduced motion (G25, spec §3.5/§11.5).
+7. Onboarding shows a 3-step outer stepper (Account ✓ · Holdings · Preferences) with inner "Step n of 3". `account_types` in the questionnaire is pre-filled from holdings (G23, G24).
+8. The holdings editor uses a disclosure ("Import from a broker file") instead of `role="tab"` buttons, remove offers Undo, and every icon button's hit area is at least 24×24 px (G20 a11y parts).
+9. Settings has in-page section navigation, and the sticky save bar never hides focused fields (`scroll-padding`) (G27).

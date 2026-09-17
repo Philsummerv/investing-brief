@@ -1,7 +1,9 @@
 import json
 from datetime import date
 
-from chat.db import NewKbChunk, Profile
+import pytest
+
+from chat.db import Brief, NewKbChunk, Profile
 from chat.kb.ingest import DEFAULT_CORPUS_DIR, build_chunks, chunk_text, load_documents, parse_front_matter
 from chat.policy import POLICY_PROMPTS, build_system_prompt
 from chat.tools import TOOL_DEFINITIONS, ToolContext, execute_tool
@@ -47,14 +49,73 @@ def test_digest_rejects_bad_input(storage):
     assert execute_tool(ctx(storage), "nope", {}) == ("Unknown tool: nope", True)
 
 
-def test_todays_brief(storage):
-    from chat.db import Brief
-
+def test_todays_brief_missing(storage):
     content, _ = execute_tool(ctx(storage), "get_todays_brief", {})
     assert json.loads(content)["available"] is False
-    storage.briefs[(USER_ID, TODAY)] = Brief(TODAY, "Your brief", "md", "sms", {"title": "Your brief", "items": []})
-    content, _ = execute_tool(ctx(storage), "get_todays_brief", {})
-    assert json.loads(content)["brief"]["title"] == "Your brief"
+
+
+SECRET_ITEMS = {"title": "Your brief", "intro": "FLAGGED-CONTENT", "items": [{"symbol": "AAPL"}]}
+
+
+@pytest.mark.parametrize(
+    ("status", "review_status", "release_action", "viewable"),
+    [
+        # CHAT-TOOLS-001: same rule as the web isBriefViewable and the deliverer.
+        ("ready", "passed", None, True),
+        ("delivered", "passed", None, True),
+        ("ready", "rewritten", None, True),
+        ("ready", "flagged", "release", True),
+        ("delivered", "flagged", "release", True),
+        ("draft", "flagged", None, False),
+        ("ready", "flagged", None, False),
+        ("skipped", "flagged", "discard", False),
+        ("ready", "flagged", "discard", False),
+        ("draft", "pending", None, False),
+        ("ready", "pending", None, False),
+        ("draft", "passed", None, False),
+        ("failed", "passed", None, False),
+    ],
+)
+def test_todays_brief_review_gate(storage, status, review_status, release_action, viewable):
+    storage.briefs[(USER_ID, TODAY)] = Brief(
+        TODAY, "Your brief", "FLAGGED-CONTENT markdown", "FLAGGED-CONTENT sms", SECRET_ITEMS,
+        status=status, review_status=review_status, release_action=release_action,
+    )  # fmt: skip
+    content, is_error = execute_tool(ctx(storage), "get_todays_brief", {})
+    assert not is_error
+    data = json.loads(content)
+    assert data["available"] is viewable
+    if viewable:
+        assert data["brief"]["title"] == "Your brief"
+    else:
+        assert "FLAGGED-CONTENT" not in content and "Your brief" not in content
+
+
+def test_brief_gate_in_tool_even_if_storage_leaks(storage):
+    class LeakyStorage(type(storage)):
+        def get_brief(self, user_id, day):
+            return self.briefs.get((user_id, day))  # no gate
+
+    leaky = LeakyStorage()
+    leaky.profiles = storage.profiles
+    leaky.briefs[(USER_ID, TODAY)] = Brief(TODAY, "t", "FLAGGED-CONTENT", None, SECRET_ITEMS, "ready", "flagged")
+    content, _ = execute_tool(ToolContext(leaky, leaky.get_profile(USER_ID), TODAY), "get_todays_brief", {})
+    assert json.loads(content)["available"] is False and "FLAGGED-CONTENT" not in content
+
+
+def test_postgres_get_brief_filters_on_review_gate():
+    from chat.db import PostgresStorage
+
+    captured = []
+    pg = PostgresStorage.__new__(PostgresStorage)  # no pool: only the SQL is checked
+    pg._one = lambda sql, params=(): captured.append((" ".join(sql.split()), params))
+    assert pg.get_brief(USER_ID, TODAY) is None
+    [(sql, params)] = captured
+    assert "status in ('ready', 'delivered')" in sql
+    assert (
+        "review_status in ('passed', 'rewritten') or (review_status = 'flagged' and release_action = 'release')" in sql
+    )
+    assert params == (USER_ID, TODAY)
 
 
 class FakeEmbedder:

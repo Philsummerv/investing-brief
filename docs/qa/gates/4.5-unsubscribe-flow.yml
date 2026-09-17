@@ -1,0 +1,64 @@
+schema: 1
+story: '4.5'
+story_title: Unsubscribe flow (GET confirm / POST act / one-click)
+gate: CONCERNS
+status_reason: Implementation is correct and secure (GET read-only, constant-time HMAC, audit row first, no duplicate
+  rows, RFC 8058 status codes, proxy exclusions); both token vectors independently recomputed by QA. The AC1 no-write
+  proof is an E2E that has never run and checks the flag but not consent rows. Web-only verification is pending
+  CI.
+reviewer: Quinn (BMAD QA, emulated)
+updated: '2026-09-16T00:00:00Z'
+top_issues:
+- id: UNSUB-001
+  severity: low
+  finding: The GET no-write E2E asserts only email_unsubscribed (not consent rows) and has never run.
+  suggested_action: Assert the consents count is unchanged; add a Vitest inspect() test with a select-only mocked
+    admin client; run E2E via workflow_dispatch.
+  refs:
+  - apps/web/e2e/onboarding.spec.ts:219-221
+  owner: web-app
+- id: UNSUB-002
+  severity: low
+  finding: Concurrent one-click and form POSTs can both insert a consent row.
+  suggested_action: Accept, or use a conditional update ... where email_unsubscribed=false returning first.
+  refs:
+  - apps/web/src/app/api/unsubscribe/route.ts:31-42
+  owner: web-app
+- id: UNSUB-003
+  severity: low
+  finding: A multipart/form-data one-click body isn't detected (unsubscribes, but returns 303 instead of 200).
+  suggested_action: Detect List-Unsubscribe=One-Click whatever the content type.
+  refs:
+  - apps/web/src/lib/unsubscribe-request.ts:12
+  owner: web-app
+- id: UNSUB-004
+  severity: low
+  finding: consent_text stores the page heading ('Stop the daily brief email?') rather than a statement of what
+    the user did.
+  suggested_action: Add a dedicated consent text constant; counsel review in 6.4.
+  refs:
+  - apps/web/src/app/api/unsubscribe/route.ts:37
+  owner: web-app
+- id: UNSUB-005
+  severity: low
+  finding: No E2E for one-click success or a second POST writing no second row.
+  suggested_action: Add both.
+  refs:
+  - apps/web/e2e/onboarding.spec.ts
+  owner: web-app
+nfr_validation:
+  security:
+    status: PASS
+    notes: timingSafeEqual with a length check, UUID payload validation, server-only admin client, fixed same-origin
+      redirects.
+  performance:
+    status: PASS
+    notes: Two queries per POST.
+  reliability:
+    status: PASS
+    notes: Audit row first, idempotent.
+  maintainability:
+    status: PASS
+    notes: Pure token and parsing modules with unit tests.
+waiver:
+  active: false

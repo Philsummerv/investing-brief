@@ -1,6 +1,6 @@
 # Tech Stack
 
-> Extracted verbatim from `docs/architecture.md` (v0.1.2, 2026-09-16) by the PO for dev agents. **Do not edit here.** Edit `docs/architecture.md`, then re-extract. Cross-service shapes live in `docs/CONTRACTS.md`, which wins on conflict.
+> Extracted verbatim from `docs/architecture.md` (v0.1.3, 2026-09-16) by the PO for dev agents. **Do not edit here.** Edit `docs/architecture.md`, then re-extract. Cross-service shapes live in `docs/CONTRACTS.md`, which wins on conflict.
 
 Versions come from `apps/web/package.json`, `services/*/pyproject.toml`, Dockerfiles, CI, and the
 devcontainer. A caret or `>=` means the lockfile (web) or the resolver (Python) picks the exact version.
@@ -37,4 +37,3 @@ The Python services have **no lockfile yet** (see Next Steps).
 | CI | GitHub Actions (`dorny/paths-filter@v3`, `supabase/setup-cli@v1`) | | Lint, test, build, E2E | Founder's Windows machine can't build (Smart App Control) |
 | Dev env | Codespaces devcontainer (Ubuntu 24.04, Node 22, Py 3.12, docker-in-docker) | | Local stack | |
 | Error tracking | Sentry | to add (NFR20) | Web + both services | |
-

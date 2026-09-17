@@ -1,5 +1,4 @@
-// Hand-written from supabase/migrations/20260916000000_init.sql and 20260916010000_beta_ops.sql
-// (no Supabase CLI available). Keep in sync with the migrations. Row/Insert/Update must be `type`
+// Hand-written from supabase/migrations (init, beta_ops, delay_notice, qa_fixes; no Supabase CLI available). Keep in sync with the migrations. Row/Insert/Update must be `type`
 // aliases (not interfaces) so they satisfy supabase-js's GenericTable constraint.
 
 export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
@@ -129,6 +128,28 @@ export type BriefRow = {
   released_by: string | null;
   release_action: ReleaseAction | null;
   release_note: string | null;
+  delay_notice_sent_at: string | null;
+};
+
+/** One row of `brief_day_states(p_from, p_to)`: day metadata for the caller, never content. */
+export type BriefDayStateRow = Pick<
+  BriefRow,
+  "id" | "date" | "status" | "review_status" | "release_action" | "delay_notice_sent_at"
+>;
+
+export type DelayNoticeRow = {
+  id: string;
+  created_at: string;
+  user_id: string;
+  notice_date: string;
+  brief_id: string | null;
+  reason: "flagged";
+  channel: "email" | "sms";
+  variant: "before_noon" | "after_noon";
+  status: "queued" | "sent" | "failed" | "delivered" | "bounced" | "complained";
+  provider_id: string | null;
+  error: string | null;
+  sent_at: string | null;
 };
 
 export type DeliveryRow = {
@@ -165,10 +186,10 @@ export type MessageRow = {
 
 export type ConsentRow = {
   id: string;
-  /** Null after account deletion; `user_hash` remains. */
+  /** Null after account deletion (`user_hash` remains) or for a no-account SMS keyword (SMS-001). */
   user_id: string | null;
-  /** sha256(user_id) hex, set by trigger on insert. */
-  user_hash: string;
+  /** sha256(user_id) hex, set by trigger; null only for no-account sms_opt_out / sms_opt_in rows. */
+  user_hash: string | null;
   type: ConsentType;
   consent_text: string;
   version: string;
@@ -365,6 +386,10 @@ export type Database = {
         IssueReportRow,
         Pick<IssueReportRow, "user_id" | "kind"> & Partial<IssueReportRow>
       >;
+      delay_notices: Table<
+        DelayNoticeRow,
+        Pick<DelayNoticeRow, "user_id" | "notice_date" | "channel" | "variant"> & Partial<DelayNoticeRow>
+      >;
     };
     Views: {
       pipeline_stage_latest: View<PipelineRunRow>;
@@ -375,6 +400,16 @@ export type Database = {
       create_invite: {
         Args: { p_email?: string | null; p_days?: number; p_created_by?: string };
         Returns: string;
+      };
+      /** Signed-in users: metadata for every brief day of the caller in [p_from, p_to] (≤ 400 days). */
+      brief_day_states: {
+        Args: { p_from: string; p_to: string };
+        Returns: BriefDayStateRow[];
+      };
+      /** Service role only: true when the number's latest SMS consent event is an opt-out (SMS-001). */
+      sms_number_opted_out: {
+        Args: { p_phone: string };
+        Returns: boolean;
       };
     };
     Enums: { [_ in never]: never };

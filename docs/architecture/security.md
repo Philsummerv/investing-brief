@@ -1,6 +1,6 @@
 # Security
 
-> Extracted verbatim from `docs/architecture.md` (v0.1.2, 2026-09-16) by the PO for dev agents. **Do not edit here.** Edit `docs/architecture.md`, then re-extract. Cross-service shapes live in `docs/CONTRACTS.md`, which wins on conflict.
+> Extracted verbatim from `docs/architecture.md` (v0.1.3, 2026-09-16) by the PO for dev agents. **Do not edit here.** Edit `docs/architecture.md`, then re-extract. Cross-service shapes live in `docs/CONTRACTS.md`, which wins on conflict.
 
 - **RLS everywhere** (§9). Client-writable columns are narrowed by the profile guard trigger. New tables
   default to service-role only.
@@ -34,5 +34,3 @@
   checked against the collected or allowed set before they reach a brief.
 - **Transport:** HTTPS only (Vercel, Cloud Run). HSTS comes from the platform defaults.
 - **Dependencies:** Dependabot on npm and pip (to add). Pin Python dependencies with a lockfile.
-
-

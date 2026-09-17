@@ -50,6 +50,20 @@ class Brief:
     markdown: str | None
     sms_text: str | None
     items: Any
+    # Defaults are the not-yet-reviewed state, so a Brief is never viewable by accident.
+    status: str = "draft"
+    review_status: str = "pending"
+    release_action: str | None = None
+
+
+def is_brief_viewable(brief: Brief) -> bool:
+    """Same rule as the web app's isBriefViewable and the deliverer (CONTRACTS #brief-release):
+    ready/delivered, and either passed review or flagged and explicitly released."""
+    if brief.status not in ("ready", "delivered"):
+        return False
+    if brief.review_status in ("passed", "rewritten"):
+        return True
+    return brief.review_status == "flagged" and brief.release_action == "release"
 
 
 @dataclass
@@ -104,7 +118,10 @@ class Storage(Protocol):
 
     def get_holdings(self, user_id: str) -> list[Holding]: ...
     def get_watchlist(self, user_id: str) -> list[str]: ...
-    def get_brief(self, user_id: str, day: date) -> Brief | None: ...
+    def get_brief(self, user_id: str, day: date) -> Brief | None:
+        """The user's brief for `day`, only if it passed the review gate (is_brief_viewable)."""
+        ...
+
     def get_ticker_digest(self, symbol: str, on_or_before: date) -> TickerDigest | None: ...
 
     def get_or_create_conversation(self, user_id: str, channel: Channel, day: date) -> str: ...
@@ -255,11 +272,19 @@ class PostgresStorage:
         return [r[0] for r in rows]
 
     def get_brief(self, user_id: str, day: date) -> Brief | None:
+        # The review gate is applied in SQL so flagged or unreviewed content never leaves the database.
         row = self._one(
-            "select date, title, markdown, sms_text, items from public.briefs where user_id = %s and date = %s",
+            """
+            select date, title, markdown, sms_text, items, status, review_status, release_action
+            from public.briefs
+            where user_id = %s and date = %s
+              and status in ('ready', 'delivered')
+              and (review_status in ('passed', 'rewritten')
+                   or (review_status = 'flagged' and release_action = 'release'))
+            """,
             (user_id, day),
         )
-        return Brief(date=row[0], title=row[1], markdown=row[2], sms_text=row[3], items=row[4]) if row else None
+        return Brief(*row) if row else None
 
     def get_ticker_digest(self, symbol: str, on_or_before: date) -> TickerDigest | None:
         row = self._one(
@@ -371,7 +396,11 @@ class PostgresStorage:
         self._exec("update public.profiles set email_unsubscribed = %s where user_id = %s", (unsubscribed, user_id))
 
     # Knowledge base
-    _VERSION_FILTER = "corpus_version = coalesce(%s, (select max(corpus_version) from public.kb_chunks))"
+    # KB-003: with no pinned version, use the most recently ingested one (not the text-sorted maximum).
+    _VERSION_FILTER = (
+        "corpus_version = coalesce(%s, (select corpus_version from public.kb_chunks "
+        "group by corpus_version order by max(created_at) desc limit 1))"
+    )
 
     def kb_search_fts(self, query: str, *, topic: str | None, limit: int, corpus_version: str | None) -> list[KbChunk]:
         # plainto_tsquery ANDs every term; OR them instead so partial matches still rank.
@@ -466,6 +495,7 @@ class InMemoryStorage:
         self.messages: list[_MemMessage] = []
         self.consents: list[dict[str, Any]] = []
         self.kb: list[tuple[str, NewKbChunk]] = []
+        self.kb_ingested_seq: dict[str, int] = {}  # stands in for max(created_at) per corpus_version
         self._lock = threading.Lock()
 
     def add_profile(self, profile: Profile) -> Profile:
@@ -494,7 +524,8 @@ class InMemoryStorage:
         return list(self.watchlists.get(user_id, []))
 
     def get_brief(self, user_id: str, day: date) -> Brief | None:
-        return self.briefs.get((user_id, day))
+        brief = self.briefs.get((user_id, day))
+        return brief if brief is not None and is_brief_viewable(brief) else None
 
     def get_ticker_digest(self, symbol: str, on_or_before: date) -> TickerDigest | None:
         dates = [d for (s, d) in self.digests if s == symbol and d <= on_or_before]
@@ -579,7 +610,8 @@ class InMemoryStorage:
         self.profiles[user_id].email_unsubscribed = unsubscribed
 
     def _kb_rows(self, topic: str | None, corpus_version: str | None) -> list[tuple[int, NewKbChunk]]:
-        version = corpus_version or max((v for v, _ in self.kb), default=None)
+        present = {v for v, _ in self.kb}
+        version = corpus_version or max(present, key=lambda v: self.kb_ingested_seq.get(v, -1), default=None)
         return [(i, c) for i, (v, c) in enumerate(self.kb) if v == version and (topic is None or c.topic == topic)]
 
     def kb_search_fts(self, query: str, *, topic: str | None, limit: int, corpus_version: str | None) -> list[KbChunk]:
@@ -604,6 +636,7 @@ class InMemoryStorage:
 
     def kb_replace_corpus(self, corpus_version: str, chunks: Sequence[NewKbChunk]) -> int:
         self.kb = [(v, c) for v, c in self.kb if v != corpus_version] + [(corpus_version, c) for c in chunks]
+        self.kb_ingested_seq[corpus_version] = max(self.kb_ingested_seq.values(), default=0) + 1
         return len(chunks)
 
 

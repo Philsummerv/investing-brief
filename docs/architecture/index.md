@@ -1,6 +1,6 @@
 # Investing Brief Architecture: Dev Agent Shards
 
-> Extracted by the PO ("Sarah") on 2026-09-16 from `docs/architecture.md` v0.1.2 (re-extracted after the `delay_notices` migration). The shards are verbatim copies. **Do not edit them.** Edit `docs/architecture.md`, then re-extract.
+> Extracted by the PO ("Sarah") on 2026-09-16 from `docs/architecture.md` v0.1.3 (re-extracted after the Architect fixes F15–F19 and F22). The shards are verbatim copies. **Do not edit them.** Edit `docs/architecture.md`, then re-extract.
 > Cross-service JSON shapes, tokens, flags, schedules, and copy constants live in `docs/CONTRACTS.md`, which takes precedence over the architecture.
 
 ## Always load (every dev story)
@@ -22,5 +22,5 @@
 | §8 Core workflows | Pipeline deadlines, batch fallback, budget, email reply, STOP, unsubscribe, flagged release + delay notice |
 | §11 Infrastructure and deployment | Deploy, Scheduler, secrets, environments, founder bootstrap invite (§11.6) |
 | §12 Error handling | Degradation, retries, logging, idempotency |
-| §16 Required code changes | The Scrum Master turns each row into tasks inside the matching story (row 17 = delay notice, Story 4.4 AC5) |
+| §16 Required code changes | The Scrum Master turns each row into tasks inside the matching story (row 17 = delay notice, Story 4.4 AC5; row 18 = degraded digests, Story 3.4, CONTRACTS §degraded-digests) |
 | §18.1 Decisions A1–A6 | Pending founder confirmation (see `docs/po-validation.md`) |

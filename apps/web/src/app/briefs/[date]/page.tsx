@@ -23,32 +23,38 @@ export default async function BriefPage({ params }: PageProps<"/briefs/[date]">)
   if (!isIsoDate(date)) notFound();
 
   const { supabase, user } = await requireUser(`/briefs/${date}`);
-  const [profile, metaRes] = await Promise.all([
+  // Day metadata (including held and in-review days) comes from brief_day_states(); a plain `briefs`
+  // select only returns viewable rows under RLS (CONTRACTS #brief-visibility).
+  const [profile, dayRes] = await Promise.all([
     loadProfile(supabase, user.id),
-    supabase
-      .from("briefs")
-      .select("id,status,review_status,release_action")
-      .eq("user_id", user.id)
-      .eq("date", date)
-      .maybeSingle(),
+    supabase.rpc("brief_day_states", { p_from: date, p_to: date }),
   ]);
-  if (metaRes.error) throw metaRes.error;
+  if (dayRes.error) throw dayRes.error;
+  const day = dayRes.data?.[0] ?? null;
 
   const timezone = profile?.timezone ?? "America/New_York";
   const today = localDate(timezone);
-  const state = briefDayState({ date, today, localTime: localTime(timezone), brief: metaRes.data });
+  const state = briefDayState({ date, today, localTime: localTime(timezone), brief: day });
 
-  // Content is fetched only for viewable briefs; held (flagged/discarded) content is never loaded.
+  // Content is fetched only for viewable briefs; held (flagged/discarded/in review) content is never loaded.
   let content = null;
   let title: string | null = null;
   let markdown: string | null = null;
-  if (state.kind === "available" && metaRes.data) {
-    const { data, error } = await supabase.from("briefs").select("title,items,markdown").eq("id", metaRes.data.id).single();
+  if (state.kind === "available" && day) {
+    const { data, error } = await supabase
+      .from("briefs")
+      .select("title,items,markdown")
+      .eq("id", day.id)
+      .maybeSingle();
     if (error) throw error;
-    content = parseBriefContent(data.items, personalizationMode());
-    title = data.title;
-    markdown = data.markdown;
+    if (data) {
+      content = parseBriefContent(data.items, personalizationMode());
+      title = data.title;
+      markdown = data.markdown;
+    }
   }
+  // Released after a quality-check hold (spec §11.4 "Released late").
+  const releasedLate = state.kind === "available" && day?.review_status === "flagged" && day.release_action === "release";
 
   return (
     <div className="mx-auto max-w-3xl">

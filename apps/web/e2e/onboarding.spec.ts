@@ -213,12 +213,17 @@ test("invited user can sign up, add holdings, set preferences and unsubscribe", 
     const userId = profile!.user_id;
     const token = `${Buffer.from(userId).toString("base64url")}.${createHmac("sha256", secret!).update(userId).digest("hex")}`;
 
+    const countConsents = async () =>
+      (await admin.from("consents").select("id", { count: "exact", head: true }).eq("user_id", userId)).count;
+    const consentsBefore = await countConsents();
+
     await page.goto(`/unsubscribe?token=${token}`);
     await expect(page.getByRole("heading", { name: "Stop the daily brief email?" })).toBeVisible();
     await expect(page.getByText(/at e•••@example\.com/)).toBeVisible();
-    // The GET changed nothing.
+    // The GET changed nothing: no flag and no consent row.
     const before = await admin.from("profiles").select("email_unsubscribed").eq("user_id", userId).single();
     expect(before.data?.email_unsubscribed).toBe(false);
+    expect(await countConsents()).toBe(consentsBefore);
 
     await page.getByRole("button", { name: "Unsubscribe" }).click();
     await expect(page).toHaveURL(/\/unsubscribed\?status=success$/);

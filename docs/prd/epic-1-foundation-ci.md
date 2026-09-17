@@ -1,6 +1,6 @@
 # Epic 1: Foundation & CI
 
-> Sharded by the PO ("Sarah") on 2026-09-16 from `docs/prd.md` v0.2. **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
+> Sharded by the PO ("Sarah") on 2026-09-16 from `docs/prd.md` v0.3. **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
 > Precedence: product-owner decisions (PRD §1.3) > adopted overrides O1–O6 (PRD §1.3.1) > `docs/CONTRACTS.md` > PRD > architecture > plan.
 
 ## Sharding notes (PO)
@@ -9,7 +9,7 @@
 - **Suggested order:** 1.1 → 1.2 → 1.4 → 1.3 → 1.5.
 - **Load for dev:** `docs/architecture/tech-stack.md`, `source-tree.md`, `test-strategy.md` (DB/RLS row), `security.md`; `docs/architecture.md` §9 (schema), §11 (infra and deployment), §16 rows 1–2.
 - **As-built state (2026-09-16):** most scaffolding exists, but:
-  - The repo has **no commits yet**, so CI has never run and branch protection can't be set (AC 1.4.3).
+  - The repo is committed and pushed (`bc2ff34` on `main`, https://github.com/Philsummerv/investing-brief). **The founder still has to confirm a green CI run and turn on branch protection** (AC 1.4.3).
   - ~~`.gitignore` doesn't cover `.env.staging` or `.env.prod`~~ Resolved: the root `.gitignore` ignores `.env.*` except the example files (AC 1.1.4).
   - There is no `supabase/tests/rls.sql` (AC 1.2.3) and no `supabase/config.toml` (CI runs `supabase init`).
   - `database.types.ts` predates migration `20260916010000_beta_ops.sql` (AC 1.2.4).

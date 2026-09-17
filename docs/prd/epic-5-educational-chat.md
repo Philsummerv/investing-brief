@@ -1,6 +1,6 @@
 # Epic 5: Educational chat
 
-> Sharded by the PO ("Sarah") on 2026-09-16 from `docs/prd.md` v0.2. **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
+> Sharded by the PO ("Sarah") on 2026-09-16 from `docs/prd.md` v0.3. **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
 > Precedence: product-owner decisions (PRD §1.3) > adopted overrides O1–O6 (PRD §1.3.1) > `docs/CONTRACTS.md` > PRD > architecture > plan.
 
 ## Sharding notes (PO)
@@ -9,6 +9,7 @@
 - **Depends on:** E1. The tools read briefs and digests (E3/E4 data, or fixtures).
   - Story 5.5 depends on the brief email's reply-to address (4.4) and a Resend inbound route.
   - Story 5.6 is independent. Ship it early, because STOP handling must work regardless of `SMS_ENABLED`.
+- **Unknown email senders:** the one generic reply is opt-in behind `EMAIL_REPLY_UNKNOWN_SENDERS` (default false for the founder beta; FR33, Story 5.5 AC3).
 - **Suggested order:** 5.1 → 5.2 → 5.3 → 5.6 → 5.4 → 5.5 → 5.7.
 - **Keys:** `ANTHROPIC_API_KEY`, `CHAT_SERVICE_SHARED_SECRET`, `INBOUND_EMAIL_WEBHOOK_SECRET`, `RESEND_WEBHOOK_SECRET`; optional `VOYAGE_API_KEY`; GitHub Actions secret `ANTHROPIC_API_KEY_EVAL` for 5.7. Twilio credentials aren't needed until 6.5 (5.6 is tested with signed fixtures).
 - **Load for dev:**
@@ -48,7 +49,7 @@ As a user, I want to chat on the web so that I can ask questions without email.
 As a user, I want to reply to my brief email so that I can ask questions from my inbox.
 1. The inbound webhook verifies its signature, matches the sender to a verified profile email, and strips quoted and signature text.
 2. The reply is threaded (In-Reply-To/References), includes the disclaimer per FR32, and both turns are stored.
-3. Unknown senders get one generic reply with no user data. Only the CONTRACTS unambiguous opt-out phrases unsubscribe (tested on a table of phrases, including near-misses like "how do I unsubscribe?" and "remove me from this position?" that must go to chat). The confirmation includes a "Turn emails back on" link to `/settings#email` (O4).
+3. Unknown senders get one generic reply with no user data, only when `EMAIL_REPLY_UNKNOWN_SENDERS=true` (default false for the founder beta). Only the CONTRACTS unambiguous opt-out phrases unsubscribe (tested on a table of phrases, including near-misses like "how do I unsubscribe?" and "remove me from this position?" that must go to chat). The confirmation includes a "Turn emails back on" link to `/settings#email` (O4).
 
 **Story 5.6: SMS inbound webhook & opt-out keywords**
 As an SMS recipient, I want STOP, plain-language opt-out, START, and HELP to always work so that my consent choices are honored.

@@ -2,47 +2,16 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Alert, Button, Card } from "@/components/ui";
 import { EMAIL_UNSUBSCRIBE_TEXT } from "@/lib/constants";
-import { maskEmail } from "@/lib/mask";
-import { createAdminClient } from "@/lib/supabase/admin";
-import { verifyUnsubscribeToken } from "@/lib/unsubscribe";
+import { inspectUnsubscribeToken } from "@/lib/unsubscribe-inspect";
 
 export const metadata: Metadata = { title: "Unsubscribe", robots: { index: false } };
 
-type LinkState =
-  | { kind: "invalid" }
-  | { kind: "already" }
-  | { kind: "confirm"; masked: string | null };
-
-/**
- * Read-only look at the link (spec §3.6). This GET never writes: corporate mail scanners pre-fetch
- * links, so only the button's POST to /api/unsubscribe unsubscribes.
- */
-async function inspect(token: string): Promise<LinkState> {
-  let userId: string | null;
-  try {
-    userId = verifyUnsubscribeToken(token);
-  } catch {
-    return { kind: "confirm", masked: null }; // misconfigured: let the POST report the error
-  }
-  if (!userId) return { kind: "invalid" };
-  try {
-    const { data } = await createAdminClient()
-      .from("profiles")
-      .select("email,email_unsubscribed")
-      .eq("user_id", userId)
-      .maybeSingle();
-    if (!data) return { kind: "invalid" };
-    if (data.email_unsubscribed) return { kind: "already" };
-    return { kind: "confirm", masked: maskEmail(data.email) };
-  } catch {
-    return { kind: "confirm", masked: null };
-  }
-}
-
+// Confirmation page for email footer links. The GET only reads (see inspectUnsubscribeToken);
+// the button POSTs to /api/unsubscribe, which is the only thing that unsubscribes.
 export default async function UnsubscribePage({ searchParams }: PageProps<"/unsubscribe">) {
   const { token, error } = await searchParams;
   const value = typeof token === "string" ? token : "";
-  const state: LinkState = value ? await inspect(value) : { kind: "invalid" };
+  const state = await inspectUnsubscribeToken(value);
   const manageLink = (
     <Link href="/settings#email" className="text-sm font-medium text-emerald-800 underline underline-offset-2">
       Log in to manage your email settings

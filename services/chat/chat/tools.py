@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from chat.db import KbChunk, Profile, Storage
+from chat.db import KbChunk, Profile, Storage, is_brief_viewable
 from chat.embeddings import Embedder
 from chat.policy import PersonalizationMode
 
@@ -113,13 +113,15 @@ def _json(data: Any) -> str:
 
 def get_todays_brief(ctx: ToolContext, _args: dict[str, Any]) -> str:
     brief = ctx.storage.get_brief(ctx.profile.user_id, ctx.today)
-    if brief is None:
+    # Storage already applies the review gate; check again so no storage implementation can leak a flagged
+    # or unreviewed brief to the model. Say nothing about why it's unavailable.
+    if brief is None or not is_brief_viewable(brief):
         return _json(
             {
                 "available": False,
                 "date": ctx.today,
-                "message": "No brief has been generated for the user today (it may not be ready yet, or today "
-                "may be a market holiday or weekend).",
+                "message": "No brief is available for the user today yet. It may still be in preparation, or "
+                "today may be a market holiday or weekend.",
             }
         )
     return _json(
@@ -207,9 +209,11 @@ def search_knowledge_base(ctx: ToolContext, args: dict[str, Any]) -> str:
 
     focus = ctx.profile.questionnaire.get("chat_focus") if isinstance(ctx.profile.questionnaire, dict) else None
     fused = _rrf_merge(result_lists)
+    # KB-001: relevance decides the order. The user's chat_focus only breaks exact ties, so a weak on-focus
+    # chunk can never outrank a better off-focus match.
     ranked = sorted(
         fused.values(),
-        key=lambda item: -(item[0] * (1.25 if topic is None and focus and item[1].topic == focus else 1.0)),
+        key=lambda item: (-item[0], 0 if topic is None and focus and item[1].topic == focus else 1),
     )[: ctx.kb_limit]
     if not ranked:
         return _json({"results": [], "message": "No matching knowledge-base passages."})

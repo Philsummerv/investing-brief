@@ -1,6 +1,6 @@
 # Investing Brief PRD: Sharded Epics
 
-> Sharded by the PO ("Sarah") on 2026-09-16 from `docs/prd.md` v0.2 for the Scrum Master.
+> Sharded by the PO ("Sarah") on 2026-09-16 from `docs/prd.md` v0.3 for the Scrum Master.
 > **`docs/prd.md` stays the source of truth.** Goals, settled decisions, FR/NFR text, UI goals, technical assumptions, and the PM checklist live only there. Edit the PRD, then re-shard.
 > PO validation, follow-ups, and pending founder decisions: `docs/po-validation.md`.
 
@@ -12,14 +12,14 @@ Product-owner decisions (PRD §1.3) > adopted overrides O1–O6 (PRD §1.3.1) > 
 | Epic | File | Stories | Covers | Depends on |
 |---|---|---|---|---|
 | E1 Foundation & CI | [epic-1-foundation-ci.md](epic-1-foundation-ci.md) | 1.1–1.5 | NFR9, NFR10, NFR25 | Founder accounts |
-| E2 Accounts, holdings & onboarding | [epic-2-accounts-onboarding.md](epic-2-accounts-onboarding.md) | 2.1–2.7 | FR1–FR10 | E1; first invite via SQL (A1) |
-| E3 Morning research pipeline | [epic-3-research-pipeline.md](epic-3-research-pipeline.md) | 3.1–3.6 | FR11–FR17 | E1; Anthropic, Finnhub, SEC UA |
+| E2 Accounts, holdings & onboarding | [epic-2-accounts-onboarding.md](epic-2-accounts-onboarding.md) | 2.1–2.8 | FR1–FR10, NFR23–24 | E1; first invite via SQL (A1) |
+| E3 Morning research pipeline | [epic-3-research-pipeline.md](epic-3-research-pipeline.md) | 3.1–3.7 | FR11–FR17 | E1; Anthropic, Finnhub, SEC UA |
 | E4 Brief composition, review & delivery | [epic-4-brief-delivery.md](epic-4-brief-delivery.md) | 4.1–4.7 | FR18–FR28 | E2, E3; Resend domain (delay-notice migration landed) |
 | E5 Educational chat | [epic-5-educational-chat.md](epic-5-educational-chat.md) | 5.1–5.7 | FR29–FR36 | E1 (5.5 needs 4.4) |
 | E6 Launch readiness | [epic-6-launch-readiness.md](epic-6-launch-readiness.md) | 6.1–6.7 | FR37–FR38, NFR20–22 | E1–E5; counsel, license |
 | E7 Post-MVP backlog | [epic-7-post-mvp-backlog.md](epic-7-post-mvp-backlog.md) | titles only | — | — |
 
-39 MVP stories. Every epic leaves production deployable (PRD §5).
+41 MVP stories (39 from the PM, plus 2.8 and 3.7 added by the SM and approved by the team lead). Every epic leaves production deployable (PRD §5).
 
 ## Cross-cutting rules every story must respect
 - **Adopted overrides (PRD §1.3.1):**

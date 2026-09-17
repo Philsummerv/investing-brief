@@ -1,6 +1,6 @@
 # Test Strategy
 
-> Extracted verbatim from `docs/architecture.md` (v0.1.2, 2026-09-16) by the PO for dev agents. **Do not edit here.** Edit `docs/architecture.md`, then re-extract. Cross-service shapes live in `docs/CONTRACTS.md`, which wins on conflict.
+> Extracted verbatim from `docs/architecture.md` (v0.1.3, 2026-09-16) by the PO for dev agents. **Do not edit here.** Edit `docs/architecture.md`, then re-extract. Cross-service shapes live in `docs/CONTRACTS.md`, which wins on conflict.
 
 | Level | Scope | Tooling | Where | When in CI |
 |---|---|---|---|---|
@@ -11,5 +11,3 @@
 | E2E | Invite seed → signup → confirm → holdings → questionnaire → archive empty state → unsubscribe POST | Playwright + local Supabase | `apps/web/e2e` | `main` + manual dispatch |
 | Advice-refusal eval | About 50 single- and multi-turn adversarial prompts against the real chat assistant **and** composer/reviewer samples. Hard rules graded by code (no directive verbs, no targets or %, disclaimer present, reframe present); 100% pass is required. | pytest runner + `ANTHROPIC_API_KEY_EVAL` | `services/chat/evals/` | Only when policy, prompts, model config, KB, or `MODEL_*` change; not on forks; results artifact uploaded |
 | Manual staging | Story 6.7 script, email client rendering (Gmail, Apple Mail, Outlook, dark mode, images off, 320px) | human | runbook | Before inviting anyone |
-
-

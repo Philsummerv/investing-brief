@@ -75,7 +75,7 @@ def llm_handler(req, tag):
             "learning_note": {"term": "Share buyback", "explanation": "When a company purchases its own shares."},
             "sms_text": "Apple expanded its buyback; the rest of your holdings were quiet.",
         }  # fmt: skip
-    if req.system == reviewer.REVIEWER_SYSTEM:
+    if req.system in (reviewer.REVIEWER_SYSTEM_FORMAT_ONLY, reviewer.REVIEWER_SYSTEM_GOAL_AWARE):
         return {"passed": True, "violations": [], "summary": "OK"}
     raise AssertionError(f"unexpected request {tag}")
 

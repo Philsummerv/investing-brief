@@ -1,0 +1,64 @@
+schema: 1
+story: '3.5'
+story_title: Macro agent
+gate: CONCERNS
+status_reason: Upsert per date, the cutoff fallback and theme source hygiene work (LLM-error fallback verified by
+  a QA probe). But model-written index moves overwrite the collected quotes unchecked, and most failure paths are
+  untested. FRED deviation and empty fallback calendar are accepted pending PM rewording.
+reviewer: Quinn (BMAD QA, emulated)
+updated: '2026-09-16T00:00:00Z'
+top_issues:
+- id: MACRO-001
+  severity: medium
+  finding: The model's `indices` replace the collected ETF quotes with no check or citation; a probe's invented
+    'S&P 500 futures +9.9%' was stored.
+  suggested_action: Make indices code-owned (collected INDEX_PROXIES quotes); futures moves only in cited themes
+    or summary; add a test.
+  refs:
+  - services/research/research/agents/macro.py:96-105
+  owner: research-service
+- id: MACRO-002
+  severity: low
+  finding: The 'at most 4 themes' limit isn't enforced (the probe kept 6).
+  suggested_action: Slice to [:4] after filtering.
+  refs:
+  - services/research/research/agents/macro.py:100-104
+  owner: research-service
+- id: MACRO-003
+  severity: low
+  finding: clean_sources keeps any URL on an allow-listed domain even if research never saw it (an invented reuters.com
+    path was kept); the analyst uses the same helper.
+  suggested_action: Require URLs to be in known_urls; use the domain allow-list only as a second filter.
+  refs:
+  - services/research/research/agents/digest_utils.py:41
+  owner: research-service
+- id: MACRO-004
+  severity: low
+  finding: index_quotes catches only CollectorError; any other provider exception fails the macro stage and, with
+    --stage all, the rest of the run.
+  suggested_action: Catch per symbol and fall back.
+  refs:
+  - services/research/research/agents/macro.py:70-76
+  owner: research-service
+- id: MACRO-005
+  severity: low
+  finding: No tests for LLMError fallback, deadline cancel, theme filtering, or skip/force.
+  suggested_action: Add focused tests.
+  refs:
+  - services/research/tests/test_macro.py
+  owner: research-service
+nfr_validation:
+  security:
+    status: PASS
+    notes: Allow-listed web search.
+  performance:
+    status: PASS
+    notes: Two calls per day.
+  reliability:
+    status: CONCERNS
+    notes: MACRO-004 and untested failure paths.
+  maintainability:
+    status: PASS
+    notes: Clear structure.
+waiver:
+  active: false

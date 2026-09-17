@@ -1,0 +1,58 @@
+schema: 1
+story: '1.1'
+story_title: Monorepo scaffold & Codespaces dev environment
+gate: CONCERNS
+status_reason: Layout, env example, README and gitignore are in place, but the scaffold has never been built (no
+  Codespaces smoke run, no CI run), and AC1 is only partly met because the Supabase CLI is not installed.
+reviewer: Quinn (BMAD QA, emulated)
+updated: '2026-09-16T00:00:00Z'
+top_issues:
+- id: SCAF-001
+  severity: medium
+  finding: The Supabase CLI isn't installed. post-create prints `npx supabase`, but the README uses bare `supabase`,
+    and there is no supabase/config.toml.
+  suggested_action: Add the devcontainer supabase-cli feature (or npm i -g supabase) and align the README. config.toml
+    is tracked in 1.4.
+  refs:
+  - .devcontainer/post-create.sh:22
+  - README.md:70-76
+  owner: infra (chat-service)
+- id: SCAF-002
+  severity: low
+  finding: The story's smoke command passes --fixtures services/research/fixtures/demo.json, which isn't in the
+    research image, and the ./out bind mount may not be writable by uid 10001.
+  suggested_action: Run the fixture dry run from the venv, or mount fixtures/ into the container.
+  refs:
+  - services/research/Dockerfile:11
+  owner: infra (chat-service)
+- id: SCAF-003
+  severity: low
+  finding: 'Doc drift: README says Next.js 15 and Node 20+ (tech stack: Next 16, Node 22); infra/README says SMS
+    until 21:00 (CONTRACTS: 20:45).'
+  suggested_action: Align the docs.
+  refs:
+  - README.md:25,66
+  - infra/README.md:142
+  owner: infra (chat-service)
+- id: SCAF-004
+  severity: low
+  finding: .env.example omits the ANALYST_CONCURRENCY, LLM_SYNC_CONCURRENCY and DELIVERY_MAX_ATTEMPTS tunables.
+  suggested_action: Add them commented out, with their defaults.
+  refs:
+  - .env.example
+  owner: infra (chat-service)
+nfr_validation:
+  security:
+    status: PASS
+    notes: Secrets are git-ignored (verified with git check-ignore); the example file holds no real values.
+  performance:
+    status: PASS
+    notes: Not applicable.
+  reliability:
+    status: CONCERNS
+    notes: The environment has never been built in Codespaces or CI.
+  maintainability:
+    status: CONCERNS
+    notes: Docs have drifted from the tech stack.
+waiver:
+  active: false

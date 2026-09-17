@@ -36,7 +36,7 @@ class FinnhubClient:
         *,
         limiter: RateLimiter,
         attempts: int = 3,
-        backoff: float = 0.5,
+        backoff: float = 1.0,
     ) -> None:
         self._http = http
         self._api_key = api_key

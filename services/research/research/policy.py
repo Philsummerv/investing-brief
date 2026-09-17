@@ -18,6 +18,17 @@ DISCLAIMER_VERSION = "2026-09-16"
 DISCLAIMER_SMS = "Educational info only - not investment, tax, or legal advice."
 SMS_FOOTER = "Info only, not advice. Reply STOP to opt out, HELP for help."
 
+# docs/CONTRACTS.md#degraded-digests
+LIMITED_COVERAGE_PREFIX = "Limited coverage today: "
+COVERAGE_UNAVAILABLE_HEADLINE = "Coverage unavailable today"
+WHY_UNAVAILABLE_FILING = "An automated summary is unavailable; see the filing for details."
+WHY_UNAVAILABLE_NEWS = "An automated summary is unavailable; see the source for details."
+LIMITED_COVERAGE_NOTE = (
+    "Limited coverage today: this is a short summary of the facts we collected (price change, filings, "
+    "scheduled events), without our usual explanation."
+)
+COVERAGE_UNAVAILABLE_QUIET = "{symbol} (coverage unavailable today; we'll try again next trading day)"
+
 # GSM 03.38 basic set plus the extension table (extension characters cost two septets).
 GSM7_BASIC = frozenset(
     "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?"
@@ -40,14 +51,31 @@ def to_gsm7(text: str) -> str:
     return "".join(out)
 
 
-ADVICE_POLICY = """\
-Allowed: explaining what happened, why it may matter, risks and trade-offs, concepts, questions an \
-investor might research, how an event relates to the user's *stated* goals.
-
+_NOT_ALLOWED = """\
 Not allowed: telling the user to buy/sell/hold/trim/add any security; timing calls; price targets; \
 specific allocation percentages or dollar amounts; predictions stated as fact; tax or legal \
 determinations; guarantees. Directive questions get an educational reframe plus a suggestion to \
 consult a licensed professional."""
+
+# docs/CONTRACTS.md "Advice policy". format_only (the default, and every prompt that produces content
+# shared across users) must not carry the personal-relevance allowance at all.
+ADVICE_POLICY_FORMAT_ONLY = f"""\
+Allowed: explaining what happened, why it may matter, risks and trade-offs, concepts, questions an \
+investor might research. The content is impersonal: never relate it to a particular reader's \
+circumstances.
+
+{_NOT_ALLOWED}"""
+
+ADVICE_POLICY_GOAL_AWARE = f"""\
+Allowed: explaining what happened, why it may matter, risks and trade-offs, concepts, questions an \
+investor might research, how an event relates to the user's stated goals.
+
+{_NOT_ALLOWED}"""
+
+
+def advice_policy(mode: str) -> str:
+    return ADVICE_POLICY_GOAL_AWARE if mode == "goal_aware" else ADVICE_POLICY_FORMAT_ONLY
+
 
 _ACTIONS = r"(?:buy(?:ing)?|sell(?:ing)?|hold(?:ing)?|trim(?:ming)?|add(?:ing)?(?: to)?|purchas(?:e|ing)|dump(?:ing)?|short(?:ing)?|accumulat(?:e|ing))"
 

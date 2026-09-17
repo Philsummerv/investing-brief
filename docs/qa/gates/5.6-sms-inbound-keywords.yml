@@ -1,0 +1,82 @@
+schema: 1
+story: '5.6'
+story_title: SMS inbound webhook & opt-out keywords
+gate: CONCERNS
+status_reason: 'Signature verification, the keyword table, pre-LLM ordering, SMS_ENABLED=false behavior and GSM-7
+  on every path are well implemented and tested. Three TCPA-relevant gaps: STOP from an unknown number records nothing
+  (contract says it must; the schema can''t store it), common opt-out phrasings are missed, and storage failures
+  drop opt-outs silently.'
+reviewer: Quinn (BMAD QA, emulated)
+updated: '2026-09-16T00:00:00Z'
+top_issues:
+- id: SMS-001
+  severity: medium
+  finding: STOP from a number with no profile writes no consent row (the test asserts consents == []), contrary
+    to CONTRACTS C14 and the story task. consents.user_hash is NOT NULL and derived only from user_id, so such a
+    row can't be stored.
+  suggested_action: 'Architect: new migration allowing null user_hash when channel_address is set (or hash the phone).
+    chat-service: insert sms_opt_out with user_id=None and channel_address=From; fix the test. 4.4: suppress SMS
+    to numbers with an unmatched opt-out row.'
+  refs:
+  - services/chat/chat/keywords.py:144-156
+  - services/chat/tests/test_keywords.py:67-70
+  - supabase/migrations/20260916010000_beta_ops.sql:41-54
+  owner: architect + chat-service
+- id: SMS-002
+  severity: medium
+  finding: 'Unrecognized opt-outs (QA probe): ''please stop'', ''STOP please'', ''Stop now'', ''STOP ALL'', ''opt-out'',
+    ''unsubscribe please'', ''I said stop'', ''stop'' plus emoji, curly-quoted STOP; with SMS enabled they reach
+    the model.'
+  suggested_action: Normalize away emoji, quotes and hyphens; treat short messages made of stop words plus filler
+    (please, now, all, thanks) as STOP; keep the negation guard; extend the CONTRACTS list and tests.
+  refs:
+  - services/chat/chat/keywords.py:27,33-79
+  owner: chat-service + architect
+- id: SMS-003
+  severity: medium
+  finding: 'If storage raises during keyword handling, the webhook logs the error and returns 200 with empty TwiML:
+    no confirmation, opt-out not persisted, and no Twilio retry.'
+  suggested_action: For STOP/START still confirm and persist via a retry path, or return 5xx so fallback or retry
+    applies; alert (6.1); add a failing-storage test.
+  refs:
+  - services/chat/chat/app.py:279-287
+  owner: chat-service
+- id: SMS-004
+  severity: low
+  finding: START from an unknown number replies 'You're resubscribed' with no state change.
+  suggested_action: Use neutral copy when there's no profile.
+  refs:
+  - services/chat/chat/keywords.py:157-171
+  owner: chat-service
+- id: SMS-005
+  severity: low
+  finding: HELP text lacks a message-frequency disclosure.
+  suggested_action: Cover it in the 6.5 10DLC copy review.
+  refs:
+  - services/chat/chat/keywords.py:122-127
+  owner: chat-service
+- id: SMS-006
+  severity: low
+  finding: The full form is parsed before signature rejection, with no body size cap.
+  suggested_action: Cap the request body size.
+  refs:
+  - services/chat/chat/app.py
+  owner: chat-service
+nfr_validation:
+  security:
+    status: PASS
+    notes: HMAC-SHA1 with compare_digest, public URL reconstruction, TwiML escaping, no phone numbers in logs.
+  performance:
+    status: PASS
+    notes: 10 s synchronous window plus REST fallback.
+  reliability:
+    status: CONCERNS
+    notes: 'SMS-003: opt-outs are dropped silently when storage fails.'
+  maintainability:
+    status: PASS
+    notes: Pure classifiers with broad tables.
+  compliance:
+    status: CONCERNS
+    notes: SMS-001, SMS-002 (TCPA revocation by any reasonable means).
+waiver:
+  active: false

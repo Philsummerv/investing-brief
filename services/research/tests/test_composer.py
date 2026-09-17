@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -16,6 +17,7 @@ from research.agents.composer import (
     select_featured,
 )
 from research.models import BriefItem, Holding
+from research.policy import ADVICE_POLICY_FORMAT_ONLY, ADVICE_POLICY_GOAL_AWARE
 from tests.helpers import (
     MARKET_URL,
     REUTERS_URL,
@@ -177,29 +179,39 @@ def _composer_prompt(mode: str) -> LLMRequest:
     return compose_request(ctx, make_settings(personalization_mode=mode))
 
 
+def _normalized(text: str) -> str:
+    """Lower-case with markdown emphasis and code marks removed, so phrases split by `*` can't hide."""
+    return " ".join(re.sub(r"[*_`#>]", " ", text).lower().split())
+
+
 def test_format_only_prompt_has_no_goal_risk_or_weight_content() -> None:
     req = _composer_prompt("format_only")
     assert req.system == COMPOSER_SYSTEM_FORMAT_ONLY
-    lowered = req.user.lower()
+    everything = _normalized(req.system + " " + req.user)
+    assert "goal" not in everything  # COMP-001: not even "stated goals" in the shared policy text
+    user = _normalized(req.user)
     for forbidden in (
-        "goal",
         "income",
         "down payment",
         "2030",
-        "time_horizon",
-        "3_10y",
+        "time horizon",
+        "3 10y",
         "risk",
         "drawdown",
-        "sell_some",
+        "sell some",
         "weight",
         "50.0",
     ):
-        assert forbidden not in lowered, forbidden
-    for allowed in ('"experience": "beginner"', '"exclusions": "crypto"', '"dividends"', '"AAPL"', '"MSFT"'):
-        assert allowed.lower() in lowered
-    assert "stated goals" not in req.system and "position size" not in req.system.replace(
-        "position sizes", ""
-    )
+        assert forbidden not in user, forbidden
+    for allowed in ('"experience": "beginner"', '"exclusions": "crypto"', '"dividends"', '"aapl"', '"msft"'):
+        assert allowed in user
+    assert "position size" not in _normalized(req.system).replace("position sizes", "")
+
+
+def test_policy_texts_differ_only_in_the_personal_relevance_allowance() -> None:
+    assert "goal" not in _normalized(ADVICE_POLICY_FORMAT_ONLY)
+    assert "stated goals" in _normalized(ADVICE_POLICY_GOAL_AWARE)
+    assert "stated goals" in _normalized(COMPOSER_SYSTEM_GOAL_AWARE)
 
 
 def test_goal_aware_prompt_includes_goals_and_weights() -> None:

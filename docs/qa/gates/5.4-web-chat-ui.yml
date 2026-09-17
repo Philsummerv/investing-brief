@@ -1,0 +1,70 @@
+schema: 1
+story: '5.4'
+story_title: Web chat UI
+gate: CONCERNS
+status_reason: The code meets all three ACs on reading (session-derived user_id, server-only secret, spec error
+  copy, sticky disclaimer, labeled keyboard-operable form, https-only markdown links), but there are no automated
+  tests for the route or UI states and the manual state checks haven't run. Web-only verification is pending CI.
+reviewer: Quinn (BMAD QA, emulated)
+updated: '2026-09-16T00:00:00Z'
+top_issues:
+- id: WCHAT-001
+  severity: medium
+  finding: 'No automated evidence for any AC: the route status mappings and UI states are unverified.'
+  suggested_action: Add a Vitest route-handler test (mock fetch and the supabase server client; include a body-supplied
+    user_id that must be ignored), a Playwright banner/label check, and run the manual state checklist.
+  refs:
+  - apps/web/src/app/api/chat/route.ts
+  - apps/web/src/app/chat/chat-client.tsx
+  owner: web-app
+- id: WCHAT-002
+  severity: low
+  finding: A comment says the chat service prefixes the first web reply with the disclaimer; it never does for web.
+  suggested_action: Correct the comment so nobody removes the banner.
+  refs:
+  - apps/web/src/app/chat/chat-client.tsx:103-104
+  owner: web-app
+- id: WCHAT-003
+  severity: low
+  finding: Double send is possible within one render tick (state-based guard).
+  suggested_action: Use a useRef in-flight guard.
+  refs:
+  - apps/web/src/app/chat/chat-client.tsx:35
+  owner: web-app
+- id: WCHAT-004
+  severity: low
+  finding: The 429 copy hard-codes '30 questions' although the cap is configurable.
+  suggested_action: Use generic copy or a shared env value.
+  refs:
+  - apps/web/src/app/api/chat/route.ts:78
+  owner: web-app
+- id: WCHAT-005
+  severity: low
+  finding: maxDuration=120 requires a Vercel plan or setting that allows more than 60 s.
+  suggested_action: Confirm in 1.5.
+  refs:
+  - apps/web/src/app/api/chat/route.ts:11
+  owner: web-app
+- id: WCHAT-006
+  severity: low
+  finding: The route parses JSON whatever the content type and doesn't check Origin (SameSite=Lax mitigates CSRF
+    today).
+  suggested_action: Require application/json or check Origin.
+  refs:
+  - apps/web/src/app/api/chat/route.ts:43-48
+  owner: web-app
+nfr_validation:
+  security:
+    status: PASS
+    notes: Session-derived identity, server-only secret, no raw HTML, https-only links.
+  performance:
+    status: PASS
+    notes: Single proxy hop, 90 s timeout.
+  reliability:
+    status: CONCERNS
+    notes: Timeout and platform limit untested (WCHAT-005).
+  maintainability:
+    status: CONCERNS
+    notes: No tests (WCHAT-001).
+waiver:
+  active: false

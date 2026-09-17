@@ -116,7 +116,7 @@ class Settings(BaseSettings):
     sec_min_interval_seconds: float = 0.11  # SEC fair-access limit is 10 req/s
     finnhub_min_interval_seconds: float = 1.05  # free tier: 60 calls/min
     http_timeout_seconds: float = 15.0
-    http_attempts: int = 3
+    http_attempts: int = 4
 
     resend_api_key: SecretStr | None = None
     email_from: str = "Investing Brief <brief@yourdomain.com>"

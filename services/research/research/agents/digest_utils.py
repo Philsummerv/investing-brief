@@ -9,6 +9,12 @@ from urllib.parse import urlparse
 
 from research.models import Source
 
+DEGRADED_PREFIXES = ("fallback:limited", "fallback:unavailable")
+
+
+def is_degraded(model: str | None) -> bool:
+    return bool(model) and model.startswith(DEGRADED_PREFIXES)  # type: ignore[union-attr]
+
 
 def domain_allowed(url: str, domains: Iterable[str]) -> bool:
     host = (urlparse(url).hostname or "").lower()

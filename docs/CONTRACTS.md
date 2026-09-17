@@ -206,8 +206,26 @@ consult a licensed professional.
     `email_resubscribe`, and `email_unsubscribe`. Every writer (web, chat, research) fills it for these
     types. It is null for `terms` and `disclaimer`. For an SMS STOP it is the `From` number, even when
     no profile matches.
-  The research deliverer must skip SMS when `sms_opted_out` or not `phone_verified`, and email when
-  `email_unsubscribed`.
+  - **Numbers with no account (SMS-001):** a STOP (or START) from a number that matches no profile is
+    still recorded. The chat service (service role) inserts `sms_opt_out` (or `sms_opt_in`) with
+    `user_id = null`, `user_hash = null`, and `channel_address` = the `From` number (E.164). The database
+    allows a consent without `user_id` and without `user_hash` only for these two types, and only with a
+    `channel_address` (`consents_subject_check`).
+  - **A prior opt-out follows the number, not the account.** The SMS consent state of a number is its most
+    recent `sms`, `sms_opt_in`, or `sms_opt_out` row, from any account or none. Use
+    `public.sms_number_opted_out(phone)` (service role only). If the latest row is `sms_opt_out`, the
+    number is opted out, and **no SMS is sent to it until a newer `sms` consent (web checkbox) or
+    `sms_opt_in` (START from that number) exists**.
+    - Web: when a user saves a number that `sms_number_opted_out` reports as opted out, SMS consent is
+      required again (`smsConsentRequired` returns true). Show: "This number previously opted out of
+      texts from Investing Brief. Check the box to agree to texts again."
+    - A web consent alone never sends anything: the number must also pass OTP verification
+      (`phone_verified`).
+    - Writers insert at most one SMS consent row for a number per transaction, so `created_at` ordering
+      is unambiguous.
+  The research deliverer must skip SMS when `sms_opted_out`, when not `phone_verified`, or when
+  `sms_number_opted_out(phone_e164)` is true. It skips email when `email_unsubscribed` or
+  `email_suppressed_at` is set.
 - **Dates:** brief date is the user's local calendar date in `profiles.timezone`.
 - **Quiet-ticker shortcut (cost control):** the ticker analyst skips the LLM and writes a template digest
   with `materiality: 0` when **all** of these hold: no news items, no filings, no dividend or earnings
@@ -216,8 +234,35 @@ consult a licensed professional.
   later means adding `splits[]` to raw ticker data first. Securities with `type = 'mutual_fund'` always
   take the shortcut (PRD D9).
 - **Budget degradation:** once today's LLM spend reaches `LLM_DAILY_BUDGET_USD` (see
-  [LLM usage](#llm-usage)), low-priority tickers get the raw-data digest instead of an analyst call. Its
-  `headline` starts with `"Limited coverage today: "`. Macro, compose, and review are never skipped.
+  [LLM usage](#llm-usage)), low-priority tickers get a [degraded digest](#degraded-digests) instead of an
+  analyst call. Macro, compose, and review are never skipped.
+
+## Degraded ticker digests {#degraded-digests}
+
+**Single source of truth** (PRD Story 3.4 AC2, NFR16, D4; architecture §12). When a non-quiet ticker can't
+get a normal analyst digest, the analyze stage still writes a valid `ticker_digests` row in the normal
+[ticker digest](#ticker-digest) shape. Causes:
+- `error`: research or structure call failed, was refused, or was invalid after the one structure retry.
+- `budget`: `LLM_DAILY_BUDGET_USD` reached.
+- `deadline`: not finished by the analyze deadline.
+
+Which shape is written depends on what was collected:
+
+| Collected raw data | Digest | Fields |
+|---|---|---|
+| ≥ 1 filing or news item with a URL | **Limited coverage** | `headline` = `"Limited coverage today: "` + the first development title. `developments` built from filings (≤ 3) then news (≤ 5 in total). Each `why_it_matters` is `"An automated summary is unavailable; see the filing for details."` (filings) or `"...; see the source for details."` (news). `sources` = those collected URLs only. `materiality` = 2 if abs(`change_pct`) > 2.0, else 1. `price_context` and `upcoming` from the raw data. |
+| No filings or news (for example only a price move or an upcoming event made it non-quiet), or no raw row at all | **Coverage unavailable** | `headline` = `"Coverage unavailable today"`, `materiality` = 0, `developments` = [], `sources` = [], `price_context` and `upcoming` from the raw data (empty if there is no raw row). |
+
+`ticker_digests.model` records the shape and cause: `fallback:limited:<cause>` or
+`fallback:unavailable:<cause>`, where cause is `error`, `budget`, or `deadline`. Consumers match on the
+`fallback:limited` / `fallback:unavailable` prefix and never parse headlines. Quiet-ticker template
+digests are not degraded digests.
+
+Rendering (composer, archive, email; front-end-spec §11.4):
+- Limited coverage: the item may appear, with the line "Limited coverage today: this is a short summary of
+  the facts we collected (price change, filings, scheduled events), without our usual explanation."
+- Coverage unavailable, or no digest row: listed with quiet holdings as
+  `"{SYMBOL} (coverage unavailable today; we'll try again next trading day)"`.
 
 ## Pipeline schedule and stage deadlines {#pipeline-schedule}
 
@@ -228,7 +273,7 @@ with "market closed"; `weekend_recap` is ignored in the MVP, D6). Deadlines are 
 | Stage | Cloud Scheduler trigger | Cloud Run Job | Hard deadline | What happens at the deadline |
 |---|---|---|---|---|
 | collect | 04:30 Mon–Fri | `research-collect` | 04:45 | Stop. Symbols not collected get a row whose `errors` contains `"collect: deadline"`. |
-| analyze + macro | 04:45 Mon–Fri | `research-analyze` | 05:45 | No new analyst calls after deadline − 10 min; in-flight calls are cancelled at the deadline. Unfinished tickers get the raw-data digest; macro falls back to indices + calendar. |
+| analyze + macro | 04:45 Mon–Fri | `research-analyze` | 05:45 | No new analyst calls after deadline − 10 min; in-flight calls are cancelled at the deadline. Unfinished tickers get a [degraded digest](#degraded-digests) (cause `deadline`); macro falls back to indices + calendar. |
 | compose | 05:45 Mon–Fri | `research-compose` (runs compose, then review) | 06:15 | Batch cancelled at deadline − 10 min; the rest run synchronously. Users still without a brief at 06:15 get none today (archive shows unavailable) and the founder is alerted. |
 | review | immediately after compose | same job | 06:50 | Batch cancelled at deadline − 10 min; the rest run synchronously. Briefs not reviewed by 06:50 stay `pending`, are never sent, and trigger an alert. |
 | deliver | every 15 min, every day | `research-deliver` | none | Sends due briefs. Also runs the watchdog: alerts on missing or late stages and on briefs still undelivered 10 min after their time. |
@@ -253,8 +298,10 @@ and `succeeded` | `partial` | `failed` | `skipped` at the end, plus `deadline_at
 
 ```jsonc
 { "symbols": 0, "collected": 0, "quiet": 0, "analyzed": 0, "degraded": 0, "failed": 0,   // collect/analyze
+  "limited": 0, "unavailable": 0,                                                          // analyze: split of degraded
   "users": 0, "composed": 0, "passed": 0, "rewritten": 0, "flagged": 0, "unreviewed": 0, // compose/review
-  "sent": 0, "skipped": 0, "delivery_failed": 0 }                                         // deliver
+  "sent": 0, "skipped": 0, "delivery_failed": 0,                                          // deliver
+  "delay_notices_sent": 0, "delay_notices_failed": 0 }                                     // deliver: O1 notices, counted per channel
 ```
 
 Keys irrelevant to a stage are omitted. `ops_alerts` dedupes founder alerts: insert
@@ -277,7 +324,7 @@ service and update it when prices change.
 Budget rule (D4, D5): before each analyst call, `spent = sum(cost_usd) where usage_date = today`.
 - `spent ≥ 0.8 × LLM_DAILY_BUDGET_USD`: alert `budget_80` (once per day).
 - `spent ≥ LLM_DAILY_BUDGET_USD`: alert `budget_100` (once per day). Tickers not yet analyzed get the
-  raw-data digest ("Limited coverage today"). Analysis runs in priority order, so the cap cuts the
+  [degraded digest](#degraded-digests) (cause `budget`). Analysis runs in priority order, so the cap cuts the
   lowest-priority tickers: (a) has filings or news, (b) number of holders, (c) summed position weight.
   Priority affects only analysis depth, never how a user's brief is ordered.
 - Concurrency can overshoot the cap by up to `ANALYST_CONCURRENCY` in-flight calls. That is accepted.
@@ -329,6 +376,25 @@ aliases, Hide My Email, and work vs. personal addresses).
 - **Founder bootstrap:** in the Supabase SQL editor run
   `select public.create_invite('founder@example.com', 14, 'bootstrap');` and open
   `${APP_BASE_URL}/signup?invite=<returned token>`. See architecture.md §11.6.
+
+## Brief visibility for users {#brief-visibility}
+
+A brief's content is visible to its user only when it is **viewable**:
+`status in ('ready','delivered')` and (`review_status in ('passed','rewritten')`, or
+`review_status = 'flagged'` with `release_action = 'release'`). The same rule is used by the deliverer,
+the web `isBriefViewable`, and the chat `get_todays_brief` tool.
+
+- **Database enforcement:** the RLS policy `"own viewable briefs read"` on `briefs` returns only the
+  user's viewable rows, so flagged, discarded, pending, or failed content can't be read through the API.
+  It replaced `"own briefs read"` (migration `20260916030000_qa_fixes.sql`).
+- **Day states without content:** `select * from public.brief_day_states(p_from, p_to)` (signed-in users;
+  range ≤ 400 days) returns `id, date, status, review_status, release_action, delay_notice_sent_at` for
+  **every** brief day of the caller, including held ones. It never returns title, items, html, markdown,
+  sms_text, or review notes. The archive and dashboard use it to show "delayed for a quality check",
+  "unavailable", or "in review", then load content with a normal `briefs` select, which RLS limits to
+  viewable rows.
+- Server code using the service role (deliverer, admin, chat tools) is not limited by RLS and must apply
+  the viewable rule itself where it shows content to a user.
 
 ## Flagged brief release {#brief-release}
 
@@ -452,3 +518,5 @@ See `.env.example` at the repo root.
 | 2026-09-16 | Invites changed to single-use link tokens with optional email binding (UX override of D2) | Architect |
 | 2026-09-16 | PO alignment with adopted overrides: §brief-release adds the content-free delay notice (O1; proposed `briefs.delay_notice_sent_at`, migration pending); inbound-email opt-out narrowed to unambiguous phrases with a "Turn emails back on" link and an unsubscribe link in every email chat reply footer (O4) | PO (Sarah) |
 | 2026-09-16 | F2: delay-notice storage is the `delay_notices` table (claim-before-send, unique per user/day/channel, P1 default `reason='flagged'`) plus `briefs.delay_notice_sent_at`; email events also update `delay_notices` | Architect |
+| 2026-09-16 | F19: new §degraded-digests is the single definition of limited-coverage vs coverage-unavailable digests (Story 3.4 reconciliation; `ticker_digests.model` = `fallback:{limited,unavailable}:{error,budget,deadline}`); the budget and deadline text link to it. F22: deliver counts add `delay_notices_sent` / `delay_notices_failed`; analyze counts add `limited` / `unavailable`. | Architect |
+| 2026-09-16 | QA fixes: new §brief-visibility (RLS limits `briefs` reads to viewable rows; `brief_day_states()` returns day metadata without content). SMS-001: no-account STOP/START consents (`user_id` and `user_hash` null, `channel_address` required), prior opt-outs follow the number (`sms_number_opted_out`), and deliverer skip rules updated. | Architect |

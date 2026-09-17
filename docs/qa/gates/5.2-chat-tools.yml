@@ -1,0 +1,60 @@
+schema: 1
+story: '5.2'
+story_title: Chat tools
+gate: FAIL
+status_reason: The ACs as written are met (four strict user-scoped tools, no web tool, URLs in payloads), but get_todays_brief
+  serves flagged or unreviewed brief content to the chat model, bypassing the O1 review gate that the web archive
+  enforces. High-severity compliance defect; small fix required before any user chat.
+reviewer: Quinn (BMAD QA, emulated)
+updated: '2026-09-16T00:00:00Z'
+top_issues:
+- id: CHAT-TOOLS-001
+  severity: high
+  finding: get_brief selects by (user, date) with no status/review_status/release_action filter, and get_todays_brief
+    returns items verbatim, so briefs flagged twice by the reviewer, or still pending review, reach the model.
+  suggested_action: Apply the web isBriefViewable rule (passed/rewritten, or flagged+released; not failed/skipped);
+    otherwise return available=false. Add tests for flagged, pending, released and failed briefs.
+  refs:
+  - services/chat/chat/db.py:257-262
+  - services/chat/chat/tools.py:114-133
+  owner: chat-service
+- id: CHAT-TOOLS-002
+  severity: low
+  finding: In format_only, stored goal_aware relevance_to_goals and intros pass through unchanged after a mode switch.
+  suggested_action: Blank relevance_to_goals in the tool payload in format_only.
+  refs:
+  - services/chat/chat/tools.py:125-133
+  owner: chat-service
+- id: CHAT-TOOLS-003
+  severity: low
+  finding: test_request_shape compares a set of names (duplicates or re-ordering would pass).
+  suggested_action: Assert the ordered list and a length of 4.
+  refs:
+  - services/chat/tests/test_assistant.py:84-90
+  owner: chat-service
+- id: CHAT-TOOLS-004
+  severity: low
+  finding: (5.1 scope) The guard regeneration sends role 'system' inside messages, verified only against a mock
+    transport; if the live API rejects it, every guard hit degrades to the generic error text.
+  suggested_action: Verify in the 3.7/5.7 live run, or move the reminder into a user-turn block or the system blocks.
+  refs:
+  - services/chat/chat/assistant.py:334
+  owner: chat-service
+nfr_validation:
+  security:
+    status: CONCERNS
+    notes: Per-user scoping is correct, but content visibility doesn't respect the review gate (CHAT-TOOLS-001).
+  performance:
+    status: PASS
+    notes: Payloads capped.
+  reliability:
+    status: PASS
+    notes: Tool exceptions become is_error results.
+  maintainability:
+    status: PASS
+    notes: Small handlers, strict schemas.
+  compliance:
+    status: FAIL
+    notes: CHAT-TOOLS-001 bypasses the reviewer gate.
+waiver:
+  active: false

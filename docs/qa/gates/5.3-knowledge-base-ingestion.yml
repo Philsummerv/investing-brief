@@ -1,0 +1,66 @@
+schema: 1
+story: '5.3'
+story_title: Curated knowledge base & ingestion
+gate: CONCERNS
+status_reason: Corpus (12 topics), corpus_version, transactional and idempotent replace, optional embeddings and
+  FTS fallback are in place. The chat_focus boost overrides relevance (misranks real-corpus queries under the default
+  focus), and the Postgres FTS/vector SQL has never run.
+reviewer: Quinn (BMAD QA, emulated)
+updated: '2026-09-16T00:00:00Z'
+top_issues:
+- id: KB-001
+  severity: medium
+  finding: The 1.25x focus boost on flat RRF scores (k=60) lifts any focus-topic chunk at rank <= 15 above the best
+    match, and the pool is exactly 15. With the default focus 'general', 'ex-dividend record date' ranks Tax-advantaged
+    accounts above Dividends and ex-dividend dates (QA probe).
+  suggested_action: Use a small additive tie-breaker or skip the boost for 'general'; add a regression test on the
+    real corpus with sample queries per focus.
+  refs:
+  - services/chat/chat/tools.py:196,209-213
+  owner: chat-service
+- id: KB-002
+  severity: medium
+  finding: The Postgres retrieval SQL (OR-rewritten tsquery, max(corpus_version) subquery, ::vector casts) has never
+    executed; the tests' in-memory FTS is a different algorithm.
+  suggested_action: 'In 3.7: ingest --no-embed into local Supabase and assert the top-1 result for 5 sample queries.'
+  refs:
+  - services/chat/chat/db.py:374-413
+  owner: chat-service
+- id: KB-003
+  severity: low
+  finding: With KB_CORPUS_VERSION unset, the lexicographic max(corpus_version) means a non-date version like 'test'
+    outranks dated corpora forever.
+  suggested_action: Select the latest by created_at, or enforce YYYY-MM-DD versions; pin KB_CORPUS_VERSION in deploy.
+  refs:
+  - services/chat/chat/db.py:374
+  owner: chat-service
+- id: KB-004
+  severity: low
+  finding: Citation URLs are site homepages; content isn't counsel-reviewed; dollar-cost-averaging.md:20 makes a
+    historical performance comparison.
+  suggested_action: Use topic-specific source pages; include the corpus in the 6.4 counsel packet.
+  refs:
+  - services/chat/chat/kb/corpus/
+  owner: chat-service
+- id: KB-005
+  severity: low
+  finding: test_kb_search_hybrid_with_focus_boost passes without the boost.
+  suggested_action: Write tests that isolate the boost behavior.
+  refs:
+  - services/chat/tests/test_tools.py:81-89
+  owner: chat-service
+nfr_validation:
+  security:
+    status: PASS
+    notes: Service-role table, parameterized SQL, query capped at 500 characters.
+  performance:
+    status: PASS
+    notes: Pool of 15; generated FTS column.
+  reliability:
+    status: CONCERNS
+    notes: Postgres path unexercised (KB-002).
+  maintainability:
+    status: PASS
+    notes: Simple ingest, clear chunking.
+waiver:
+  active: false

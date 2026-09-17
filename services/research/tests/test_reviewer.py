@@ -1,12 +1,22 @@
+import re
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from research.agents.claude_client import LLMError
-from research.agents.composer import composer_system
-from research.agents.reviewer import REVIEWER_SYSTEM, REWRITE_INSTRUCTIONS, review
+from research.agents.composer import build_context, composer_system
+from research.agents.reviewer import (
+    REVIEWER_SYSTEM_FORMAT_ONLY,
+    REVIEWER_SYSTEM_GOAL_AWARE,
+    REWRITE_INSTRUCTIONS,
+    review,
+    review_request,
+    reviewer_system,
+    rewrite_request,
+)
 from research.deliver.deliverer import deliver
+from research.models import Violation
 from research.policy import DISCLAIMER_LONG, SMS_FOOTER
 from tests.helpers import (
     RUN_DATE,
@@ -44,7 +54,7 @@ def _router(review_outputs: list, rewrite_output=None):
     reviews = iter(review_outputs)
 
     def handler(req, tag):
-        if req.system == REVIEWER_SYSTEM:
+        if req.system in (REVIEWER_SYSTEM_FORMAT_ONLY, REVIEWER_SYSTEM_GOAL_AWARE):
             return next(reviews)
         if req.system.endswith(REWRITE_INSTRUCTIONS):
             return rewrite_output
@@ -154,7 +164,7 @@ async def test_review_and_rewrite_follow_personalization_mode(mode: str) -> None
     review_req = llm.calls[1][1]
     assert rewrite_req.system.startswith(composer_system(mode))
     assert f"<personalization_mode>{mode}</personalization_mode>" in review_req.user
-    assert "format_only" in REVIEWER_SYSTEM  # one stable system prompt covers both modes
+    assert review_req.system == reviewer_system(mode)
     stored = storage.get_brief(USER_ID, RUN_DATE).items["items"][0]["relevance_to_goals"]
     assert (stored == "") is (mode == "format_only")
 
@@ -167,3 +177,29 @@ async def test_review_rounds_share_the_review_deadline() -> None:
     expected = datetime(2026, 9, 16, 6, 50, tzinfo=ZoneInfo("America/New_York"))
     await review(storage, llm, make_settings(), RUN_DATE, [profile()], use_batch=True, deadline=expected)
     assert llm.deadlines == {"review": expected, "rewrite": expected, "re-review": expected}
+
+
+def _normalized(text: str) -> str:
+    """Lower-case with markdown emphasis and code marks removed, so split phrases can't hide."""
+    return " ".join(re.sub(r"[*_`#>]", " ", text).lower().split())
+
+
+def test_format_only_reviewer_and_rewrite_prompts_have_no_goal_language() -> None:
+    prof = profile(
+        questionnaire={
+            "goals": ["income"],
+            "time_horizon": "3_10y",
+            "risk_score": 2,
+            "experience": "beginner",
+        }
+    )
+    storage = seeded_storage(prof)
+    ctx = build_context(storage, prof, RUN_DATE, mode="format_only")
+    brief = good_brief(intro="Apple expanded its buyback.")
+    brief.items[0].relevance_to_goals = ""
+    violation = Violation(rule="timing_call", field="items[0].body", excerpt="x", explanation="Timing.")
+    settings = make_settings()
+    for req in (review_request(brief, ctx, settings), rewrite_request(brief, [violation], ctx, settings)):
+        text = _normalized(req.system + " " + req.user)
+        assert "goal" not in text
+    assert "stated goals" in _normalized(reviewer_system("goal_aware"))

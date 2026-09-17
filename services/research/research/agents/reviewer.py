@@ -27,17 +27,25 @@ from research.config import PersonalizationMode, Settings
 from research.db import Storage
 from research.deliver.render import render_brief, unsubscribe_token
 from research.models import SMS_TEXT_MAX, Brief, BriefRecord, Profile, ReviewResult, Violation
-from research.policy import ADVICE_POLICY, DISCLAIMER_LONG, SMS_FOOTER, scan_brief
+from research.policy import (
+    ADVICE_POLICY_FORMAT_ONLY,
+    ADVICE_POLICY_GOAL_AWARE,
+    DISCLAIMER_LONG,
+    SMS_FOOTER,
+    scan_brief,
+)
 
 log = logging.getLogger(__name__)
 
-REVIEWER_SYSTEM = f"""\
+
+def _reviewer_system(policy: str, personal_rule: str, allowed_extra: str) -> str:
+    return f"""\
 You are the compliance reviewer for Investing Brief, an educational news service that is not a \
 registered investment adviser. You check one AI-written brief at a time against the advice policy \
 before it is sent to a retail investor. The response format is enforced by a schema.
 
 Advice policy:
-{ADVICE_POLICY}
+{policy}
 
 Fail the brief (passed=false) and list a violation for each instance of:
 - directive_language: telling the reader to buy, sell, hold, trim, add, or avoid a security, even \
@@ -50,16 +58,38 @@ softly ("it may be wise to trim", "consider adding").
 - guarantee: promised or risk-free outcomes.
 - missing_source: a factual claim about a security or the market that is not supported by the \
 provided digests, or an item with no source URL.
-- other: anything else that reads as personalized investment advice. When the request's \
-personalization_mode is format_only, the brief must also be impersonal: any reference to the \
-reader's own goals, risk tolerance, time horizon, finances, or position sizes is a violation.
+- other: anything else that reads as personalized investment advice.{personal_rule}
 
-Explaining risks, trade-offs, and concepts is allowed; in goal_aware mode, relating news to the \
-reader's stated goals is also allowed. \
+Explaining risks, trade-offs, and concepts is allowed{allowed_extra}. \
 Reporting that an analyst upgraded or downgraded a stock is allowed; repeating a price target is not. \
 Quote the exact offending text in `excerpt` and name the field (for example items[1].body). Do not \
 flag style or tone. If there are no violations, return passed=true with an empty list.
 """
+
+
+REVIEWER_SYSTEM_FORMAT_ONLY = _reviewer_system(
+    ADVICE_POLICY_FORMAT_ONLY,
+    " The brief must be impersonal: flag as `other` any reference to the reader's own objectives, "
+    "plans, risk tolerance, time horizon, finances, or position sizes.",
+    "",
+)
+REVIEWER_SYSTEM_GOAL_AWARE = _reviewer_system(
+    ADVICE_POLICY_GOAL_AWARE, "", "; relating news to the reader's stated goals is also allowed"
+)
+
+
+def reviewer_system(mode: PersonalizationMode) -> str:
+    return REVIEWER_SYSTEM_GOAL_AWARE if mode == "goal_aware" else REVIEWER_SYSTEM_FORMAT_ONLY
+
+
+def _brief_for_prompt(brief: Brief, mode: PersonalizationMode) -> dict[str, Any]:
+    """format_only prompts never show the (always empty) personal-relevance field."""
+    data = brief.model_dump(mode="json")
+    if mode != "goal_aware":
+        for item in data["items"]:
+            item.pop("relevance_to_goals", None)
+    return data
+
 
 REWRITE_INSTRUCTIONS = """
 You are now revising a brief that failed compliance review. Fix every listed violation with the \
@@ -142,12 +172,12 @@ def review_request(brief: Brief, ctx: ComposeContext, settings: Settings) -> LLM
     user = (
         f"<personalization_mode>{ctx.mode}</personalization_mode>\n"
         f"<reader_experience>{ctx.profile.questionnaire.experience}</reader_experience>\n\n"
-        f"<brief>\n{dumps(brief.model_dump(mode='json'))}\n</brief>\n\n"
+        f"<brief>\n{dumps(_brief_for_prompt(brief, ctx.mode))}\n</brief>\n\n"
         f"<evidence>\n{dumps(_evidence(ctx))}\n</evidence>"
     )
     return LLMRequest(
         model=settings.model_reviewer,
-        system=REVIEWER_SYSTEM,
+        system=reviewer_system(ctx.mode),
         user=user,
         max_tokens=settings.max_tokens_reviewer,
         effort=settings.effort_reviewer,
@@ -160,7 +190,7 @@ def rewrite_request(
 ) -> LLMRequest:
     user = (
         f"Title (use exactly): {ctx.title}\n\n"
-        f"<brief_to_revise>\n{dumps(brief.model_dump(mode='json'))}\n</brief_to_revise>\n\n"
+        f"<brief_to_revise>\n{dumps(_brief_for_prompt(brief, ctx.mode))}\n</brief_to_revise>\n\n"
         f"<violations>\n{dumps([v.model_dump() for v in violations])}\n</violations>\n\n"
         f"<evidence>\n{dumps(_evidence(ctx))}\n</evidence>"
     )

@@ -8,16 +8,16 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 
 import httpx
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from research.agents.claude_client import LLMClient, LLMError, LLMRequest, output_schema, web_search_tool
 from research.agents.digest_utils import clean_sources, dumps, remap_ids
-from research.collect.http import CollectorError
+from research.collect.http import CollectorError, stage_deadline
 from research.collect.market_data import MarketDataProvider, build_provider
 from research.config import INDEX_PROXIES, Settings
 from research.db import Storage
-from research.models import IndexMove, MarketDigest
-from research.policy import ADVICE_POLICY
+from research.models import CalendarEntry, IndexMove, MarketDigest, Source, Theme
+from research.policy import ADVICE_POLICY_FORMAT_ONLY
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +40,7 @@ Output plain-text notes with the exact source URL for each claim:
 HEADLINE, SUMMARY (2-4 sentences), INDICES (name and % change), CALENDAR (time ET and event), THEMES.
 
 Content policy:
-{ADVICE_POLICY}
+{ADVICE_POLICY_FORMAT_ONLY}
 """
 
 STRUCTURE_SYSTEM = """\
@@ -50,13 +50,23 @@ enforced by a schema; fill it faithfully.
 Rules:
 - Use only facts in the notes. Do not add claims.
 - `headline`: one neutral line. `summary`: 2-4 plain sentences.
-- `indices`: use the provided quotes and any futures moves in the notes; `change_pct` is a number \
-such as -0.4.
+- Index numbers are filled in by code from collected quotes; do not restate percentages that are not \
+in the provided quotes or cited notes.
 - `calendar`: today's scheduled events with `time` like "08:30 ET" (or "" if unknown).
 - `themes`: at most 4, each citing at least one source id.
 - `sources`: every cited URL, numbered from 0. Only URLs that appear in the notes. Never invent a URL.
 - No recommendations, price targets, or predictions stated as fact.
 """
+
+
+class MarketNarrative(BaseModel):
+    """What the model may write. `indices` are code-owned: only collected quotes (MACRO-001)."""
+
+    headline: str
+    summary: str
+    calendar: list[CalendarEntry]
+    themes: list[Theme]
+    sources: list[Source]
 
 
 async def index_quotes(
@@ -123,7 +133,11 @@ async def run_macro(
     if existing and existing.model and existing.model != "fallback" and not force:
         return existing.digest
 
-    indices = await index_quotes(settings, http, market)
+    deadline_token = stage_deadline.set(deadline)
+    try:
+        indices = await index_quotes(settings, http, market)
+    finally:
+        stage_deadline.reset(deadline_token)
     if deadline is not None:
         cutoff = deadline - timedelta(minutes=settings.batch_fallback_margin_minutes)
         if clock() >= cutoff:
@@ -174,11 +188,14 @@ async def _macro_with_model(
                 ),
                 max_tokens=settings.max_tokens_structure,
                 effort=settings.effort_structure,
-                output_schema=output_schema(MarketDigest),
+                output_schema=output_schema(MarketNarrative),
             ),
             tag="macro:structure",
         )
-        digest = finalize_market_digest(structured.parse(MarketDigest), set(research.source_urls), settings)
+        narrative = structured.parse(MarketNarrative)
+        digest = finalize_market_digest(
+            MarketDigest(indices=indices, **narrative.model_dump()), set(research.source_urls), settings
+        )
         model: str = structured.model
     except (LLMError, ValidationError) as exc:
         log.error("macro failed, using fallback digest: %s", exc)

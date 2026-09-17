@@ -1,0 +1,50 @@
+schema: 1
+story: '3.3'
+story_title: Quiet-ticker shortcut & fund handling
+gate: CONCERNS
+status_reason: needs_llm matches CONTRACTS exactly and funds always take the shortcut; boundaries were verified
+  by tests plus a QA probe. But a ticker whose collectors all failed is reported to users as 'No notable news',
+  and no test covers the per-run analyze counts.
+reviewer: Quinn (BMAD QA, emulated)
+updated: '2026-09-16T00:00:00Z'
+top_issues:
+- id: QUIET-001
+  severity: medium
+  finding: 'Collector failure masquerades as quiet: with every source erroring, needs_llm is False and the digest
+    says ''No notable news or filings since the last session'' at materiality 0 (reproduced by a QA probe).'
+  suggested_action: 'When errors include news or filings failures (or collect: deadline/failed), write the CONTRACTS
+    degraded ''coverage unavailable'' digest (fallback:unavailable:error) and count it as degraded. Architect to
+    add the case to the quiet rule.'
+  refs:
+  - services/research/research/agents/ticker_analyst.py:79-93,118-127
+  owner: research-service + architect
+- id: QUIET-002
+  severity: low
+  finding: Event-window checks compare ISO strings, so a vendor date in another format compares wrongly without
+    an error.
+  suggested_action: Type Earnings.date and Dividend.ex_date as date, or validate them.
+  refs:
+  - services/research/research/agents/ticker_analyst.py:88-91
+  owner: research-service
+- id: QUIET-003
+  severity: low
+  finding: 'Missing tests: dividend at +7 and +8 days, change of -1.0, and analyze-stage pipeline_runs counts.'
+  suggested_action: Add parametrized cases and a counts test.
+  refs:
+  - services/research/tests/test_analyst.py:44-62
+  owner: research-service
+nfr_validation:
+  security:
+    status: PASS
+    notes: No security surface.
+  performance:
+    status: PASS
+    notes: The shortcut avoids LLM cost as intended.
+  reliability:
+    status: CONCERNS
+    notes: 'QUIET-001: failures are indistinguishable from quiet days.'
+  maintainability:
+    status: PASS
+    notes: Small and clear.
+waiver:
+  active: false

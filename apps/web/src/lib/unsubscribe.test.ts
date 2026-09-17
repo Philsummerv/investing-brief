@@ -51,6 +51,10 @@ describe("unsubscribe token", () => {
     ["short signature", EXPECTED.slice(0, -2)],
     ["non-hex signature", `${EXPECTED.slice(0, -1)}z`],
     ["non-uuid payload", signToken("not-a-uuid", SECRET)],
+    ["malformed base64 payload", `%%%%.${EXPECTED.split(".")[1]}`],
+    ["base64 payload with spaces", `M2Yx YzJi.${EXPECTED.split(".")[1]}`],
+    ["base64 payload decoding to binary", `${Buffer.from([0xff, 0xfe, 0x00, 0x01]).toString("base64url")}.${EXPECTED.split(".")[1]}`],
+    ["empty payload", `.${EXPECTED.split(".")[1]}`],
   ])("rejects %s", (_label, token) => {
     expect(verifyToken(token, SECRET)).toBeNull();
   });
@@ -78,6 +82,24 @@ describe("parseUnsubscribeRequest (POST /api/unsubscribe)", () => {
       parseUnsubscribeRequest(url(`?token=${EXPECTED}`), `${FORM}; charset=utf-8`, "List-Unsubscribe=One-Click").oneClick,
     ).toBe(true);
     expect(parseUnsubscribeRequest(url(`?token=${EXPECTED}`), null, "List-Unsubscribe=One-Click").oneClick).toBe(true);
+  });
+
+  it("handles RFC 8058 one-click sent as multipart/form-data", () => {
+    const boundary = "----b0undary";
+    const multipart = (value: string, extraHeader = "") =>
+      `--${boundary}\r\nContent-Disposition: form-data; name="List-Unsubscribe"\r\n${extraHeader}\r\n${value}\r\n--${boundary}--\r\n`;
+    const type = `multipart/form-data; boundary=${boundary}`;
+
+    expect(parseUnsubscribeRequest(url(`?token=${EXPECTED}`), type, multipart("One-Click"))).toEqual({
+      token: EXPECTED,
+      oneClick: true,
+    });
+    expect(
+      parseUnsubscribeRequest(url(`?token=${EXPECTED}`), type, multipart("One-Click", "Content-Type: text/plain\r\n"))
+        .oneClick,
+    ).toBe(true);
+    expect(parseUnsubscribeRequest(url(`?token=${EXPECTED}`), type, multipart("Nope")).oneClick).toBe(false);
+    expect(parseUnsubscribeRequest(url(), type, multipart("One-Click")).token).toBeNull();
   });
 
   it("prefers the form field over the query string", () => {

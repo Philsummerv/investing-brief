@@ -1,6 +1,6 @@
 # Source Tree
 
-> Extracted verbatim from `docs/architecture.md` (v0.1.2, 2026-09-16) by the PO for dev agents. **Do not edit here.** Edit `docs/architecture.md`, then re-extract. Cross-service shapes live in `docs/CONTRACTS.md`, which wins on conflict.
+> Extracted verbatim from `docs/architecture.md` (v0.1.3, 2026-09-16) by the PO for dev agents. **Do not edit here.** Edit `docs/architecture.md`, then re-extract. Cross-service shapes live in `docs/CONTRACTS.md`, which wins on conflict.
 
 ```text
 investing-brief/
@@ -22,7 +22,8 @@ investing-brief/
 │   │   ├── agents/            claude_client, ticker_analyst, macro, composer, reviewer, digest_utils
 │   │   ├── collect/           collector, edgar, market_data (MarketDataProvider), finnhub, http
 │   │   ├── deliver/           deliverer, email, sms, render, templates/*.j2
-│   │   ├── ops/               (planned) runs.py, usage.py, budget.py, alerts.py, summary.py
+│   │   ├── ops/               (planned) usage.py, budget.py, alerts.py, summary.py
+│   │   ├── pipeline_runs.py   stage run ledger (pipeline_runs rows, deadline flag, counts)
 │   │   ├── calendar_utils.py, config.py, db.py, models.py, policy.py, run.py
 │   ├── fixtures/demo.json     dry-run dataset
 │   ├── tests/                 pytest + recorded vendor fixtures
@@ -33,11 +34,11 @@ investing-brief/
 │   ├── evals/                 (planned) advice_refusal cases + runner (Story 5.7)
 │   ├── tests/
 │   └── Dockerfile             uvicorn chat.app:app
-├── supabase/migrations/       20260916000000_init.sql, 20260916010000_beta_ops.sql
+├── supabase/migrations/       20260916000000_init.sql, 20260916010000_beta_ops.sql,
+│                              20260916020000_delay_notice.sql
 ├── infra/                     deploy.sh (apis…alerts, kb), cloudbuild.yaml, .gcloudignore
 ├── scripts/seed_securities.py SEC + Finnhub symbol seed (idempotent)
 ├── docker-compose.yml         local chat + research (Supabase via CLI)
 ├── docs/                      brief.md, prd.md, CONTRACTS.md, architecture.md, (front-end-spec.md)
 └── .env.example
 ```
-
