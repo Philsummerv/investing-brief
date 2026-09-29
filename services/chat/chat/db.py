@@ -143,7 +143,7 @@ class Storage(Protocol):
 
     def insert_consent(
         self,
-        user_id: str,
+        user_id: str | None,
         type: str,
         consent_text: str,
         version: str,
@@ -162,6 +162,16 @@ class Storage(Protocol):
         self, embedding: Sequence[float], *, topic: str | None, limit: int, corpus_version: str | None
     ) -> list[KbChunk]: ...
     def kb_replace_corpus(self, corpus_version: str, chunks: Sequence[NewKbChunk]) -> int: ...
+
+
+# consents_subject_check (migration 20260916030000): a consent without a user is allowed only for an SMS
+# STOP/START from a number with no profile (CONTRACTS C14, SMS-001), and it must name that number.
+NO_ACCOUNT_CONSENT_TYPES = frozenset({"sms_opt_out", "sms_opt_in"})
+
+
+def check_consent_subject(user_id: str | None, type: str, channel_address: str | None) -> None:
+    if user_id is None and (type not in NO_ACCOUNT_CONSENT_TYPES or not channel_address):
+        raise ValueError(f"a {type} consent without a user_id needs an SMS keyword type and a channel_address")
 
 
 # ---------------------------------------------------------------------------
@@ -372,7 +382,7 @@ class PostgresStorage:
     # Consents & opt-outs
     def insert_consent(
         self,
-        user_id: str,
+        user_id: str | None,
         type: str,
         consent_text: str,
         version: str,
@@ -381,6 +391,7 @@ class PostgresStorage:
         user_agent: str | None = None,
         channel_address: str | None = None,
     ) -> None:
+        check_consent_subject(user_id, type, channel_address)
         self._exec(
             """
             insert into public.consents (user_id, type, consent_text, version, ip, user_agent, channel_address)
@@ -582,7 +593,7 @@ class InMemoryStorage:
 
     def insert_consent(
         self,
-        user_id: str,
+        user_id: str | None,
         type: str,
         consent_text: str,
         version: str,
@@ -591,6 +602,7 @@ class InMemoryStorage:
         user_agent: str | None = None,
         channel_address: str | None = None,
     ) -> None:
+        check_consent_subject(user_id, type, channel_address)
         self.consents.append(
             {
                 "user_id": user_id,

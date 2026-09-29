@@ -208,13 +208,15 @@ def handle_sms_keyword(storage: Storage, settings: Settings, from_phone: str, bo
     )
     raw = " ".join(body.split())[:PLAIN_OPT_OUT_MAX_CHARS]
     if keyword is Keyword.STOP:
-        if profile is None:
-            log.info("SMS opt-out from unknown number")
-            return KeywordResult(keyword, stop_text())
-        user_id = profile.user_id
+        # SMS-001 (CONTRACTS C14): a number with no profile still gets an sms_opt_out row, with no user_id,
+        # so the opt-out follows the number (public.sms_number_opted_out).
+        user_id = profile.user_id if profile is not None else None
+        if user_id is None:
+            log.info("SMS opt-out from a number with no profile; recording a number-level opt-out")
 
         def opt_out() -> None:
-            storage.set_sms_opted_out(user_id, True)
+            if user_id is not None:
+                storage.set_sms_opted_out(user_id, True)
             storage.insert_consent(
                 user_id,
                 "sms_opt_out",
@@ -229,19 +231,19 @@ def handle_sms_keyword(storage: Storage, settings: Settings, from_phone: str, bo
     # A bare "yes" is ordinary conversation unless the number is currently opted out.
     if _normalize(body).upper() == "YES" and (profile is None or not profile.sms_opted_out):
         return None
-    if profile is not None:
-        user_id = profile.user_id
+    # A START from a number with no profile is recorded too (C14), so it clears a number-level opt-out.
+    start_user_id = profile.user_id if profile is not None else None
 
-        def opt_in() -> None:
-            storage.set_sms_opted_out(user_id, False)
-            storage.insert_consent(
-                user_id,
-                "sms_opt_in",
-                f'Texted "{raw}" from {from_phone} to {settings.twilio_from_number}: opted back in to Investing '
-                "Brief SMS.",
-                DISCLAIMER_VERSION,
-                channel_address=from_phone,
-            )
+    def opt_in() -> None:
+        if start_user_id is not None:
+            storage.set_sms_opted_out(start_user_id, False)
+        storage.insert_consent(
+            start_user_id,
+            "sms_opt_in",
+            f'Texted "{raw}" from {from_phone} to {settings.twilio_from_number}: opted back in to Investing Brief SMS.',
+            DISCLAIMER_VERSION,
+            channel_address=from_phone,
+        )
 
-        _persist(opt_in, what="SMS opt-in", from_phone=from_phone)
+    _persist(opt_in, what="SMS opt-in", from_phone=from_phone)
     return KeywordResult(keyword, start_text())

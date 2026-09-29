@@ -31,6 +31,9 @@ from chat.tools import TOOL_DEFINITIONS, ToolContext, execute_tool
 log = logging.getLogger(__name__)
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+# Models that accept a mid-conversation `role: "system"` message in `messages` (no beta header). Kept
+# conservative: only the Opus 5 family. Any other model gets the guard reminder in the top-level `system`.
+MID_CONVERSATION_SYSTEM_MODELS = frozenset({"claude-opus-5", "claude-opus-5-5"})
 MAX_INPUT_CHARS = 4000
 
 ERROR_TEXT = "Sorry, I'm having trouble answering right now. Please try again in a few minutes."
@@ -169,6 +172,20 @@ def run_agent(
 
     log.warning("agent loop hit max_iterations=%s without a final answer", max_iterations)
     return result
+
+
+def supports_mid_conversation_system(model: str) -> bool:
+    return model in MID_CONVERSATION_SYSTEM_MODELS
+
+
+def with_guard_reminder(
+    model: str, system: list[dict[str, Any]], messages: list[dict[str, Any]], reminder: str
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(system, messages) for the guard retry: a trailing system message where the model accepts one,
+    otherwise an extra top-level system block after the cached prompt."""
+    if supports_mid_conversation_system(model):
+        return system, [*messages, {"role": "system", "content": reminder}]
+    return [*system, {"type": "text", "text": reminder}], messages
 
 
 # ---------------------------------------------------------------------------
@@ -331,7 +348,8 @@ class Assistant:
             elif hits := find_directive_language(body):
                 log.warning("output guard hit (%s); regenerating", ",".join(sorted({h.rule for h in hits})))
                 reminder = GUARD_REMINDER.format(rules=", ".join(sorted({h.rule for h in hits})))
-                retry = self._run(system, [*messages, {"role": "system", "content": reminder}], ctx)
+                retry_system, retry_messages = with_guard_reminder(self.settings.model_chat, system, messages, reminder)
+                retry = self._run(retry_system, retry_messages, ctx)
                 input_tokens += retry.input_tokens
                 output_tokens += retry.output_tokens
                 transcript += [{"role": "system", "content": reminder}, *retry.transcript]
