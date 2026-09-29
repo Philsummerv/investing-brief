@@ -6,11 +6,16 @@ import pytest
 
 from research.agents import ticker_analyst
 from research.agents.claude_client import LLMError, LLMResult
-from research.agents.ticker_analyst import DEADLINE_MODEL_TAG, FALLBACK_MODEL_TAG, analyze, needs_llm
+from research.agents.digest_utils import LIMITED_MODEL_TAG, UNAVAILABLE_MODEL_TAG
+from research.agents.ticker_analyst import analyze, needs_llm
 from research.db import InMemoryStorage
 from research.models import Dividend, Earnings, Filing, NewsItem, Quote, RawTickerData
+from research.policy import COVERAGE_UNAVAILABLE_HEADLINE, LIMITED_COVERAGE_PREFIX, WHY_UNAVAILABLE_FILING
 from tests.helpers import REUTERS_URL, RUN_DATE, FakeLLM, make_settings
 
+LIMITED_ERROR = f"{LIMITED_MODEL_TAG}:error"
+LIMITED_DEADLINE = f"{LIMITED_MODEL_TAG}:deadline"
+UNAVAILABLE_ERROR = f"{UNAVAILABLE_MODEL_TAG}:error"
 QUOTE_FLAT = Quote(price=100.0, prev_close=99.5, change_pct=0.5, as_of="2026-09-15T20:00:00+00:00")
 EARNINGS = Earnings(date="2026-10-29", eps_estimate=1.78, time="amc")
 
@@ -139,7 +144,7 @@ async def test_research_then_structure_with_source_hygiene() -> None:
     assert storage.get_ticker_digests(RUN_DATE)["AAPL"].model == "claude-opus-5"
 
 
-async def test_llm_failure_falls_back_to_raw_data_digest() -> None:
+async def test_llm_failure_writes_limited_coverage_digest() -> None:
     storage = InMemoryStorage()
     storage.upsert_raw_ticker_data(RUN_DATE, _newsy())
     llm = FakeLLM(lambda req, tag: LLMError("refused"))
@@ -147,9 +152,12 @@ async def test_llm_failure_falls_back_to_raw_data_digest() -> None:
     out = await analyze(storage, llm, make_settings(), RUN_DATE, ["AAPL"])
 
     d = out["AAPL"]
-    assert d.materiality == 2
+    assert d.materiality == 2  # |2.25%| > 2.0
+    assert d.headline == LIMITED_COVERAGE_PREFIX + "Filed Form 8-K"
+    assert [dev.category for dev in d.developments] == ["filing", "news"]
+    assert d.developments[0].why_it_matters == WHY_UNAVAILABLE_FILING
     assert {s.url for s in d.sources} == {REUTERS_URL, "https://www.sec.gov/x.htm"}
-    assert storage.get_ticker_digests(RUN_DATE)["AAPL"].model == FALLBACK_MODEL_TAG
+    assert storage.get_ticker_digests(RUN_DATE)["AAPL"].model == LIMITED_ERROR
 
     # A later rerun retries fallback digests but keeps model-written ones.
     llm.handler = lambda req, tag: LLMError("still down")
@@ -194,7 +202,7 @@ async def test_no_analyst_dispatch_after_cutoff() -> None:
 
     assert llm.calls == []
     stored = storage.get_ticker_digests(RUN_DATE)
-    assert stored["AAPL"].model == DEADLINE_MODEL_TAG and out["AAPL"].sources
+    assert stored["AAPL"].model == LIMITED_DEADLINE and out["AAPL"].sources
     assert stored["MSFT"].model is None  # quiet tickers never needed the model
 
 
@@ -208,4 +216,88 @@ async def test_in_flight_analyst_canceled_at_deadline() -> None:
     await analyze(storage, llm, settings, RUN_DATE, ["AAPL"], deadline=deadline)
 
     assert llm.started == 1
-    assert storage.get_ticker_digests(RUN_DATE)["AAPL"].model == DEADLINE_MODEL_TAG
+    assert storage.get_ticker_digests(RUN_DATE)["AAPL"].model == LIMITED_DEADLINE
+
+
+async def test_llm_failure_without_filings_or_news_writes_coverage_unavailable() -> None:
+    storage = InMemoryStorage()
+    storage.upsert_raw_ticker_data(RUN_DATE, _with(quote=QUOTE_FLAT.model_copy(update={"change_pct": -3.1})))
+    llm = FakeLLM(lambda req, tag: LLMError("refused"))
+
+    out = await analyze(storage, llm, make_settings(), RUN_DATE, ["MSFT"])
+
+    d = out["MSFT"]
+    assert (d.headline, d.materiality, d.developments, d.sources) == (
+        COVERAGE_UNAVAILABLE_HEADLINE,
+        0,
+        [],
+        [],
+    )
+    assert d.price_context.startswith("Last price $100.00, down 3.1%")
+    assert [u.date for u in d.upcoming] == ["2026-10-29"]
+    assert storage.get_ticker_digests(RUN_DATE)["MSFT"].model == UNAVAILABLE_ERROR
+
+
+@pytest.mark.parametrize(
+    "errors",
+    [
+        [
+            "news: HTTP 429",
+            "filings: timeout",
+            "quote: HTTP 429",
+            "earnings: HTTP 429",
+            "dividends: HTTP 429",
+        ],
+        ["news: HTTP 500"],
+        ["filings: CIK not found"],
+        ["collect: failed"],
+    ],
+)
+async def test_collector_failure_is_not_reported_as_quiet(errors: list[str]) -> None:
+    """QUIET-001: a failed source means we don't know the day was quiet."""
+    storage = InMemoryStorage()
+    storage.upsert_raw_ticker_data(RUN_DATE, _with(quote=None, earnings=None, errors=errors))
+    llm = FakeLLM(lambda req, tag: (_ for _ in ()).throw(AssertionError("LLM must not be called")))
+
+    out = await analyze(storage, llm, make_settings(), RUN_DATE, ["MSFT"])
+
+    assert llm.calls == []
+    assert out["MSFT"].headline == COVERAGE_UNAVAILABLE_HEADLINE
+    assert "No notable news" not in out["MSFT"].headline
+    assert storage.get_ticker_digests(RUN_DATE)["MSFT"].model == UNAVAILABLE_ERROR
+
+
+async def test_collect_deadline_gives_unavailable_deadline_and_quote_only_failure_stays_quiet() -> None:
+    storage = InMemoryStorage()
+    storage.upsert_raw_ticker_data(RUN_DATE, _with(quote=None, earnings=None, errors=["collect: deadline"]))
+    storage.upsert_raw_ticker_data(
+        RUN_DATE,
+        RawTickerData(symbol="JNJ", name="J&J", quote=None, errors=["quote: HTTP 500", "dividends: timeout"]),
+    )
+    storage.upsert_raw_ticker_data(
+        RUN_DATE, RawTickerData(symbol="VFIAX", name="Fund", type="mutual_fund", errors=["news: HTTP 500"])
+    )
+    llm = FakeLLM(lambda req, tag: (_ for _ in ()).throw(AssertionError("LLM must not be called")))
+
+    await analyze(storage, llm, make_settings(), RUN_DATE, ["MSFT", "JNJ", "VFIAX"])
+
+    stored = storage.get_ticker_digests(RUN_DATE)
+    assert stored["MSFT"].model == f"{UNAVAILABLE_MODEL_TAG}:deadline"
+    assert stored["JNJ"].model is None  # news and filings were collected and empty: really quiet
+    assert stored["VFIAX"].model is None  # funds always take the shortcut (D9)
+
+
+async def test_symbol_without_raw_row_gets_coverage_unavailable_and_is_retried() -> None:
+    storage = InMemoryStorage()
+    llm = FakeLLM(lambda req, tag: (_ for _ in ()).throw(AssertionError("LLM must not be called")))
+
+    out = await analyze(storage, llm, make_settings(), RUN_DATE, ["AAPL"])
+
+    assert out["AAPL"].headline == COVERAGE_UNAVAILABLE_HEADLINE and out["AAPL"].price_context == ""
+    assert storage.get_ticker_digests(RUN_DATE)["AAPL"].model == UNAVAILABLE_ERROR
+
+    # Degraded digests are never reused: once raw data exists, a rerun analyzes the symbol.
+    storage.upsert_raw_ticker_data(RUN_DATE, _newsy())
+    llm.handler = lambda req, tag: LLMError("still down")
+    await analyze(storage, llm, make_settings(), RUN_DATE, ["AAPL"])
+    assert storage.get_ticker_digests(RUN_DATE)["AAPL"].model == LIMITED_ERROR

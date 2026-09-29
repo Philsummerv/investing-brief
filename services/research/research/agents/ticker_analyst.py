@@ -15,7 +15,15 @@ from typing import Literal
 from pydantic import ValidationError
 
 from research.agents.claude_client import LLMClient, LLMError, LLMRequest, output_schema, web_search_tool
-from research.agents.digest_utils import clean_sources, dumps, is_degraded, remap_ids
+from research.agents.digest_utils import (
+    LIMITED_MODEL_TAG,
+    UNAVAILABLE_MODEL_TAG,
+    clean_sources,
+    degraded_tag,
+    dumps,
+    is_degraded,
+    remap_ids,
+)
 from research.config import Settings
 from research.db import Storage
 from research.models import Development, RawTickerData, Source, TickerDigest, UpcomingEvent
@@ -136,7 +144,12 @@ def quiet_digest(raw: RawTickerData, run_date: date) -> TickerDigest:
 
 
 def coverage_failure(raw: RawTickerData) -> DegradedCause | None:
-    """Cause if news, filings, or the whole symbol failed to collect (QUIET-001), else None."""
+    """Cause if news, filings, or the whole symbol failed to collect (QUIET-001), else None.
+
+    Mutual funds always take the quiet shortcut (D9); we never cover their news, so a failure changes nothing.
+    """
+    if raw.type == "mutual_fund":
+        return None
     failed = [e for e in raw.errors if e.startswith(COVERAGE_SOURCES)]
     if not failed:
         return None
@@ -193,7 +206,7 @@ def degraded_digest(
             upcoming=upcoming,
             sources=sources,
         )
-        return digest, f"fallback:limited:{cause}"
+        return digest, degraded_tag(LIMITED_MODEL_TAG, cause)
     digest = TickerDigest(
         symbol=symbol,
         headline=COVERAGE_UNAVAILABLE_HEADLINE,
@@ -203,7 +216,7 @@ def degraded_digest(
         upcoming=upcoming,
         sources=[],
     )
-    return digest, f"fallback:unavailable:{cause}"
+    return digest, degraded_tag(UNAVAILABLE_MODEL_TAG, cause)
 
 
 def raw_urls(raw: RawTickerData) -> set[str]:

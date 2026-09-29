@@ -137,6 +137,8 @@ async def test_demo_dry_run_writes_outputs(respx_mock: respx.MockRouter, tmp_pat
     assert list(runs) == ["collect", "analyze", "macro", "compose", "review", "deliver"]
     assert {r.status for r in runs.values()} == {"succeeded"}
     assert runs["collect"].counts == {"symbols": 5, "collected": 5, "failed": 0}
-    assert runs["analyze"].counts == {"symbols": 5, "quiet": 4, "analyzed": 1, "degraded": 0, "failed": 0}
+    assert runs["analyze"].counts == {
+        "symbols": 5, "quiet": 4, "analyzed": 1, "degraded": 0, "limited": 0, "unavailable": 0, "failed": 0,
+    }  # fmt: skip
     assert runs["review"].counts["passed"] == 1
     assert all(r.deadline_at is None for r in runs.values())  # --dry-run never enforces deadlines

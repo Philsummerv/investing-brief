@@ -19,7 +19,7 @@ from research.agents.claude_client import (
     execute,
     output_schema,
 )
-from research.agents.digest_utils import dumps
+from research.agents.digest_utils import dumps, is_limited, is_unavailable
 from research.calendar_utils import brief_title
 from research.config import PersonalizationMode, Settings
 from research.db import Storage
@@ -167,6 +167,13 @@ class ComposeContext:
     learning_note_enabled: bool = True
 
 
+def learning_note_enabled(profile: Profile) -> bool:
+    """front-end-spec §5.2 / Story 4.1 AC3: glossary help only when `chat_glossary` is on or the reader is a
+    beginner. `finalize_brief` enforces it; the prompt flag just tells the model not to write one."""
+    q = profile.questionnaire
+    return q.chat_glossary or q.experience == "beginner"
+
+
 def derive_weights(holdings: Sequence[Holding], prices: dict[str, float | None]) -> list[WeightedHolding]:
     """Portfolio weights per symbol.
 
@@ -297,8 +304,8 @@ def build_context(
     prices = {s: (r.quote.price if r.quote else None) for s, r in raw.items()}
     stored = storage.get_ticker_digests(run_date, symbols)
     # Decisions use the model tag only, never headlines.
-    unavailable = {s for s, d in stored.items() if (d.model or "").startswith("fallback:unavailable")}
-    limited = {s for s, d in stored.items() if (d.model or "").startswith("fallback:limited")}
+    unavailable = {s for s, d in stored.items() if is_unavailable(d.model)}
+    limited = {s for s, d in stored.items() if is_limited(d.model)}
     digests = {s: d.digest for s, d in stored.items() if s not in unavailable}
     weights = derive_weights(holdings, prices)
     candidates = rank_candidates(weights, digests, watchlist, mode=mode)
@@ -328,14 +335,14 @@ def build_context(
         allowed_urls=allowed,
         market_urls=market_urls,
         coverage_unavailable=coverage_unavailable,
-        learning_note_enabled=profile.questionnaire.chat_glossary,
+        learning_note_enabled=learning_note_enabled(profile),
     )
 
 
 def _reader_profile(profile: Profile, mode: PersonalizationMode) -> dict[str, Any]:
     q = profile.questionnaire
     prefs: dict[str, Any] = {
-        "learning_note_enabled": q.chat_glossary,
+        "learning_note_enabled": learning_note_enabled(profile),
         "experience": q.experience,
         "account_types": q.account_types,
         "interests": q.interests,

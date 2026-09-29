@@ -16,7 +16,7 @@ from pydantic import SecretStr
 
 from research.agents.claude_client import LazyClaudeClient, LLMClient
 from research.agents.composer import build_context, compose
-from research.agents.digest_utils import is_degraded
+from research.agents.digest_utils import is_degraded, is_limited, is_unavailable
 from research.agents.macro import run_macro
 from research.agents.reviewer import review
 from research.agents.ticker_analyst import analyze
@@ -167,8 +167,8 @@ def _compose_counts(
 def _analyze_counts(storage: Storage, run_date: date, symbols: Sequence[str]) -> tuple[dict[str, int], bool]:
     digests = storage.get_ticker_digests(run_date, symbols)
     models = [d.model for d in digests.values()]
-    limited = sum(1 for m in models if m and m.startswith("fallback:limited"))
-    unavailable = sum(1 for m in models if m and m.startswith("fallback:unavailable"))
+    limited = sum(1 for m in models if is_limited(m))
+    unavailable = sum(1 for m in models if is_unavailable(m))
     counts = {
         "symbols": len(symbols),
         "quiet": sum(1 for m in models if m is None),

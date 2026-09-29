@@ -9,11 +9,27 @@ from urllib.parse import urlparse
 
 from research.models import Source
 
-DEGRADED_PREFIXES = ("fallback:limited", "fallback:unavailable")
+# docs/CONTRACTS.md#degraded-digests: `ticker_digests.model` is `<shape tag>:<cause>` for degraded digests.
+# Consumers match on these prefixes and never parse headlines.
+LIMITED_MODEL_TAG = "fallback:limited"
+UNAVAILABLE_MODEL_TAG = "fallback:unavailable"
+DEGRADED_PREFIXES = (LIMITED_MODEL_TAG, UNAVAILABLE_MODEL_TAG)
+
+
+def degraded_tag(shape_tag: str, cause: str) -> str:
+    return f"{shape_tag}:{cause}"
 
 
 def is_degraded(model: str | None) -> bool:
-    return bool(model) and model.startswith(DEGRADED_PREFIXES)  # type: ignore[union-attr]
+    return model is not None and model.startswith(DEGRADED_PREFIXES)
+
+
+def is_limited(model: str | None) -> bool:
+    return model is not None and model.startswith(LIMITED_MODEL_TAG)
+
+
+def is_unavailable(model: str | None) -> bool:
+    return model is not None and model.startswith(UNAVAILABLE_MODEL_TAG)
 
 
 def domain_allowed(url: str, domains: Iterable[str]) -> bool:

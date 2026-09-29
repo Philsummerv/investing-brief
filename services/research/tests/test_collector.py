@@ -1,12 +1,20 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 
 import httpx
 import pytest
 import respx
 
 from research.collect.collector import collect, unique_symbols
-from research.collect.http import CollectorError
+from research.collect.http import (
+    MAX_RETRY_DELAY_SECONDS,
+    CollectorError,
+    get_json,
+    parse_retry_after,
+    retry_delay,
+    stage_deadline,
+)
 from research.collect.market_data import MarketDataProvider, build_provider
 from research.db import InMemoryStorage
 from research.models import Dividend, Quote
@@ -185,3 +193,71 @@ async def test_collect_after_deadline_collects_nothing() -> None:
         clock=lambda: past + timedelta(minutes=1),
     )  # fmt: skip
     assert results["AAPL"].errors == ["collect: deadline"] and results["AAPL"].quote is None
+
+
+class Sleeps:
+    def __init__(self) -> None:
+        self.delays: list[float] = []
+
+    async def __call__(self, seconds: float) -> None:
+        self.delays.append(seconds)
+
+
+NOW = datetime(2026, 9, 16, 8, 35, tzinfo=UTC)
+QUOTE_URL = "https://finnhub.io/api/v1/quote"
+
+
+async def _get(respx_mock: respx.MockRouter, responses: list[httpx.Response], **kw):
+    respx_mock.get(QUOTE_URL).mock(side_effect=responses)
+    sleeps = Sleeps()
+    async with httpx.AsyncClient() as http:
+        try:
+            result = await get_json(
+                http, QUOTE_URL, sleep=sleeps, clock=lambda: NOW, jitter=lambda a, b: 0.0, **kw
+            )
+        except CollectorError as exc:
+            result = exc
+    return result, sleeps.delays
+
+
+async def test_429_honors_retry_after_seconds_then_succeeds(respx_mock: respx.MockRouter) -> None:
+    result, delays = await _get(
+        respx_mock, [httpx.Response(429, headers={"Retry-After": "7"}), httpx.Response(200, json={"c": 1})]
+    )
+    assert result == {"c": 1} and delays == [7.0]
+
+
+async def test_retry_after_http_date_and_cap(respx_mock: respx.MockRouter) -> None:
+    in_12s = format_datetime(NOW + timedelta(seconds=12), usegmt=True)
+    result, delays = await _get(
+        respx_mock,
+        [
+            httpx.Response(503, headers={"Retry-After": in_12s}),
+            httpx.Response(429, headers={"Retry-After": "3600"}),  # capped
+            httpx.Response(200, json={}),
+        ],
+    )
+    assert result == {} and delays == [12.0, MAX_RETRY_DELAY_SECONDS]
+
+
+async def test_repeated_429_without_retry_after_backs_off_exponentially(respx_mock: respx.MockRouter) -> None:
+    result, delays = await _get(respx_mock, [httpx.Response(429)] * 4, attempts=4, backoff=1.0)
+    assert isinstance(result, CollectorError) and str(result) == "HTTP 429"
+    assert delays == [1.0, 2.0, 4.0]  # several seconds in total, not ~1.5 s
+
+
+async def test_retry_never_sleeps_past_the_stage_deadline(respx_mock: respx.MockRouter) -> None:
+    token = stage_deadline.set(NOW + timedelta(seconds=5))
+    try:
+        result, delays = await _get(respx_mock, [httpx.Response(429, headers={"Retry-After": "20"})])
+    finally:
+        stage_deadline.reset(token)
+    assert isinstance(result, CollectorError) and "stage deadline" in str(result)
+    assert delays == []
+
+
+def test_parse_retry_after_ignores_garbage() -> None:
+    assert parse_retry_after(None, NOW) is None
+    assert parse_retry_after("soon", NOW) is None
+    assert parse_retry_after(format_datetime(NOW - timedelta(minutes=1), usegmt=True), NOW) == 0.0
+    assert retry_delay(3, backoff=1.0, retry_after=None, jitter=lambda a, b: b) == 5.0

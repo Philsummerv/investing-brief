@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
@@ -64,8 +64,18 @@ class DeliveryReport:
     skipped: list[tuple[str, str]] = field(default_factory=list)
 
 
-def eligible_channels(profile: Profile, *, sms_enabled: bool) -> tuple[list[str], list[str]]:
-    """Returns (channels to send, reasons channels were excluded) per the CONTRACTS opt-out rules."""
+def eligible_channels(
+    profile: Profile,
+    *,
+    sms_enabled: bool,
+    number_opted_out: Callable[[str], bool] | None = None,
+) -> tuple[list[str], list[str]]:
+    """Returns (channels to send, reasons channels were excluded) per the CONTRACTS opt-out rules.
+
+    `number_opted_out` checks the number itself (`public.sms_number_opted_out`, SMS-001): a STOP from that
+    phone, even one sent before it was linked to this account, blocks SMS until a later START or web consent.
+    It is only consulted when everything else allows SMS, so it stays inert while SMS_ENABLED=false.
+    """
     wanted = ["email", "sms"] if profile.delivery_channel == "both" else [profile.delivery_channel]
     channels: list[str] = []
     reasons: list[str] = []
@@ -83,6 +93,8 @@ def eligible_channels(profile: Profile, *, sms_enabled: bool) -> tuple[list[str]
             reasons.append("sms: opted out")
         elif not profile.phone_e164 or not profile.phone_verified:
             reasons.append("sms: phone not verified")
+        elif number_opted_out is not None and number_opted_out(profile.phone_e164):
+            reasons.append("sms: number opted out")
         else:
             channels.append("sms")
     return channels, reasons
@@ -103,7 +115,9 @@ async def deliver_brief(
     senders: Senders,
     report: DeliveryReport,
 ) -> None:
-    channels, reasons = eligible_channels(profile, sms_enabled=settings.sms_enabled)
+    channels, reasons = eligible_channels(
+        profile, sms_enabled=settings.sms_enabled, number_opted_out=storage.sms_number_opted_out
+    )
     uid = profile.user_id
     if not channels:
         storage.update_brief(record.id, status="skipped")

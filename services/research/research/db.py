@@ -111,6 +111,7 @@ class Storage(Protocol):
         error: str | None,
     ) -> DeliveryRecord: ...
     def list_deliveries(self, brief_id: str) -> list[DeliveryRecord]: ...
+    def sms_number_opted_out(self, phone_e164: str) -> bool: ...
 
     def acquire_lock(self, key: str) -> bool: ...
     def release_lock(self, key: str) -> None: ...
@@ -160,6 +161,8 @@ class InMemoryStorage:
         self.deliveries: list[DeliveryRecord] = []
         self._locks: set[str] = set()
         self.pipeline_runs: list[PipelineRun] = []
+        # Numbers whose latest SMS consent event (any account or none) is an opt-out (SMS-001).
+        self.opted_out_numbers: set[str] = set()
         self._mutex = threading.Lock()
 
     @classmethod
@@ -321,6 +324,9 @@ class InMemoryStorage:
 
     def list_deliveries(self, brief_id: str) -> list[DeliveryRecord]:
         return [d for d in self.deliveries if d.brief_id == brief_id]
+
+    def sms_number_opted_out(self, phone_e164: str) -> bool:
+        return phone_e164 in self.opted_out_numbers
 
     def acquire_lock(self, key: str) -> bool:
         with self._mutex:
@@ -564,6 +570,11 @@ class PostgresStorage:
                 "select * from public.deliveries where brief_id = %s order by created_at", [brief_id]
             )
         ]
+
+    def sms_number_opted_out(self, phone_e164: str) -> bool:
+        """supabase/migrations/20260916030000_qa_fixes.sql: latest SMS consent event for the number is an opt-out."""
+        rows = self._all("select public.sms_number_opted_out(%s) as opted_out", [phone_e164])
+        return bool(rows[0]["opted_out"])
 
     def acquire_lock(self, key: str) -> bool:
         rows = self._all("select pg_try_advisory_lock(hashtext(%s)) as locked", [key])
