@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Collection
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import httpx
 
 from research.calendar_utils import MARKET_TZ
 from research.collect.http import CollectorError, RateLimiter, get_json
-from research.config import MATERIAL_FORMS
+from research.config import MATERIAL_FORMS, Settings
 from research.models import Filing
 
 COMPANY_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
@@ -123,11 +125,30 @@ def filter_filings(
     return [f for _, f in out[:limit]]
 
 
+def sec_fixtures_dir(settings: Settings) -> Path | None:
+    if settings.sec_fixtures_dir is None:
+        return None
+    from research.testing import require_test_seams_allowed
+
+    require_test_seams_allowed("SEC_FIXTURES_DIR")
+    return settings.sec_fixtures_dir
+
+
 class EdgarClient:
+    """With `fixtures_dir` (SEC_FIXTURES_DIR, a test seam) it reads company_tickers.json and CIK##########.json
+    from that folder instead of calling SEC. A CIK with no file has no filings."""
+
     def __init__(
-        self, http: httpx.AsyncClient, user_agent: str, *, min_interval: float = 0.11, attempts: int = 3
+        self,
+        http: httpx.AsyncClient,
+        user_agent: str,
+        *,
+        min_interval: float = 0.11,
+        attempts: int = 3,
+        fixtures_dir: Path | None = None,
     ):
         self._http = http
+        self._fixtures_dir = fixtures_dir
         self._headers = {"User-Agent": user_agent, "Accept-Encoding": "gzip, deflate"}
         self._limiter = RateLimiter(min_interval)
         self._attempts = attempts
@@ -135,9 +156,21 @@ class EdgarClient:
         self._map_lock = asyncio.Lock()
 
     async def _get(self, url: str) -> Any:
+        if self._fixtures_dir is not None:
+            return self._fixture(url)
         return await get_json(
             self._http, url, headers=self._headers, attempts=self._attempts, limiter=self._limiter
         )
+
+    def _fixture(self, url: str) -> Any:
+        assert self._fixtures_dir is not None
+        name = url.rsplit("/", 1)[-1]
+        path = self._fixtures_dir / name
+        if path.is_file():
+            return json.loads(path.read_text(encoding="utf-8"))
+        if name.startswith("CIK"):
+            return {"cik": name[3:-5], "filings": {"recent": {}}}
+        raise CollectorError(f"SEC fixture {name} not found in {self._fixtures_dir}")
 
     async def ticker_map(self) -> dict[str, str]:
         async with self._map_lock:
