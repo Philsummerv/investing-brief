@@ -6,15 +6,17 @@ import {
   EMAIL_STOP_CONFIRM_TEXT,
   SMS_CONSENT_TEXT,
   SMS_CONSENT_VERSION,
+  SMS_NUMBER_OPTED_OUT_TEXT,
   SMS_OPT_OUT_TEXT,
   TERMS_VERSION,
 } from "@/lib/constants";
 import type { ConsentType, ProfileRow } from "@/lib/database.types";
 import { hasSmsConsent, loadProfile } from "@/lib/data";
-import { deliverySchema, smsConsentRequired, usesSms } from "@/lib/delivery";
+import { deliverySchema, smsConsentRequired, usesSms, type CurrentSms } from "@/lib/delivery";
 import { personalizationMode, smsEnabled } from "@/lib/flags";
 import { preserveStoredGoalFields, questionnaireSchemaFor } from "@/lib/questionnaire";
 import { requestMeta } from "@/lib/request";
+import { isSmsNumberOptedOut } from "@/lib/sms-opt-out";
 import { createClient } from "@/lib/supabase/server";
 import type { ActionResult } from "@/lib/actions/holdings";
 
@@ -75,9 +77,27 @@ export async function saveProfile(input: {
     if (!count) return { ok: false, error: "Add at least one holding before finishing setup." };
   }
 
-  const needsConsent = smsConsentRequired(delivery, { ...profile, has_sms_consent: consented });
+  const current: CurrentSms = {
+    delivery_channel: profile.delivery_channel,
+    phone_e164: profile.phone_e164,
+    sms_opted_out: profile.sms_opted_out,
+    has_sms_consent: consented,
+  };
+  let needsConsent = smsConsentRequired(delivery, current);
+  // SMS-001: a STOP from this number (any account or none) needs a fresh consent even when nothing else
+  // changed. Only asked when it could change the answer (SMS chosen, same number, nothing else requires
+  // consent); SMS delivery is rejected above while SMS_ENABLED is off, so this never runs then.
+  if (!needsConsent && usesSms(delivery.delivery_channel)) {
+    current.number_opted_out = await isSmsNumberOptedOut(delivery.phone_e164);
+    needsConsent = smsConsentRequired(delivery, current);
+  }
   if (needsConsent && !delivery.sms_consent) {
-    return { ok: false, error: "Please agree to receive text messages, or choose email delivery." };
+    return {
+      ok: false,
+      error: current.number_opted_out
+        ? SMS_NUMBER_OPTED_OUT_TEXT
+        : "Please agree to receive text messages, or choose email delivery.",
+    };
   }
 
   const update: Partial<ProfileRow> = {

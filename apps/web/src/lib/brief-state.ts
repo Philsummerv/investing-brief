@@ -70,3 +70,43 @@ export function briefDayState(input: {
   if (date === today) return { kind: "pending" };
   return { kind: "none" };
 }
+
+// ---------------------------------------------------------------------------
+// Archive (arch §16 row 19). Day metadata comes from `brief_day_states(p_from, p_to)`, which returns every
+// brief day of the caller (including held and in-review days) without content. A plain `briefs` select
+// only returns viewable rows under RLS (CONTRACTS #brief-visibility).
+// ---------------------------------------------------------------------------
+
+/** How far back the archive looks. `brief_day_states` accepts ranges of up to 400 days. */
+export const ARCHIVE_DAYS = 365;
+
+/** `brief_day_states` arguments for the archive: the last ARCHIVE_DAYS days up to and including today. */
+export function archiveRange(today: string): { p_from: string; p_to: string } {
+  return { p_from: addDays(today, -ARCHIVE_DAYS), p_to: today };
+}
+
+/** available: link with the brief title; delayed: held but may still arrive today; unavailable: held for good. */
+export type ArchiveRowKind = "available" | "delayed" | "unavailable";
+
+export type ArchiveDay = BriefMeta & { id: string; date: string };
+
+/**
+ * Archive rows from day metadata, newest first. Today's brief that is still being written or reviewed
+ * isn't listed yet; every other day is either a brief, "Delayed" (front-end-spec §11.4), or "Unavailable".
+ */
+export function archiveRows<T extends ArchiveDay>(
+  days: readonly T[],
+  today: string,
+  localTime: string,
+): (T & { kind: ArchiveRowKind })[] {
+  const rows: (T & { kind: ArchiveRowKind })[] = [];
+  for (const day of days) {
+    const state = briefDayState({ date: day.date, today, localTime, brief: day });
+    // "pending" is today's brief in review: not listed until it has an outcome.
+    if (state.kind !== "available" && state.kind !== "held") continue;
+    const kind: ArchiveRowKind =
+      state.kind === "available" ? "available" : state.mayStillArrive ? "delayed" : "unavailable";
+    rows.push({ ...day, kind });
+  }
+  return rows.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+}

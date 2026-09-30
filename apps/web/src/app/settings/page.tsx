@@ -8,6 +8,7 @@ import { hasSmsConsent, loadHoldingsData, loadProfile } from "@/lib/data";
 import { toHHMM } from "@/lib/delivery";
 import { maskEmail } from "@/lib/mask";
 import { draftFromStored } from "@/lib/questionnaire";
+import { isSmsNumberOptedOut } from "@/lib/sms-opt-out";
 import { requireUser } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "Settings" };
@@ -20,6 +21,8 @@ export default async function SettingsPage() {
     loadHoldingsData(supabase, user.id),
   ]);
   if (!profile) redirect("/onboarding/holdings");
+  // SMS-001: a STOP from the saved number requires consent again. No lookup while SMS is disabled.
+  const numberOptedOut = await isSmsNumberOptedOut(profile.phone_e164);
 
   return (
     <div className="space-y-12">
@@ -58,6 +61,7 @@ export default async function SettingsPage() {
             phone_e164: profile.phone_e164,
             sms_opted_out: profile.sms_opted_out,
             has_sms_consent: smsConsent,
+            number_opted_out: numberOptedOut,
           }}
         />
       </section>

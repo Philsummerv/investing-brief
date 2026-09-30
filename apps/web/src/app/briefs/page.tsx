@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { DisclaimerBanner } from "@/components/disclaimer";
 import { Card, PageHeader } from "@/components/ui";
-import { isBriefViewable, nextWeekdayAfter } from "@/lib/brief-state";
+import { archiveRange, archiveRows, nextWeekdayAfter } from "@/lib/brief-state";
 import { loadProfile } from "@/lib/data";
-import { formatLongDate, formatShortDate, localDate, timezoneLabel } from "@/lib/dates";
+import { formatLongDate, formatShortDate, localDate, localTime, timezoneLabel } from "@/lib/dates";
 import { formatTime12h, toHHMM } from "@/lib/delivery";
 import { requireUser } from "@/lib/supabase/server";
 
@@ -12,26 +12,18 @@ export const metadata: Metadata = { title: "Brief archive" };
 
 export default async function BriefsPage() {
   const { supabase, user } = await requireUser("/briefs");
-  const [profile, briefsRes] = await Promise.all([
-    loadProfile(supabase, user.id),
-    // Metadata only; titles are loaded for viewable briefs below so held content never reaches the page.
-    supabase
-      .from("briefs")
-      .select("id,date,status,review_status,release_action")
-      .eq("user_id", user.id)
-      .order("date", { ascending: false })
-      .limit(365),
-  ]);
-  if (briefsRes.error) throw briefsRes.error;
-
+  const profile = await loadProfile(supabase, user.id);
   const timezone = profile?.timezone ?? "America/New_York";
   const today = localDate(timezone);
-  // Rows still being written or reviewed today aren't listed yet; everything else is either a brief or "Unavailable".
-  const rows = briefsRes.data
-    .filter((b) => isBriefViewable(b) || !(b.date === today && b.status === "draft" && b.review_status === "pending"))
-    .map((b) => ({ ...b, viewable: isBriefViewable(b) }));
 
-  const viewableIds = rows.filter((r) => r.viewable).map((r) => r.id);
+  // Day metadata (including held and in-review days) comes from brief_day_states(), never content; a plain
+  // `briefs` select only returns viewable rows under RLS (CONTRACTS #brief-visibility, arch §16 row 19).
+  const daysRes = await supabase.rpc("brief_day_states", archiveRange(today));
+  if (daysRes.error) throw daysRes.error;
+  const rows = archiveRows(daysRes.data ?? [], today, localTime(timezone));
+
+  // Titles only for viewable briefs; RLS returns nothing else, so held content never reaches the page.
+  const viewableIds = rows.filter((r) => r.kind === "available").map((r) => r.id);
   const titles = new Map<string, string | null>();
   if (viewableIds.length > 0) {
     const { data } = await supabase.from("briefs").select("id,title").in("id", viewableIds);
@@ -58,7 +50,11 @@ export default async function BriefsPage() {
                 <span>
                   <span className="block text-sm text-stone-600">{formatLongDate(b.date)}</span>
                   <span className="block font-medium text-stone-900">
-                    {b.viewable ? titles.get(b.id) || "Daily brief" : "Unavailable"}
+                    {b.kind === "available"
+                      ? titles.get(b.id) || "Daily brief"
+                      : b.kind === "delayed"
+                        ? "Delayed"
+                        : "Unavailable"}
                   </span>
                 </span>
               </Link>

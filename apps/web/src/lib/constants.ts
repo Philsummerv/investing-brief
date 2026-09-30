@@ -24,6 +24,13 @@ export const SMS_CONSENT_TEXT =
   "I agree to receive recurring automated text messages from Investing Brief at this number. Msg frequency varies, msg & data rates may apply. Reply STOP to cancel, HELP for help. Consent is not a condition of purchase.";
 export const SMS_CONSENT_VERSION = "2026-09-16";
 
+/**
+ * Shown above the SMS consent checkbox when `sms_number_opted_out` reports the saved number as opted out
+ * (a STOP from this number, from any account or none). CONTRACTS C14 "A prior opt-out follows the number".
+ */
+export const SMS_NUMBER_OPTED_OUT_TEXT =
+  "This number previously opted out of texts from Investing Brief. Check the box to agree to texts again.";
+
 /** Settings "Turn emails back on" checkbox label, stored in the `email_resubscribe` consent row. */
 export const EMAIL_CONSENT_TEXT =
   "I agree to receive the daily Investing Brief and related account emails at my account email address. I can unsubscribe at any time.";

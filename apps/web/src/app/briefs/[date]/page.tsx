@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { BriefDayNotice } from "@/components/brief-status";
 import { BriefView } from "@/components/brief-view";
 import { DisclaimerBanner, DisclaimerLong } from "@/components/disclaimer";
-import { Card } from "@/components/ui";
+import { Badge, Card } from "@/components/ui";
 import { parseBriefContent } from "@/lib/brief";
 import { briefDayState, nextWeekdayAfter } from "@/lib/brief-state";
 import { loadProfile } from "@/lib/data";
@@ -63,6 +63,7 @@ export default async function BriefPage({ params }: PageProps<"/briefs/[date]">)
       </Link>
       <header className="mb-6 mt-3">
         <p className="text-sm text-stone-600">{formatLongDate(date)}</p>
+        {releasedLate ? <Badge className="mt-2">Delayed for an extra quality check</Badge> : null}
         <h1 className="text-3xl font-semibold tracking-tight text-stone-900">
           {content?.title || title || `Your brief for ${formatLongDate(date)}`}
         </h1>
