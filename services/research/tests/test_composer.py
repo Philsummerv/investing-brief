@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -12,10 +13,18 @@ from research.agents.composer import (
     compose_request,
     derive_weights,
     finalize_brief,
+    learning_note_enabled,
     rank_candidates,
     select_featured,
 )
-from research.models import BriefItem, Holding
+from research.agents.ticker_analyst import degraded_digest
+from research.models import BriefItem, Holding, NewsItem
+from research.policy import (
+    ADVICE_POLICY_FORMAT_ONLY,
+    ADVICE_POLICY_GOAL_AWARE,
+    COVERAGE_UNAVAILABLE_QUIET,
+    LIMITED_COVERAGE_NOTE,
+)
 from tests.helpers import (
     MARKET_URL,
     REUTERS_URL,
@@ -177,29 +186,39 @@ def _composer_prompt(mode: str) -> LLMRequest:
     return compose_request(ctx, make_settings(personalization_mode=mode))
 
 
+def _normalized(text: str) -> str:
+    """Lower-case with markdown emphasis and code marks removed, so phrases split by `*` can't hide."""
+    return " ".join(re.sub(r"[*_`#>]", " ", text).lower().split())
+
+
 def test_format_only_prompt_has_no_goal_risk_or_weight_content() -> None:
     req = _composer_prompt("format_only")
     assert req.system == COMPOSER_SYSTEM_FORMAT_ONLY
-    lowered = req.user.lower()
+    everything = _normalized(req.system + " " + req.user)
+    assert "goal" not in everything  # COMP-001: not even "stated goals" in the shared policy text
+    user = _normalized(req.user)
     for forbidden in (
-        "goal",
         "income",
         "down payment",
         "2030",
-        "time_horizon",
-        "3_10y",
+        "time horizon",
+        "3 10y",
         "risk",
         "drawdown",
-        "sell_some",
+        "sell some",
         "weight",
         "50.0",
     ):
-        assert forbidden not in lowered, forbidden
-    for allowed in ('"experience": "beginner"', '"exclusions": "crypto"', '"dividends"', '"AAPL"', '"MSFT"'):
-        assert allowed.lower() in lowered
-    assert "stated goals" not in req.system and "position size" not in req.system.replace(
-        "position sizes", ""
-    )
+        assert forbidden not in user, forbidden
+    for allowed in ('"experience": "beginner"', '"exclusions": "crypto"', '"dividends"', '"aapl"', '"msft"'):
+        assert allowed in user
+    assert "position size" not in _normalized(req.system).replace("position sizes", "")
+
+
+def test_policy_texts_differ_only_in_the_personal_relevance_allowance() -> None:
+    assert "goal" not in _normalized(ADVICE_POLICY_FORMAT_ONLY)
+    assert "stated goals" in _normalized(ADVICE_POLICY_GOAL_AWARE)
+    assert "stated goals" in _normalized(COMPOSER_SYSTEM_GOAL_AWARE)
 
 
 def test_goal_aware_prompt_includes_goals_and_weights() -> None:
@@ -258,3 +277,51 @@ async def test_compose_passes_its_deadline_to_the_batch() -> None:
         seeded_storage(), llm, make_settings(), RUN_DATE, [profile()], use_batch=True, deadline=deadline
     )
     assert llm.deadlines["compose"] == deadline
+
+
+@pytest.mark.parametrize(
+    ("experience", "chat_glossary", "enabled"),
+    [
+        ("beginner", False, True),
+        ("beginner", True, True),
+        ("intermediate", True, True),
+        ("intermediate", False, False),
+        ("advanced", False, False),
+    ],
+)
+def test_learning_note_follows_glossary_preference(
+    experience: str, chat_glossary: bool, enabled: bool
+) -> None:
+    """COMP-002 / AC3: a learning note only when chat_glossary is on or the reader is a beginner."""
+    prof = profile(questionnaire={"experience": experience, "chat_glossary": chat_glossary})
+    storage = seeded_storage(prof)
+    ctx = build_context(storage, prof, RUN_DATE, mode="format_only")
+    assert ctx is not None
+    assert learning_note_enabled(prof) is enabled
+    assert f'"learning_note_enabled": {str(enabled).lower()}' in compose_request(ctx, make_settings()).user
+
+    brief = finalize_brief(good_brief(), ctx)  # the model wrote a note anyway
+
+    assert (brief.learning_note is not None) is enabled
+
+
+def test_degraded_digests_render_from_the_model_tag() -> None:
+    storage = seeded_storage()
+    raw = storage.get_raw_ticker_data(RUN_DATE)
+    limited_raw = raw["AAPL"].model_copy(
+        update={"filings": [], "news": [NewsItem(headline="Apple news", source="Reuters", url=REUTERS_URL)]}
+    )
+    limited, limited_tag = degraded_digest(limited_raw, "AAPL", RUN_DATE, "error")
+    unavailable, unavailable_tag = degraded_digest(raw["MSFT"], "MSFT", RUN_DATE, "budget")
+    for d, tag in ((limited, limited_tag), (unavailable, unavailable_tag)):
+        storage.upsert_ticker_digest(RUN_DATE, d, model=tag, input_tokens=None, output_tokens=None)
+
+    ctx = build_context(storage, profile(), RUN_DATE, mode="format_only")
+    assert ctx is not None
+    assert [(c.symbol, c.limited) for c in ctx.featured] == [("AAPL", True)]
+    assert ctx.coverage_unavailable == ["MSFT"] and ctx.quiet == []
+
+    brief = finalize_brief(good_brief(), ctx)
+
+    assert brief.items[0].body.startswith(LIMITED_COVERAGE_NOTE)
+    assert brief.quiet_holdings == [COVERAGE_UNAVAILABLE_QUIET.format(symbol="MSFT")]

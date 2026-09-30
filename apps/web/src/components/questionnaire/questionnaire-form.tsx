@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState, useSyncExternalStore, useTransition, type ReactNode } from "react";
 import { saveProfile } from "@/lib/actions/profile";
-import { SMS_CONSENT_TEXT } from "@/lib/constants";
+import { SMS_CONSENT_TEXT, SMS_NUMBER_OPTED_OUT_TEXT } from "@/lib/constants";
 import {
   CHANNEL_LABELS,
   DELIVERY_CHANNELS,
@@ -15,10 +15,12 @@ import {
   isAllowedDeliveryTime,
   latestDeliveryTime,
   normalizePhone,
+  showNumberOptedOutNotice,
   smsConsentRequired,
   US_TIMEZONES,
   usesSms,
   type Channel,
+  type CurrentSms,
 } from "@/lib/delivery";
 import { personalizationMode, smsEnabled } from "@/lib/flags";
 import {
@@ -52,12 +54,8 @@ export type DeliveryFormState = {
   phone: string;
 };
 
-export type CurrentSmsState = {
-  delivery_channel: Channel;
-  phone_e164: string | null;
-  sms_opted_out: boolean;
-  has_sms_consent: boolean;
-};
+/** Saved SMS state; `number_opted_out` comes from `sms_number_opted_out` on the server (SMS-001). */
+export type CurrentSmsState = CurrentSms;
 
 type Props = {
   mode: "onboarding" | "settings";
@@ -141,10 +139,9 @@ export function QuestionnaireForm({ mode, initialDraft, initialDelivery, current
   if (!timezoneOptions.includes(timezone)) timezoneOptions.unshift(timezone);
 
   const phoneE164 = normalizePhone(delivery.phone);
-  const needsSmsConsent = smsConsentRequired(
-    { delivery_channel: delivery.delivery_channel, phone_e164: phoneE164 },
-    currentSms,
-  );
+  const nextSms = { delivery_channel: delivery.delivery_channel, phone_e164: phoneE164 };
+  const needsSmsConsent = smsConsentRequired(nextSms, currentSms);
+  const numberOptedOut = showNumberOptedOutNotice(nextSms, currentSms);
 
   function deliveryPayload() {
     return {
@@ -470,12 +467,15 @@ export function QuestionnaireForm({ mode, initialDraft, initialDelivery, current
               email and won&apos;t send texts.
             </p>
             {needsSmsConsent ? (
-              <CheckboxRow
-                name="sms_consent"
-                label={SMS_CONSENT_TEXT}
-                checked={smsConsent}
-                onChange={(e) => setSmsConsent(e.target.checked)}
-              />
+              <>
+                {numberOptedOut ? <Alert tone="warning">{SMS_NUMBER_OPTED_OUT_TEXT}</Alert> : null}
+                <CheckboxRow
+                  name="sms_consent"
+                  label={SMS_CONSENT_TEXT}
+                  checked={smsConsent}
+                  onChange={(e) => setSmsConsent(e.target.checked)}
+                />
+              </>
             ) : (
               <p className="text-xs text-stone-600">You&apos;ve already agreed to receive texts at this number.</p>
             )}

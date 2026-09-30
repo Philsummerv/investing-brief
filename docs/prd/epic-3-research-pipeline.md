@@ -1,6 +1,6 @@
 # Epic 3: Morning research pipeline
 
-> Sharded by the PO ("Sarah") on 2026-09-16 from `docs/prd.md` v0.2. **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
+> Sharded by the PO ("Sarah") on 2026-09-16 from `docs/prd.md` v0.3. **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
 > Precedence: product-owner decisions (PRD §1.3) > adopted overrides O1–O6 (PRD §1.3.1) > `docs/CONTRACTS.md` > PRD > architecture > plan.
 
 ## Sharding notes (PO)
@@ -8,10 +8,12 @@
 - **Depends on:** E1.
   - Keys: `ANTHROPIC_API_KEY`, `FINNHUB_API_KEY`, and `SEC_USER_AGENT` with a real contact email.
   - Non-empty output needs at least one onboarded user with holdings (E2 or seed data).
-- **Suggested order:** 3.1 → 3.2 → 3.3 → **3.6 (usage ledger + budget) before or with 3.4** → 3.4 → 3.5. No real analyst calls should run without cost recording and the daily cap.
+- **Suggested order:** 3.1 → 3.2 → 3.3 → **3.6 (usage ledger + budget) before or with 3.4** → 3.4 → 3.5 → 3.7. No real analyst calls should run without cost recording and the daily cap.
+  - Story 3.7 (added by the SM, approved by the team lead) proves Postgres storage and the cross-service loop against local Supabase in CI. The research-service dev agent owns the research side; the chat-service dev agent owns the chat side and the CI wiring. Its CI part doesn't depend on 3.4/3.6, because it uses fakes; the live founder loop (AC4) is a `[Founder]` task. Full tasks: `docs/stories/3.7.story.md`.
+- **Degraded digests:** Stories 3.4 (cause `error`) and 3.6 (cause `budget`) and the analyze deadline (cause `deadline`) all use CONTRACTS §degraded-digests. Consumers match on `ticker_digests.model` prefix `fallback:limited` / `fallback:unavailable`.
 - **Load for dev:**
   - `docs/architecture.md` §5.2, §6, §8.1–8.3, §12, and §16 rows 3, 4, 5, 11, 12.
-  - CONTRACTS §raw-ticker-data, §ticker-digest, §market-digest, §pipeline-schedule, §pipeline-runs, §llm-usage.
+  - CONTRACTS §raw-ticker-data, §ticker-digest, §degraded-digests, §market-digest, §pipeline-schedule, §pipeline-runs, §llm-usage.
   - `docs/architecture/coding-standards.md`, `test-strategy.md`.
 - **Open founder item:** A3 (the budget counts every call, but only the analyst degrades).
 
@@ -41,7 +43,7 @@ As the founder, I want quiet tickers to skip the LLM so that cost scales with ne
 **Story 3.4: Ticker analyst agent**
 As a user, I want a cited digest per holding so that I can trust what the brief says.
 1. One structured call per non-quiet ticker, with bounded concurrency, `web_search` limited to allowed domains, and `max_uses` from config.
-2. Output validates against CONTRACTS §ticker-digest. Invalid output is retried once, then a "coverage unavailable" digest is written.
+2. Output validates against CONTRACTS §ticker-digest. Invalid output is retried once. After that, the analyst writes a degraded digest per CONTRACTS §degraded-digests (limited coverage when filings or news were collected, otherwise coverage unavailable), with `model` = `fallback:<shape>:error`.
 3. Every development references existing source ids, and source URLs must be on allowed domains or the collected URLs.
 4. The model comes from `MODEL_TICKER_ANALYST`, and usage is recorded (FR17).
 
@@ -55,5 +57,12 @@ As a user, I want a short market overview so that I have context for my holdings
 As the founder, I want spend tracked and capped so that a bad day can't cost hundreds of dollars.
 1. Every LLM call writes a usage row with a USD estimate from a configurable price table (batch discount applied).
 2. Before each analyst call, the budget is checked: alert at 80%, degrade low-priority tickers past 100% (D4, D5).
-3. Degraded digests are labeled "limited coverage today". Compose, review, and macro are never blocked.
+3. Over-budget tickers get degraded digests per CONTRACTS §degraded-digests (cause `budget`). Compose, review, and macro are never blocked.
 4. `/admin` and the daily summary can read today's spend (the query is exposed for E4/E6).
+
+**Story 3.7: Postgres integration & founder-loop dry run** *(added by the SM, approved by the team lead 2026-09-16; full tasks in `docs/stories/3.7.story.md`)*
+As the founder, I want the pipeline, deliverer, and chat service proven against a real Supabase Postgres so that the first staging run doesn't fail on SQL, types, RLS grants, or migrations that were only ever tested in memory.
+1. A CI job starts local Supabase (migrations applied), seeds an invite-created founder user with holdings and securities, and runs `python -m research.run --stage collect,analyze,macro,compose,review,deliver --date <fixed trading day> --no-batch --ignore-deadlines` against `DATABASE_URL`. It uses a fake LLM, a fake market data provider, and fake senders selected by env (no network). It asserts a `briefs` row `ready` then `delivered`, `deliveries` `sent`, and `pipeline_runs` rows for every stage.
+2. Every public method of `services/research/research/db.py PostgresStorage` and `services/chat/chat/db.py PostgresStorage` is exercised at least once against that database by a pytest marked `postgres` (skipped when `DATABASE_URL` is unset). Their results match the in-memory implementation for the same inputs.
+3. The chat service's `/chat` endpoint answers a seeded user through `PostgresStorage` with a fake model, storing `conversations` and `messages` rows. An inbound email opt-out writes `profiles.email_unsubscribed` and an `email_unsubscribe` consent in Postgres.
+4. A documented manual "founder loop" script runs in Codespaces with real keys (Claude, Finnhub, SEC UA; Resend optional): signup via invite → holdings → `research.run --stage all --dry-run` (from Postgres snapshot) → inspect `out/<user>/brief.html` → deliver to the founder's inbox (optional) → reply → chat answer. The results are recorded in QA Results.

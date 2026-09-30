@@ -11,7 +11,7 @@ from research.collect.market_data import build_provider
 from research.config import Settings
 from research.pipeline_runs import StageRun
 from research.run import parse_args, run_pipeline, stage_deadlines
-from tests.helpers import RUN_DATE, FakeLLM, good_brief, make_settings, profile, seeded_storage
+from tests.helpers import RUN_DATE, FakeLLM, digest, good_brief, make_settings, profile, seeded_storage
 
 ET = ZoneInfo("America/New_York")
 SATURDAY = "2026-09-19"
@@ -170,3 +170,18 @@ def test_deadline_settings_and_env_names(monkeypatch: pytest.MonkeyPatch) -> Non
     deadlines = stage_deadlines(defaults, RUN_DATE)
     assert deadlines["macro"] == deadlines["analyze"] == datetime(2026, 9, 16, 5, 45, tzinfo=ET)
     assert deadlines["collect"].astimezone(UTC) == datetime(2026, 9, 16, 8, 45, tzinfo=UTC)
+
+
+def test_analyze_counts_split_degraded_by_shape_and_flag_deadline() -> None:
+    storage = seeded_storage()  # AAPL analyzed by the model, MSFT quiet
+    for symbol, tag in (("JNJ", "fallback:limited:error"), ("O", "fallback:unavailable:deadline")):
+        storage.upsert_ticker_digest(
+            RUN_DATE, digest(symbol, 1), model=tag, input_tokens=None, output_tokens=None
+        )
+
+    counts, deadline_hit = run_module._analyze_counts(storage, RUN_DATE, ["AAPL", "MSFT", "JNJ", "O", "VTI"])
+
+    assert counts == {
+        "symbols": 5, "quiet": 1, "analyzed": 1, "limited": 1, "unavailable": 1, "degraded": 2, "failed": 1,
+    }  # fmt: skip
+    assert deadline_hit

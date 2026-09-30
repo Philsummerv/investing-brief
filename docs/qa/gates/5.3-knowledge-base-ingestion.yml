@@ -1,0 +1,82 @@
+schema: 1
+story: '5.3'
+story_title: Curated knowledge base & ingestion
+gate: CONCERNS
+status_reason: 'Re-review 2026-09-29: KB-001 (misranking) and KB-003 (version selection) are closed, and KB-005''s
+  vacuous test was replaced. But the fix swung to the other extreme: chat_focus now only breaks exact RRF ties, which
+  never occur with FTS alone (the default when there''s no Voyage key). On the real corpus, six sample queries rank
+  identically under all four focus values. AC3 ("weights by chat_focus; tests cover retrieval on sample queries")
+  is still partial (KB-006, medium). KB-002 (Postgres FTS/vector SQL never run) waits on 3.7.'
+reviewer: Quinn (BMAD QA, emulated)
+updated: '2026-09-29T00:00:00Z'
+top_issues:
+- id: KB-006
+  severity: medium
+  finding: 'AC3 partial. (a) chat_focus is a tie-break on exact fused-score ties only (tools.py:210-217). With one
+    result list, RRF scores are distinct, so focus has no effect: the QA probe ran 6 queries x 4 focuses on the real
+    corpus (FTS only) and got identical rankings. (b) There are still no real-corpus sample-query tests. In the
+    same probe, "what is a P/E ratio" ranked "Expense ratios" first and "what does an 8-K mean" ranked "Dollar-cost
+    averaging" first (in-memory FTS; Postgres behavior unknown, see KB-002).'
+  suggested_action: 'PO: decide whether focus should nudge (for example a small additive bonus under half a rank
+    step, off for "general") or AC3 should be reworded to "tie-break". chat-service: add a real-corpus test with
+    around 8 sample queries asserting the top-1 topic, and fix the P/E and 8-K tokenization (the "/" and "-" split)
+    in both FTS paths.'
+  refs:
+  - services/chat/chat/tools.py:193-217
+  - services/chat/tests/test_qa_fixes.py:194-222
+  owner: chat-service + PO
+- id: KB-002
+  severity: medium
+  finding: The Postgres retrieval SQL (OR-rewritten tsquery, created_at-based version subquery, ::vector casts) has
+    never executed; the tests' in-memory FTS is a different algorithm. Unchanged.
+  suggested_action: 'In 3.7: ingest --no-embed into local Supabase and assert the top-1 result for the KB-006 sample
+    queries.'
+  refs:
+  - services/chat/chat/db.py:405-455
+  owner: chat-service (via 3.7)
+- id: KB-004
+  severity: low
+  finding: Citation URLs are site homepages; content isn't counsel-reviewed; dollar-cost-averaging.md:20 makes a
+    historical performance comparison. Unchanged.
+  suggested_action: Use topic-specific source pages; include the corpus in the 6.4 counsel packet.
+  refs:
+  - services/chat/chat/kb/corpus/
+  owner: chat-service
+closed_issues:
+- id: KB-001
+  severity: medium
+  closed: '2026-09-29'
+  evidence: The 1.25x multiplier was removed; an off-focus best match now beats a weak on-focus chunk
+    (test_kb_001_best_off_focus_match_beats_weak_on_focus_chunk). Over-correction tracked as KB-006.
+- id: KB-003
+  severity: low
+  closed: '2026-09-29'
+  evidence: Both SQL paths select the version with the latest max(created_at); in-memory mirrors ingest order.
+    test_kb_003_latest_ingested_version_wins and the SQL-shape test.
+- id: KB-005
+  severity: low
+  closed: '2026-09-29'
+  evidence: test_kb_001_focus_breaks_exact_ties isolates the focus behavior (fails without it).
+nfr_validation:
+  security:
+    status: PASS
+    notes: Service-role table, parameterized SQL, query capped at 500 characters.
+  performance:
+    status: PASS
+    notes: Pool of 15; generated FTS column.
+  reliability:
+    status: CONCERNS
+    notes: Postgres path unexercised (KB-002).
+  maintainability:
+    status: PASS
+    notes: Simple ingest, clear chunking.
+waiver:
+  active: false
+history:
+- date: '2026-09-16'
+  gate: CONCERNS
+  note: KB-001, KB-002 (medium).
+- date: '2026-09-29'
+  gate: CONCERNS
+  note: 'Re-review at 29341d5. KB-001/003/005 closed; new KB-006 (medium, AC3 partial); KB-002 waits on 3.7. Chat
+    suite 253 passed; ruff clean.'

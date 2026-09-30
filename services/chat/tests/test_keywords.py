@@ -64,10 +64,13 @@ def test_help_has_contact_info_and_no_state_change(storage, settings):
     assert storage.consents == []
 
 
-def test_stop_from_unknown_number_still_confirms(storage, settings):
+def test_stop_from_unknown_number_records_number_level_opt_out(storage, settings):
     result = handle_sms_keyword(storage, settings, "+19999999999", "STOP")
     assert result is not None and "unsubscribed" in result.reply
-    assert storage.consents == []
+    [consent] = storage.consents  # SMS-001: CONTRACTS C14
+    assert consent["type"] == "sms_opt_out" and consent["user_id"] is None
+    assert consent["channel_address"] == "+19999999999"
+    assert storage.profiles[USER_ID].sms_opted_out is False  # no one else's profile is touched
 
 
 def test_non_keyword_returns_none(storage, settings):

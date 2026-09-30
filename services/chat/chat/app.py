@@ -31,7 +31,7 @@ from chat.email_inbound import (
     threading_headers,
     unsubscribe_url,
 )
-from chat.keywords import handle_sms_keyword, is_email_opt_out
+from chat.keywords import ConsentNotPersistedError, handle_sms_keyword, is_compliance_keyword, is_email_opt_out
 from chat.policy import DISCLAIMER_LONG, DISCLAIMER_SHORT, DISCLAIMER_VERSION
 from chat.twilio import SmsSender, TwilioRestSender, public_request_url, twiml_message, validate_signature
 
@@ -276,15 +276,26 @@ def create_app(services: Services | None = None) -> FastAPI:
 
         fields = dict(params)
         from_phone, body = fields.get("From", ""), fields.get("Body", "")
+        # STOP/START/HELP must never be dropped or confirmed without being saved (SMS-003): on any failure or
+        # timeout, answer 500 with no TwiML so Twilio retries or uses the fallback URL. Handling is idempotent.
+        compliance = is_compliance_keyword(body)
         future: Future[str | None] = executor.submit(handle_sms, svc, from_phone, body)
         done, _pending = await asyncio.wait({asyncio.wrap_future(future)}, timeout=svc.settings.sms_sync_reply_seconds)
         if done:
             try:
                 reply = future.result()
+            except ConsentNotPersistedError:
+                return Response(status_code=500)
             except Exception:
+                if compliance:
+                    log.exception("ALERT sms_keyword_failed: keyword handling raised; returning 500 so Twilio retries")
+                    return Response(status_code=500)
                 log.exception("SMS handling failed")
                 reply = None
             return Response(twiml_message(reply), media_type="application/xml")
+        if compliance:
+            log.error("ALERT sms_keyword_timeout: keyword handling is still running; returning 500 so Twilio retries")
+            return Response(status_code=500)
 
         def send_later(f: Future[str | None]) -> None:
             try:

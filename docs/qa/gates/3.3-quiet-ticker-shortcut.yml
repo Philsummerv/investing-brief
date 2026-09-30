@@ -1,0 +1,70 @@
+schema: 1
+story: '3.3'
+story_title: Quiet-ticker shortcut & fund handling
+gate: CONCERNS
+status_reason: 'Re-review 2026-09-29: QUIET-001 is closed. A news, filings or collect failure now gives a CONTRACTS
+  coverage-unavailable digest (fallback:unavailable:error or :deadline), never the quiet text; funds are exempt;
+  the architect added the case to CONTRACTS and architecture §12. An analyze-counts test was added. Only low issues
+  remain. Waiting on G1 (green CI) and 3.7 (digests and counts have never been written to real Postgres).'
+reviewer: Quinn (BMAD QA, emulated)
+updated: '2026-09-29T00:00:00Z'
+top_issues:
+- id: QUIET-002
+  severity: low
+  finding: Event-window checks compare ISO strings, so a vendor date in another format compares wrongly without
+    an error. Unchanged.
+  suggested_action: Type Earnings.date and Dividend.ex_date as date, or validate them.
+  refs:
+  - services/research/research/agents/ticker_analyst.py:95-125
+  owner: research-service
+- id: QUIET-003
+  severity: low
+  finding: 'Partly done: analyze counts are now tested (test_run_ledger.py::test_analyze_counts_split_degraded_by_shape_and_flag_deadline).
+    The dividend +7/+8 day and change -1.0 boundary cases are still missing.'
+  suggested_action: Add the parametrized boundary cases.
+  refs:
+  - services/research/tests/test_analyst.py
+  owner: research-service
+- id: QUIET-004
+  severity: low
+  finding: 'New. A symbol typed "stock" with no CIK gets "filings: CIK not found" and so shows "coverage unavailable"
+    on every quiet day. Unseeded symbols default to stock (COLL-003), so an unseeded ETF, or a foreign/OTC stock
+    with no EDGAR CIK, is affected permanently. The architect accepted "CIK not found" as a failure; the impact
+    depends on 1.3 seeding.'
+  suggested_action: Seed securities types (1.3) and alert on unknown symbols; consider treating a known-no-CIK
+    security as filings-not-applicable rather than failed.
+  refs:
+  - services/research/research/agents/ticker_analyst.py:146-156
+  - services/research/research/collect/collector.py:54-61
+  owner: research-service
+closed_issues:
+- id: QUIET-001
+  severity: medium
+  closed: '2026-09-29'
+  evidence: 'coverage_failure() checks raw.errors for the news/filings/collect prefixes (which match the collector''s
+    _capture labels and "collect: deadline|failed") before the quiet shortcut; funds exempt. Tests in test_analyst.py
+    cover each source failure, quote/earnings/dividend-only failures staying quiet, deadline cause, and mutual
+    funds. CONTRACTS quiet-ticker rule and architecture §12 row updated.'
+nfr_validation:
+  security:
+    status: PASS
+    notes: No security surface.
+  performance:
+    status: PASS
+    notes: The shortcut avoids LLM cost; degraded digests make no LLM call.
+  reliability:
+    status: PASS
+    notes: Failures are now distinguishable from quiet days.
+  maintainability:
+    status: PASS
+    notes: Tag helpers centralized in digest_utils.
+waiver:
+  active: false
+history:
+- date: '2026-09-16'
+  gate: CONCERNS
+  note: QUIET-001 (medium) collector failure reported as quiet.
+- date: '2026-09-29'
+  gate: CONCERNS
+  note: 'Re-review at 29341d5. QUIET-001 closed; QUIET-003 partly done; new QUIET-004 (low). Research suite 179 passed;
+    ruff clean. Only lows remain; waiting on G1/3.7.'

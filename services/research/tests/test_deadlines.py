@@ -7,7 +7,11 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace as NS
 from zoneinfo import ZoneInfo
 
-from research.agents.claude_client import ClaudeClient, DeadlineMissedError, LLMRequest
+import anthropic
+import httpx
+import pytest
+
+from research.agents.claude_client import ClaudeClient, DeadlineMissedError, LazyClaudeClient, LLMRequest
 from research.agents.composer import compose
 from research.agents.reviewer import review
 from research.config import FALLBACK_BETA
@@ -299,3 +303,133 @@ async def test_manual_compose_without_deadline() -> None:
     client = make_client(clock, batches, messages)
     out = await compose(storage, client, make_settings(), RUN_DATE, [profile()], use_batch=False)
     assert USER_ID in out and batches.created is None
+
+
+# ---------------------------------------------------------------------------
+# COMP-003: Batches API errors fall back to sync calls, or become failed briefs
+# ---------------------------------------------------------------------------
+def _api_error(kind: str) -> anthropic.APIError:
+    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages/batches")
+    if kind == "connection":
+        return anthropic.APIConnectionError(request=request)
+    return anthropic.InternalServerError(
+        "overloaded", response=httpx.Response(500, request=request), body=None
+    )
+
+
+class FailingBatches(FakeBatches):
+    """Raises an API error from one lifecycle call; `results` fails after yielding the first item."""
+
+    def __init__(self, done: dict[str, str], polls_to_finish: int | None, fail_on: str) -> None:
+        super().__init__(done, polls_to_finish)
+        self.fail_on = fail_on
+        self.cancel_calls = 0
+
+    async def create(self, requests):
+        if self.fail_on == "create":
+            raise _api_error("connection")
+        return await super().create(requests)
+
+    async def retrieve(self, batch_id):
+        if self.fail_on == "retrieve":
+            raise _api_error("status")
+        return await super().retrieve(batch_id)
+
+    async def cancel(self, batch_id):
+        self.cancel_calls += 1
+        if self.fail_on == "cancel":
+            raise _api_error("status")
+        await super().cancel(batch_id)
+
+    async def results(self, batch_id):
+        items = await super().results(batch_id)
+        if self.fail_on != "results":
+            return items
+
+        class _Broken:
+            def __init__(self) -> None:
+                self.first = True
+
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                if self.first:
+                    self.first = False
+                    return await items.__anext__()
+                raise _api_error("connection")
+
+        return _Broken()
+
+
+@pytest.mark.parametrize(
+    ("fail_on", "start", "polls_to_finish", "from_batch"),
+    [
+        ("create", datetime(2026, 9, 16, 5, 45, tzinfo=ET), 1, set()),
+        ("retrieve", datetime(2026, 9, 16, 5, 45, tzinfo=ET), 1, set()),
+        ("cancel", datetime(2026, 9, 16, 6, 0, tzinfo=ET), None, set()),  # cancel at the 06:05 cutoff fails
+        ("results", datetime(2026, 9, 16, 5, 45, tzinfo=ET), 1, {"compose-a"}),
+    ],
+)
+async def test_batch_api_errors_fall_back_to_sync_before_deadline(
+    fail_on: str, start: datetime, polls_to_finish: int | None, from_batch: set[str]
+) -> None:
+    clock = FakeClock(start)
+    batches = FailingBatches(
+        {"compose-a": "A from batch", "compose-b": "B from batch"}, polls_to_finish, fail_on
+    )
+    messages = FakeMessages(clock, reply=lambda kw: "sync")
+    client = make_client(clock, batches, messages)
+
+    out = await client.run_batch(
+        {"compose-a": req(), "compose-b": req()}, tag="compose", deadline=COMPOSE_DEADLINE
+    )
+
+    assert {cid: r.text for cid, r in out.items()} == {
+        cid: ("A from batch" if cid in from_batch else "sync") for cid in ("compose-a", "compose-b")
+    }
+    assert all(r["fallbacks"] == "default" for r in messages.requests)
+    assert clock.now <= COMPOSE_DEADLINE
+    report = client.reports[-1]
+    assert report.batch_error and report.sync_fallbacks == 2 - len(from_batch)
+    assert report.missed == [] and report.errors == []
+    if fail_on != "create":
+        assert batches.cancel_calls >= 1  # never leave a batch running beside the sync calls
+
+
+async def test_batch_create_error_with_sync_down_writes_failed_brief_rows() -> None:
+    storage = seeded_storage()
+    clock = FakeClock(datetime(2026, 9, 16, 5, 45, tzinfo=ET))
+    batches = FailingBatches({}, None, "create")
+
+    class DownMessages(FakeMessages):
+        def stream(self, **kwargs):
+            raise _api_error("connection")
+
+    client = make_client(clock, batches, DownMessages(clock, reply=lambda kw: ""))
+
+    out = await compose(
+        storage, client, make_settings(), RUN_DATE, [profile()], use_batch=True, deadline=COMPOSE_DEADLINE
+    )
+
+    assert out == {}
+    record = storage.get_brief(USER_ID, RUN_DATE)
+    assert record.status == "failed" and record.review_notes["compose_failure"] == "compose_error"
+
+
+async def test_batch_that_cannot_start_fails_compose_and_leaves_review_pending() -> None:
+    """LazyClaudeClient without an API key raises from run_batch: compose writes failed rows, review
+    leaves briefs pending, and neither stage crashes."""
+    storage = seeded_storage()
+    llm = LazyClaudeClient(make_settings(anthropic_api_key=None))
+
+    await compose(storage, llm, make_settings(), RUN_DATE, [profile()], use_batch=True)
+    assert storage.get_brief(USER_ID, RUN_DATE).status == "failed"
+
+    brief = good_brief()
+    storage.update_brief(
+        storage.get_brief(USER_ID, RUN_DATE).id, status="draft", items=brief.model_dump(mode="json")
+    )
+    assert await review(storage, llm, make_settings(), RUN_DATE, [profile()], use_batch=True) == {
+        USER_ID: "pending"
+    }

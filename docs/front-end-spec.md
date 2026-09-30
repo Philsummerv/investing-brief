@@ -34,6 +34,7 @@
 |---|---|---|---|
 | 2026-09-16 | 0.1 | Initial spec: IA, 9 flows, wireframes, design system, compliance copy, gap analysis vs `apps/web` | Sally (UX) |
 | 2026-09-16 | 0.2 | PO alignment with adopted decisions: delay notice + "delayed" states (O1); invite link tokens in 3.1/3.9/11.6 (O2); shares/weight only in `goal_aware` (O3); email-reply opt-out confirmation copy (O4); email order decided, holdings first (O5); SMS 8:00 AM–9:00 PM (O6); report/survey routes aligned to CONTRACTS (`/briefs/[date]/report`, `/feedback/weekly`); §13.1 decisions marked resolved; gaps G33–G36 added | Sarah (PO) |
+| 2026-09-16 | 0.2.1 | F15: §3.3 flow F3 SMS delivery window is 8:00 AM-8:45 PM (TCPA margin, matches CONTRACTS). One-line fix by the Architect at the lead's request. | Winston (Architect) |
 
 ---
 
@@ -145,7 +146,7 @@ flowchart TD
   M -- "format_only (default)" --> F1["1/3 About you: experience; account types (pre-filled from holdings)"]
   M -- goal_aware --> G1["Goals + time horizon"] --> G2["Risk statements + drawdown"] --> F1
   F1 --> F2["2/3 Your brief and chat: length, tone, interests, topics to skip, chat style, focus, glossary"]
-  F2 --> F3["3/3 Delivery: time 7:00 AM-9:00 PM (8:00 AM-9:00 PM once Text is enabled and chosen), timezone. Channel: Email; Text 'Coming soon'"]
+  F2 --> F3["3/3 Delivery: time 7:00 AM-9:00 PM (8:00 AM-8:45 PM once Text is enabled and chosen), timezone. Channel: Email; Text 'Coming soon'"]
   F3 --> S{"Finish"}
   S -- "invalid" --> E1["Error summary lists every problem; links jump to the sub-step + field"]
   S -- "server error" --> E2["Answers kept; 'Couldn't save. Try again.'"]

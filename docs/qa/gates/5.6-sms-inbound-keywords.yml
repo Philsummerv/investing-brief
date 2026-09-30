@@ -1,0 +1,106 @@
+schema: 1
+story: '5.6'
+story_title: SMS inbound webhook & opt-out keywords
+gate: CONCERNS
+status_reason: 'Re-review 2026-09-29: SMS-001, SMS-002 and SMS-003 are closed and tested. No-account STOP and START
+  are recorded against the number, every phrasing QA reported is now recognized with no new false positives, and
+  a failed save returns 500 without a confirmation. A new medium issue (SMS-007): several other plain opt-outs
+  ("stop texts", "stop sms", "Stop it", "cancel subscription", "remove my number") still aren''t recognized, and
+  the CONTRACTS list itself omits them. That blocks turning SMS on, not the email-first beta. Also waiting on 3.7:
+  migration 20260916030000 (nullable user_hash, consents_subject_check, sms_number_opted_out) has never run.'
+reviewer: Quinn (BMAD QA, emulated)
+updated: '2026-09-29T00:00:00Z'
+top_issues:
+- id: SMS-007
+  severity: medium
+  finding: 'Residual opt-out phrasings (QA probe at 29341d5), all classified as None: "Stop it", "stop texts", "stop
+    sms", "stop msgs", "stop the texts", "Stop sending", "stop pls thx", "quit texting me", "cancel subscription",
+    "unsubscribe from texts", "remove my number". The code matches CONTRACTS exactly; the gap is in the contract
+    list. With SMS_ENABLED=false they get the "SMS chat isn''t available" notice; with it true they reach the model.
+    No false positives were found in 15 negative probes (stop loss, cancel my order?, don''t stop, ...).'
+  suggested_action: 'Architect: extend the CONTRACTS list with "stop" + {texts, txts, sms, msgs, messages, it, the
+    texts, sending}, "quit/stop texting", "cancel (my) subscription", "remove my number", "unsubscribe from texts/sms";
+    add "thx" to filler. chat-service: implement and add the parametrized cases. Must land before SMS_ENABLED=true.'
+  refs:
+  - services/chat/chat/keywords.py:35-47,66-67
+  - docs/CONTRACTS.md:176-187
+  owner: architect + chat-service
+- id: SMS-008
+  severity: low
+  finding: handle_sms checks only profile.sms_opted_out before sending a non-keyword reply. A number whose latest consent
+    is a number-level sms_opt_out (no profile, or a profile linked after the STOP) still gets the automated notice or,
+    with SMS on, a chat reply. A bare "YES" from such a number goes to chat instead of re-opting in (the dev record
+    notes this as out of scope).
+  suggested_action: Consult sms_number_opted_out(From) before any non-keyword reply, and treat a bare YES as START
+    when the number is opted out.
+  refs:
+  - services/chat/chat/app.py:97-120
+  - services/chat/chat/keywords.py:231-233
+  owner: chat-service
+- id: SMS-005
+  severity: low
+  finding: HELP text lacks a message-frequency disclosure. Unchanged.
+  suggested_action: Cover it in the 6.5 10DLC copy review.
+  refs:
+  - services/chat/chat/keywords.py:148-153
+  owner: chat-service
+- id: SMS-006
+  severity: low
+  finding: The full form is parsed before signature rejection, with no body size cap. Unchanged.
+  suggested_action: Cap the request body size.
+  refs:
+  - services/chat/chat/app.py:258-275
+  owner: chat-service
+closed_issues:
+- id: SMS-001
+  severity: medium
+  closed: '2026-09-29'
+  evidence: Migration 20260916030000 drops user_hash NOT NULL and adds consents_subject_check (null subject only for
+    sms_opt_out/sms_opt_in with channel_address); keywords.py inserts user_id=None with channel_address=From for STOP
+    and START; check_consent_subject mirrors the constraint in both storages. The deliverer (sms_number_opted_out)
+    and the web re-consent rule read the number-level state. Tests test_qa_fixes.py::test_sms_001_* (7). Real
+    Postgres still pending (3.7).
+- id: SMS-002
+  severity: medium
+  closed: '2026-09-29'
+  evidence: Normalization (NFKC, quotes, emoji) plus the opt-out word + filler rule. The QA probe confirms every
+    2026-09-16 variant is now STOP, with no false positives. Residual phrasings split out as SMS-007.
+- id: SMS-003
+  severity: medium
+  closed: '2026-09-29'
+  evidence: _persist retries once, then raises ConsentNotPersistedError; the webhook returns 500 with no TwiML for
+    compliance keywords on error or timeout and logs ALERT sms_* with a masked number. infra/README sets the Twilio
+    fallback URL. Tests cover set/insert/lookup failures, START failure, timeout and HELP without storage.
+    Residual (ops) - after the fallback attempt also fails, recovery relies on the 6.1 alert plus the Twilio
+    message log.
+- id: SMS-004
+  severity: low
+  closed: '2026-09-29'
+  evidence: A START from an unknown number now records sms_opt_in against the number, so "You're resubscribed"
+    reflects a real state change (it clears a number-level opt-out).
+nfr_validation:
+  security:
+    status: PASS
+    notes: HMAC-SHA1 with compare_digest, public URL reconstruction, TwiML escaping, masked numbers in logs.
+  performance:
+    status: PASS
+    notes: 10 s synchronous window plus REST fallback.
+  reliability:
+    status: PASS
+    notes: SMS-003 closed; opt-outs are never confirmed without being saved.
+  maintainability:
+    status: PASS
+    notes: Pure classifiers; storage mirrors the DB constraint.
+  compliance:
+    status: CONCERNS
+    notes: SMS-007 (TCPA "any reasonable means") must close before SMS is enabled; SMS-008 low.
+waiver:
+  active: false
+history:
+- date: '2026-09-16'
+  gate: CONCERNS
+  note: SMS-001, SMS-002, SMS-003 (medium).
+- date: '2026-09-29'
+  gate: CONCERNS
+  note: 'Re-review at 29341d5. SMS-001/002/003/004 closed. New SMS-007 (medium, contract list gap) and SMS-008 (low).
+    Chat suite 253 passed; ruff clean. Waiting on 3.7 for the migration and G1.'

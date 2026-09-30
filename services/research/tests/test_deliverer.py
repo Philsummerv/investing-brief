@@ -98,6 +98,29 @@ async def test_sms_disabled_flag_skips_sms() -> None:
     assert report.skipped and storage.get_brief(USER_ID, RUN_DATE).status == "skipped"
 
 
+async def test_sms_skipped_when_the_number_itself_is_opted_out() -> None:
+    """Arch §16 row 21 / SMS-001: a STOP recorded for the number (any account or none) blocks SMS."""
+    prof = profile()
+    storage, brief_id = ready_storage(prof)
+    storage.opted_out_numbers.add(prof.phone_e164)
+    senders = FakeSenders()
+    report = await deliver(storage, SMS_ON, [prof], now=AFTER_7_ET, senders=senders)
+    assert [c for c, _ in senders.sent] == ["email"]
+    assert [d.channel for d in storage.list_deliveries(brief_id)] == ["email"]
+
+    channels, reasons = eligible_channels(prof, sms_enabled=True, number_opted_out=lambda phone: True)
+    assert channels == ["email"] and reasons == ["sms: number opted out"]
+    assert report.sent
+
+
+def test_number_opt_out_is_not_queried_while_sms_is_disabled() -> None:
+    def never(phone: str) -> bool:
+        raise AssertionError("must not query sms_number_opted_out when SMS is off")
+
+    channels, reasons = eligible_channels(profile(), sms_enabled=False, number_opted_out=never)
+    assert channels == ["email"] and reasons == ["sms: disabled (SMS_ENABLED=false)"]
+
+
 async def test_opted_out_sms_is_not_sent() -> None:
     prof = profile(sms_opted_out=True)
     storage, _ = ready_storage(prof)

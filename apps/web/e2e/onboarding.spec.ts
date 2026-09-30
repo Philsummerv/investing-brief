@@ -74,7 +74,8 @@ test("invited user can sign up, add holdings, set preferences and unsubscribe", 
   });
 
   await test.step("add a holding with ticker autocomplete", async () => {
-    await page.getByRole("combobox", { name: "Ticker" }).fill("AAPL");
+    // exact: the watchlist box ("Add a ticker to your watchlist") also matches a substring search.
+    await page.getByRole("combobox", { name: "Ticker", exact: true }).fill("AAPL");
     await page.getByRole("option", { name: /^AAPL/ }).click();
     if (GOAL_AWARE) {
       await page.getByLabel("Position size (optional)").selectOption("shares");
@@ -192,7 +193,7 @@ test("invited user can sign up, add holdings, set preferences and unsubscribe", 
   });
 
   await test.step("dashboard first-brief state and archive", async () => {
-    await expect(page.getByRole("heading", { name: "Today" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
     await expect(page.getByText(/Your first brief arrives/)).toBeVisible();
     await expect(page.getByText("Educational information only — not investment, tax, or legal advice.").first()).toBeVisible();
 
@@ -213,12 +214,17 @@ test("invited user can sign up, add holdings, set preferences and unsubscribe", 
     const userId = profile!.user_id;
     const token = `${Buffer.from(userId).toString("base64url")}.${createHmac("sha256", secret!).update(userId).digest("hex")}`;
 
+    const countConsents = async () =>
+      (await admin.from("consents").select("id", { count: "exact", head: true }).eq("user_id", userId)).count;
+    const consentsBefore = await countConsents();
+
     await page.goto(`/unsubscribe?token=${token}`);
     await expect(page.getByRole("heading", { name: "Stop the daily brief email?" })).toBeVisible();
     await expect(page.getByText(/at e•••@example\.com/)).toBeVisible();
-    // The GET changed nothing.
+    // The GET changed nothing: no flag and no consent row.
     const before = await admin.from("profiles").select("email_unsubscribed").eq("user_id", userId).single();
     expect(before.data?.email_unsubscribed).toBe(false);
+    expect(await countConsents()).toBe(consentsBefore);
 
     await page.getByRole("button", { name: "Unsubscribe" }).click();
     await expect(page).toHaveURL(/\/unsubscribed\?status=success$/);

@@ -10,20 +10,36 @@ import asyncio
 import logging
 from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime, timedelta
+from typing import Literal
 
 from pydantic import ValidationError
 
 from research.agents.claude_client import LLMClient, LLMError, LLMRequest, output_schema, web_search_tool
-from research.agents.digest_utils import clean_sources, dumps, remap_ids
+from research.agents.digest_utils import (
+    LIMITED_MODEL_TAG,
+    UNAVAILABLE_MODEL_TAG,
+    clean_sources,
+    degraded_tag,
+    dumps,
+    is_degraded,
+    remap_ids,
+)
 from research.config import Settings
 from research.db import Storage
 from research.models import Development, RawTickerData, Source, TickerDigest, UpcomingEvent
-from research.policy import ADVICE_POLICY
+from research.policy import (
+    ADVICE_POLICY_FORMAT_ONLY,
+    COVERAGE_UNAVAILABLE_HEADLINE,
+    LIMITED_COVERAGE_PREFIX,
+    WHY_UNAVAILABLE_FILING,
+    WHY_UNAVAILABLE_NEWS,
+)
 
 log = logging.getLogger(__name__)
 
-FALLBACK_MODEL_TAG = "fallback:raw-data"
-DEADLINE_MODEL_TAG = "fallback:deadline"
+DegradedCause = Literal["error", "budget", "deadline"]
+# Collector sources whose failure means we can't tell a quiet day from a missed one.
+COVERAGE_SOURCES = ("news:", "filings:", "collect:")
 
 RESEARCH_SYSTEM = f"""\
 You are an equity research analyst for Investing Brief, an educational news service for US retail \
@@ -54,7 +70,7 @@ executive departure, notable analyst action); 4 major (guidance cut, large acqui
 action, move over 8% on news); 5 thesis-level (merger agreement, fraud or restatement, bankruptcy risk).
 
 Content policy that applies to everything you write:
-{ADVICE_POLICY}
+{ADVICE_POLICY_FORMAT_ONLY}
 """
 
 STRUCTURE_SYSTEM = """\
@@ -127,11 +143,29 @@ def quiet_digest(raw: RawTickerData, run_date: date) -> TickerDigest:
     )
 
 
-def raw_data_digest(raw: RawTickerData, run_date: date) -> TickerDigest:
-    """Used when the model call fails: summarizes collector data without interpretation."""
+def coverage_failure(raw: RawTickerData) -> DegradedCause | None:
+    """Cause if news, filings, or the whole symbol failed to collect (QUIET-001), else None.
+
+    Mutual funds always take the quiet shortcut (D9); we never cover their news, so a failure changes nothing.
+    """
+    if raw.type == "mutual_fund":
+        return None
+    failed = [e for e in raw.errors if e.startswith(COVERAGE_SOURCES)]
+    if not failed:
+        return None
+    return "deadline" if "collect: deadline" in failed else "error"
+
+
+def degraded_digest(
+    raw: RawTickerData | None, symbol: str, run_date: date, cause: DegradedCause
+) -> tuple[TickerDigest, str]:
+    """docs/CONTRACTS.md#degraded-digests: "Limited coverage" from collected filings/news, else "Coverage
+    unavailable". Returns the digest and its `ticker_digests.model` tag."""
     sources: list[Source] = []
     developments: list[Development] = []
-    for filing in raw.filings[:3]:
+    for filing in (raw.filings if raw else [])[:3]:
+        if not filing.url:
+            continue
         sources.append(
             Source(id=len(sources), title=f"Form {filing.form}", url=filing.url, publisher="SEC EDGAR")
         )
@@ -139,12 +173,14 @@ def raw_data_digest(raw: RawTickerData, run_date: date) -> TickerDigest:
             Development(
                 title=f"Filed Form {filing.form}",
                 what_happened=f"{filing.description} filed {filing.filed_at}.",
-                why_it_matters="An automated summary is unavailable; see the filing for details.",
+                why_it_matters=WHY_UNAVAILABLE_FILING,
                 category="filing",
                 source_ids=[len(sources) - 1],
             )
         )
-    for item in raw.news[: 5 - len(developments)]:
+    for item in raw.news if raw else []:
+        if len(developments) >= 5:
+            break
         if not item.url:
             continue
         sources.append(Source(id=len(sources), title=item.headline, url=item.url, publisher=item.source))
@@ -152,21 +188,35 @@ def raw_data_digest(raw: RawTickerData, run_date: date) -> TickerDigest:
             Development(
                 title=item.headline,
                 what_happened=item.summary or item.headline,
-                why_it_matters="An automated summary is unavailable; see the source for details.",
+                why_it_matters=WHY_UNAVAILABLE_NEWS,
                 category="news",
                 source_ids=[len(sources) - 1],
             )
         )
-    moved = raw.quote is not None and abs(raw.quote.change_pct) > 2
-    return TickerDigest(
-        symbol=raw.symbol,
-        headline=developments[0].title if developments else "Price move without reported news",
-        materiality=2 if moved else 1,
-        price_context=price_context(raw),
-        developments=developments,
-        upcoming=data_upcoming(raw, run_date),
-        sources=sources,
+    context = price_context(raw) if raw else ""
+    upcoming = data_upcoming(raw, run_date) if raw else []
+    if developments:
+        moved = raw is not None and raw.quote is not None and abs(raw.quote.change_pct) > 2.0
+        digest = TickerDigest(
+            symbol=symbol,
+            headline=LIMITED_COVERAGE_PREFIX + developments[0].title,
+            materiality=2 if moved else 1,
+            price_context=context,
+            developments=developments,
+            upcoming=upcoming,
+            sources=sources,
+        )
+        return digest, degraded_tag(LIMITED_MODEL_TAG, cause)
+    digest = TickerDigest(
+        symbol=symbol,
+        headline=COVERAGE_UNAVAILABLE_HEADLINE,
+        materiality=0,
+        price_context=context,
+        developments=[],
+        upcoming=upcoming,
+        sources=[],
     )
+    return digest, degraded_tag(UNAVAILABLE_MODEL_TAG, cause)
 
 
 def raw_urls(raw: RawTickerData) -> set[str]:
@@ -240,17 +290,29 @@ def structure_request(
     )
 
 
-async def analyze_symbol(
-    raw: RawTickerData, run_date: date, llm: LLMClient, settings: Settings
-) -> tuple[TickerDigest, str | None, int | None, int | None]:
-    """Returns (digest, model, input_tokens, output_tokens)."""
-    if not needs_llm(
+def takes_quiet_shortcut(raw: RawTickerData, run_date: date, settings: Settings) -> bool:
+    return not needs_llm(
         raw,
         run_date,
         quiet_move_pct=settings.quiet_move_pct,
         event_window_days=settings.quiet_event_window_days,
-    ):
-        return quiet_digest(raw, run_date), None, None, None
+    )
+
+
+async def analyze_symbol(
+    raw: RawTickerData, run_date: date, llm: LLMClient, settings: Settings
+) -> tuple[TickerDigest, str | None, int | None, int | None]:
+    """Returns (digest, model, input_tokens, output_tokens)."""
+    if takes_quiet_shortcut(raw, run_date, settings):
+        cause = coverage_failure(raw)
+        if cause is None:
+            return quiet_digest(raw, run_date), None, None, None
+        # Nothing collected because a source failed: say so instead of calling the day quiet.
+        log.warning(
+            "analyst %s: collection failed (%s); writing degraded digest", raw.symbol, "; ".join(raw.errors)
+        )
+        digest, tag = degraded_digest(raw, raw.symbol, run_date, cause)
+        return digest, tag, None, None
     try:
         research = await llm.complete(
             research_request(raw, run_date, settings), tag=f"analyst:{raw.symbol}:research"
@@ -261,8 +323,9 @@ async def analyze_symbol(
         )
         digest = structured.parse(TickerDigest)
     except (LLMError, ValidationError) as exc:
-        log.error("analyst %s failed, using raw-data digest: %s", raw.symbol, exc)
-        return raw_data_digest(raw, run_date), FALLBACK_MODEL_TAG, None, None
+        log.error("analyst %s failed, using degraded digest: %s", raw.symbol, exc)
+        digest, tag = degraded_digest(raw, raw.symbol, run_date, "error")
+        return digest, tag, None, None
     digest = finalize_digest(
         digest,
         raw,
@@ -290,41 +353,43 @@ async def analyze(
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> dict[str, TickerDigest]:
     """With a deadline: no new analyst calls after deadline - BATCH_FALLBACK_MARGIN_MINUTES, and calls still
-    running at the deadline are canceled. Those tickers get the raw-data digest (model "fallback:deadline")."""
+    running at the deadline are canceled. Those tickers get a degraded digest with cause "deadline"."""
     dispatch_cutoff = (
         deadline - timedelta(minutes=settings.batch_fallback_margin_minutes) if deadline is not None else None
     )
     raw_by_symbol = storage.get_raw_ticker_data(run_date, symbols)
     existing = storage.get_ticker_digests(run_date, symbols)
-    missing = sorted(set(symbols) - set(raw_by_symbol))
-    if missing:
-        log.warning("analyze: no raw data for %s (run collect first)", ", ".join(missing))
-
-    sem = asyncio.Semaphore(settings.analyst_concurrency)
     out: dict[str, TickerDigest] = {}
 
+    def reusable(symbol: str) -> bool:
+        stored = existing.get(symbol)
+        return bool(stored and not force and stored.model and not is_degraded(stored.model))
+
+    missing = sorted(set(symbols) - set(raw_by_symbol))
+    if missing:
+        log.warning("analyze: no raw data for %s; writing coverage-unavailable digests", ", ".join(missing))
+    for symbol in missing:
+        if reusable(symbol):
+            out[symbol] = existing[symbol].digest
+            continue
+        digest, tag = degraded_digest(None, symbol, run_date, "error")
+        storage.upsert_ticker_digest(run_date, digest, model=tag, input_tokens=None, output_tokens=None)
+        out[symbol] = digest
+
+    sem = asyncio.Semaphore(settings.analyst_concurrency)
+
     async def one(raw: RawTickerData) -> None:
-        stored = existing.get(raw.symbol)
-        if stored and not force and stored.model and not stored.model.startswith("fallback"):
-            out[raw.symbol] = stored.digest
+        if reusable(raw.symbol):
+            out[raw.symbol] = existing[raw.symbol].digest
             return
+        tokens_in: int | None = None
+        tokens_out: int | None = None
         async with sem:
-            quiet = not needs_llm(
-                raw,
-                run_date,
-                quiet_move_pct=settings.quiet_move_pct,
-                event_window_days=settings.quiet_event_window_days,
-            )
-            if deadline is None or quiet:
+            if deadline is None or takes_quiet_shortcut(raw, run_date, settings):
                 digest, model, tokens_in, tokens_out = await analyze_symbol(raw, run_date, llm, settings)
             elif dispatch_cutoff is not None and clock() >= dispatch_cutoff:
                 log.warning("analyst %s not dispatched: past cutoff %s", raw.symbol, dispatch_cutoff)
-                digest, model, tokens_in, tokens_out = (
-                    raw_data_digest(raw, run_date),
-                    DEADLINE_MODEL_TAG,
-                    None,
-                    None,
-                )
+                digest, model = degraded_digest(raw, raw.symbol, run_date, "deadline")
             else:
                 remaining = max(0.0, (deadline - clock()).total_seconds())
                 try:
@@ -333,12 +398,7 @@ async def analyze(
                     )
                 except TimeoutError:
                     log.warning("analyst %s canceled at deadline %s", raw.symbol, deadline)
-                    digest, model, tokens_in, tokens_out = (
-                        raw_data_digest(raw, run_date),
-                        DEADLINE_MODEL_TAG,
-                        None,
-                        None,
-                    )
+                    digest, model = degraded_digest(raw, raw.symbol, run_date, "deadline")
         storage.upsert_ticker_digest(
             run_date, digest, model=model, input_tokens=tokens_in, output_tokens=tokens_out
         )

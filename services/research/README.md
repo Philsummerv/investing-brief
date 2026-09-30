@@ -57,7 +57,7 @@ See `docs/CONTRACTS.md#pipeline-schedule` and `#pipeline-runs`. All times are Am
 | Stage | Setting (env) | Default | At the deadline |
 |---|---|---|---|
 | collect | `DEADLINE_COLLECT_ET` | 04:45 | Unfinished symbols are canceled and stored with `errors: ["collect: deadline"]`. |
-| analyze, macro | `DEADLINE_ANALYZE_ET` | 05:45 | No new model calls after deadline − margin; calls still running at the deadline are canceled. Those tickers get the raw-data digest (model `fallback:deadline`), and macro falls back to index quotes. |
+| analyze, macro | `DEADLINE_ANALYZE_ET` | 05:45 | No new model calls after deadline − margin; calls still running at the deadline are canceled. Those tickers get a degraded digest (model `fallback:limited:deadline` or `fallback:unavailable:deadline`, see CONTRACTS §degraded-digests), and macro falls back to index quotes. |
 | compose | `DEADLINE_COMPOSE_ET` | 06:15 | Users without a brief get a `status='failed'` row (reason in `review_notes`); a rerun retries them. |
 | review | `DEADLINE_REVIEW_ET` | 06:50 | Unreviewed briefs stay `draft` / `pending` and are never delivered. |
 

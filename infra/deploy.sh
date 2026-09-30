@@ -335,9 +335,9 @@ step_alerts() {
   "combiner": "OR",
   "conditions": [
     {
-      "displayName": "Research Cloud Run Job errors, failed executions, or task timeouts",
+      "displayName": "Research job errors, failed executions, or task timeouts; chat service ALERT logs",
       "conditionMatchedLog": {
-        "filter": "resource.type=\"cloud_run_job\" AND resource.labels.job_name=~\"^research-\" AND (severity>=ERROR OR (log_id(\"run.googleapis.com/varlog/system\") AND textPayload=~\"(?i)(timeout|timed out|failed to complete|non-zero exit|exit code)\"))"
+        "filter": "(resource.type=\"cloud_run_job\" AND resource.labels.job_name=~\"^research-\" AND (severity>=ERROR OR (log_id(\"run.googleapis.com/varlog/system\") AND textPayload=~\"(?i)(timeout|timed out|failed to complete|non-zero exit|exit code)\"))) OR (resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${CHAT_SERVICE}\" AND textPayload:\"ALERT \")"
       }
     }
   ],

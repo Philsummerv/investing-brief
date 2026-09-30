@@ -1,6 +1,6 @@
 # Epic 4: Brief composition, compliance review & delivery
 
-> Sharded by the PO ("Sarah") on 2026-09-16 from `docs/prd.md` v0.2. **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
+> Sharded by the PO ("Sarah") on 2026-09-16 from `docs/prd.md` v0.3. **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
 > Precedence: product-owner decisions (PRD §1.3) > adopted overrides O1–O6 (PRD §1.3.1) > `docs/CONTRACTS.md` > PRD > architecture > plan.
 
 ## Sharding notes (PO)
@@ -43,7 +43,7 @@ As the founder, I want every brief checked against the advice policy so that not
 As a user, I want a clean, readable email so that I can scan it in 2 minutes.
 1. Jinja templates produce HTML + text with the §3 layout (holdings before the market overview, O5), `DISCLAIMER_LONG`, postal address, unsubscribe link, Report-issue link, and signed `/r/` links (D16).
 2. SMS render is body + brief URL + footer, passed through `to_gsm7`, with a test that the output is pure GSM-7 and ≤ 5 segments.
-3. `--dry-run` writes `out/brief.html` and `out/sms.txt`.
+3. `--dry-run` sends nothing and writes one folder per user: `out/<user_id>/brief.html`, `brief.txt`, `sms.txt`, and `digests.json`.
 4. Renders correctly in Gmail, Apple Mail, and Outlook (manual check against screenshots), in dark mode, with images off.
 
 **Story 4.4: Email deliverer**

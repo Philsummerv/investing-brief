@@ -1,0 +1,81 @@
+schema: 1
+story: '3.5'
+story_title: Macro agent
+gate: CONCERNS
+status_reason: 'Re-review 2026-09-29: MACRO-001 is closed. The model''s structured output (MarketNarrative) has no
+  indices field, and MarketDigest.indices always comes from the collected INDEX_PROXIES quotes; a test replays the
+  invented "+9.9%". The fallback path is now tested too. Only low issues remain. Waiting on G1 (green CI) and 3.7
+  (no live web_search/pause_turn run, and the upsert has never run on real Postgres).'
+reviewer: Quinn (BMAD QA, emulated)
+updated: '2026-09-29T00:00:00Z'
+top_issues:
+- id: MACRO-002
+  severity: low
+  finding: The 'at most 4 themes' limit isn't enforced. Unchanged.
+  suggested_action: Slice to [:4] after filtering.
+  refs:
+  - services/research/research/agents/macro.py:106-115
+  owner: research-service
+- id: MACRO-003
+  severity: low
+  finding: clean_sources keeps any URL on an allow-listed domain even if research never saw it; the analyst uses
+    the same helper. Unchanged.
+  suggested_action: Require URLs to be in known_urls; use the domain allow-list only as a second filter.
+  refs:
+  - services/research/research/agents/digest_utils.py
+  owner: research-service
+- id: MACRO-004
+  severity: low
+  finding: index_quotes catches only CollectorError; any other provider exception fails the macro stage. Unchanged.
+  suggested_action: Catch per symbol and fall back.
+  refs:
+  - services/research/research/agents/macro.py:76-90
+  owner: research-service
+- id: MACRO-005
+  severity: low
+  finding: 'Partly done: LLM-error fallback and quote failures are now tested. Still no tests for deadline cancel,
+    theme filtering, or skip/force.'
+  suggested_action: Add focused tests.
+  refs:
+  - services/research/tests/test_macro.py
+  owner: research-service
+- id: MACRO-006
+  severity: low
+  finding: 'New (residual of MACRO-001). Free-text headline, summary and themes can still state index or futures moves
+    that aren''t in the collected quotes. Only the structure prompt forbids this (macro.py:53), and the digest is
+    shared across users.'
+  suggested_action: Add a cheap check that percentages in summary/themes appear in the quotes or cited research text,
+    or rely on the 4.2 reviewer prechecks (and say so in 4.2).
+  refs:
+  - services/research/research/agents/macro.py:46-60
+  owner: research-service
+closed_issues:
+- id: MACRO-001
+  severity: medium
+  closed: '2026-09-29'
+  evidence: MarketNarrative schema (macro.py:62-68) excludes indices; MarketDigest(indices=indices, ...) on the model
+    path and fallback_market_digest(indices) on the fallback path. Tests test_index_moves_are_code_owned_from_collected_quotes
+    and test_macro_model_failure_falls_back_to_collected_indices.
+nfr_validation:
+  security:
+    status: PASS
+    notes: Allow-listed web search.
+  performance:
+    status: PASS
+    notes: Two calls per day.
+  reliability:
+    status: CONCERNS
+    notes: MACRO-004 remains (low); live run pending 3.7.
+  maintainability:
+    status: PASS
+    notes: Clear split between code-owned numbers and model narrative.
+waiver:
+  active: false
+history:
+- date: '2026-09-16'
+  gate: CONCERNS
+  note: MACRO-001 (medium) model-written index moves stored unchecked.
+- date: '2026-09-29'
+  gate: CONCERNS
+  note: 'Re-review at 29341d5. MACRO-001 closed; MACRO-005 partly done; new MACRO-006 (low). Research suite 179 passed;
+    ruff clean. Only lows remain; waiting on G1/3.7.'

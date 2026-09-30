@@ -58,6 +58,7 @@ class BatchReport:
     sync_succeeded: int = 0
     missed: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    batch_error: str | None = None
 
     def log(self) -> None:
         level = logging.WARNING if self.missed or self.errors else logging.INFO
@@ -297,15 +298,15 @@ class ClaudeClient:
             )
             retry = list(reqs)
         else:
-            batch = await self._client.messages.batches.create(
-                requests=[{"custom_id": cid, "params": req.base_params()} for cid, req in reqs.items()]  # type: ignore[misc]
-            )
-            report.batch_id = batch.id
-            log.info("batch tag=%s id=%s submitted %d requests", tag, batch.id, len(reqs))
-            batch = await self._wait_for_batch(batch, stop_waiting, tag=tag, report=report)
-            if batch.processing_status == "ended":
-                async for item in await self._client.messages.batches.results(batch.id):
-                    self._take_batch_item(item, results, retry, tag=tag)
+            try:
+                await self._run_batch_lifecycle(reqs, stop_waiting, results, retry, tag=tag, report=report)
+            except anthropic.APIError as exc:
+                # COMP-003: a Batches API failure (create, retrieve, cancel, or results) must not sink the
+                # stage. Keep what already came back and finish everything else synchronously.
+                report.batch_error = f"{exc.__class__.__name__}: {exc}"
+                log.error("batch tag=%s id=%s failed (%s); falling back to sync calls",
+                          tag, report.batch_id, report.batch_error)  # fmt: skip
+                await self._cancel_quietly(report.batch_id, tag=tag)
             report.batch_succeeded = sum(isinstance(r, LLMResult) for r in results.values())
             retry += [cid for cid in reqs if cid not in results and cid not in retry]
 
@@ -321,6 +322,35 @@ class ClaudeClient:
         report.log()
         self.reports.append(report)
         return results
+
+    async def _run_batch_lifecycle(
+        self,
+        reqs: dict[str, LLMRequest],
+        stop_waiting: datetime | None,
+        results: dict[str, LLMResult | LLMError],
+        retry: list[str],
+        *,
+        tag: str,
+        report: BatchReport,
+    ) -> None:
+        batch = await self._client.messages.batches.create(
+            requests=[{"custom_id": cid, "params": req.base_params()} for cid, req in reqs.items()]  # type: ignore[misc]
+        )
+        report.batch_id = batch.id
+        log.info("batch tag=%s id=%s submitted %d requests", tag, batch.id, len(reqs))
+        batch = await self._wait_for_batch(batch, stop_waiting, tag=tag, report=report)
+        if batch.processing_status == "ended":
+            async for item in await self._client.messages.batches.results(batch.id):
+                self._take_batch_item(item, results, retry, tag=tag)
+
+    async def _cancel_quietly(self, batch_id: str | None, *, tag: str) -> None:
+        """Best effort, so a batch we stopped tracking doesn't keep running (and billing) next to the sync calls."""
+        if batch_id is None:
+            return
+        try:
+            await self._client.messages.batches.cancel(batch_id)
+        except anthropic.APIError as exc:
+            log.warning("batch tag=%s id=%s cancel after failure also failed: %s", tag, batch_id, exc)
 
     async def _wait_for_batch(
         self, batch: Any, stop_waiting: datetime | None, *, tag: str, report: BatchReport
@@ -468,9 +498,17 @@ async def execute(
     tag: str,
     deadline: datetime | None = None,
 ) -> dict[str, LLMResult | LLMError]:
-    """Run keyed requests through the Batches API, or concurrently in real time for dev/dry runs."""
+    """Run keyed requests through the Batches API, or concurrently in real time for dev/dry runs.
+
+    Never raises for a request's failure: every key comes back with a result or an `LLMError`, so callers can
+    write failed brief rows (NFR15).
+    """
     if use_batch:
-        return await llm.run_batch(reqs, tag=tag, deadline=deadline)
+        try:
+            return await llm.run_batch(reqs, tag=tag, deadline=deadline)
+        except LLMError as exc:  # e.g. no API key: the batch never started
+            log.error("batch tag=%s could not run: %s", tag, exc)
+            return dict.fromkeys(reqs, exc)
 
     async def one(cid: str, req: LLMRequest) -> tuple[str, LLMResult | LLMError]:
         try:

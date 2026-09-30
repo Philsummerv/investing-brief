@@ -1,6 +1,6 @@
 # Investing Brief: Product Requirements Document (PRD)
 
-> BMAD PM output. Author: PM ("John"). Date: 2026-09-16. Status: v0.2, aligned by the PO ("Sarah") for story creation.
+> BMAD PM output. Author: PM ("John"). Date: 2026-09-16. Status: v0.3, aligned by the PO ("Sarah") for story creation.
 > Inputs: `docs/brief.md` (Analyst), the approved plan (`~/.claude/plans/i-would-like-to-inherited-patterson.md`), `docs/CONTRACTS.md`, and the product owner's decisions made after the brief.
 > **Precedence when documents disagree:** product-owner decisions (§1.3) > adopted overrides (§1.3.1) > `docs/CONTRACTS.md` > this PRD > the plan. Section 7.1 lists every known conflict.
 > Items tagged **PM decision (default)** are my calls on open questions. The founder can override any of them; §1.4 collects them in one table.
@@ -60,7 +60,7 @@ These replace the PM defaults they name. The original rows in §1.4 are kept, st
 | D5 | Ticker priority under the cap | Operational only (not content ranking): order by (a) has filings/news, (b) number of holders, (c) summed position weight (only where weights exist; in `format_only` no new weights are collected per O3, so (c) is effectively unused). This does not violate `format_only`, because it changes analysis depth, not how any user's brief is ordered or framed. |
 | D6 | Weekend/holiday recap | **Off for the MVP.** The `profiles.weekend_recap` column stays, but the UI hides it and the pipeline ignores it. No runs on NYSE holidays or weekends. |
 | D7 | Pipeline timing | Shift the plan's schedule **30 min earlier**: collect 04:30 ET → analyze/macro 04:45 → compose 05:45 → review 06:15 → all briefs `ready` by **06:50 ET**. Each stage has a hard deadline (§4.4). |
-| D8 | Earliest delivery time | Email **07:00 local** (US timezones are ET or west, so ≥ 07:00 ET). SMS (once enabled) **08:00 local**. Quarter-hour steps; latest 21:00. *Confirmed and clarified by O6: deliverer runs every 15 min all day.* |
+| D8 | Earliest delivery time | Email **07:00 local** (US timezones are ET or west, so ≥ 07:00 ET). SMS (once enabled) **08:00 local**. Quarter-hour steps; latest 21:00. *Confirmed and clarified by O6: deliverer runs every 15 min all day; SMS latest is 20:45 (TCPA margin).* |
 | D9 | Mutual funds / target-date funds | Accepted as holdings. **No LLM analysis**: they always get a quiet-style digest (price change if available) and appear under "quiet holdings" with the note "Funds rarely have daily company news." ETFs are analyzed like stocks. |
 | D10 | Holdings added after 04:30 ET | Covered from the next trading day. The onboarding UI says so. |
 | D11 | Chat limits | 30 messages/user/day across channels (matches `chat_daily_message_cap`), and 10/day over SMS. 100% of beta chats are logged and the founder samples them weekly. |
@@ -77,6 +77,7 @@ These replace the PM defaults they name. The original rows in §1.4 are kept, st
 |---|---|---|---|
 | 2026-09-16 | 0.1 | Initial PRD from brief + plan + CONTRACTS + PO decisions; PM defaults D1–D18 | John (PM) |
 | 2026-09-16 | 0.2 | PO alignment: added §1.3 "Process" row and §1.3.1 adopted overrides O1–O6; marked D1, D2, D12 overridden and clarified D3, D5, D8; updated FR2, FR4, FR5, FR21, FR23, FR27, FR28, FR33, §3 layout, §4.2; stories 2.1, 2.2, 2.3, 2.4, 4.3, 4.4, 4.6, 4.7, 5.5, 6.3, 6.6 (moved `/r/` redirect and the report form from 6.6 to 4.6 so E4 emails never link to unbuilt routes); §7.1 status note; NFR20 and Story 6.1 make Sentry optional; sharded into `docs/prd/`. See `docs/po-validation.md`. | Sarah (PO) |
+| 2026-09-16 | 0.3 | PM notes from the Architect, applied by the PO: FR33 and Story 5.5 AC3 make the unknown-sender reply opt-in (`EMAIL_REPLY_UNKNOWN_SENDERS`, default false); NFR16, Story 3.4 AC2, and Story 3.6 AC3 reference CONTRACTS §degraded-digests; F21: FR22 and Story 4.3 AC3 use the per-user dry-run output `out/<user_id>/{brief.html,brief.txt,sms.txt,digests.json}`; the team lead approved the SM-added Stories 2.8 (accessibility/design-system pass) and 3.7 (Postgres integration + founder-loop dry run), now in E2 and E3 (41 MVP stories); D8 notes SMS latest 20:45. Re-sharded. | Sarah (PO) |
 
 ---
 
@@ -110,7 +111,7 @@ These replace the PM defaults they name. The original rows in §1.4 are kept, st
 - **FR19:** The composer also produces `sms_text` ≤ 600 characters (without footer/link), even when SMS is disabled, so the output stays contract-complete.
 - **FR20:** The reviewer checks every brief against the advice policy: no buy/sell/hold/trim/add, no timing calls, no price targets, no allocation %/$, no predictions stated as fact, no tax/legal determinations, every item has ≥ 1 source URL on an allowed domain, and nothing beyond the active personalization mode. Deterministic code checks run first, then the LLM verdict.
 - **FR21:** A brief that fails review is rewritten once and re-reviewed. If it still fails, it is `flagged`, not sent, and the founder is alerted with the review notes. If it is still unresolved at the user's delivery time, the deliverer sends the content-free delay notice instead (once, same skip rules). Release before 12:00 user-local sends the brief; Discard or noon sends nothing further (O1).
-- **FR22:** Rendering produces email HTML + plain text with `DISCLAIMER_LONG`, the postal address, an unsubscribe link, "Report an issue", and first-party tracked links (D16). SMS rendering is body + link + SMS footer, passed through `to_gsm7` (D13). `--dry-run` writes `out/brief.html` and `out/sms.txt` and sends nothing.
+- **FR22:** Rendering produces email HTML + plain text with `DISCLAIMER_LONG`, the postal address, an unsubscribe link, "Report an issue", and first-party tracked links (D16). SMS rendering is body + link + SMS footer, passed through `to_gsm7` (D13). `--dry-run` sends nothing and writes `out/<user_id>/brief.html`, `brief.txt`, `sms.txt`, and `digests.json` per user.
 - **FR23:** The deliverer runs every 15 minutes, all day, every day (O6), and sends each `ready` brief whose user-local delivery time has arrived. It records a `deliveries` row per channel, never double-sends (idempotent on brief + channel), and marks briefs `delivered`, `failed`, or `skipped`.
 - **FR24:** The deliverer skips email when `email_unsubscribed`, and skips SMS when `SMS_ENABLED=false`, `sms_opted_out`, or not `phone_verified`.
 - **FR25:** Every brief email carries `List-Unsubscribe` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`. `GET /unsubscribe?token=` changes nothing and shows a confirm button. `POST /api/unsubscribe` verifies the HMAC in constant time, sets `email_unsubscribed`, and inserts an `email_unsubscribe` consent row.
@@ -123,7 +124,7 @@ These replace the PM defaults they name. The original rows in §1.4 are kept, st
 - **FR30:** The chat assistant uses only the tools `get_todays_brief`, `get_holdings`, `get_ticker_digest(symbol, date)`, and `search_knowledge_base(query)`. There is no web access. The system prompt includes experience and chat style (plus goals/horizon/risk only in `goal_aware`).
 - **FR31:** Directive questions ("should I sell?", "what % in X?") get an educational reframe: questions to consider, things to research, and a suggestion to consult a licensed professional. Answers cite brief, digest, or KB sources.
 - **FR32:** Code inserts `DISCLAIMER_SHORT` in the first reply of each day per channel, and `DISCLAIMER_SMS` on SMS replies, per the plan and D13.
-- **FR33:** Users can reply to a brief email. The inbound webhook (signature verified) matches the sender to a verified email, strips quoted history, answers in-thread, and stores both turns. Unknown senders get one generic reply with no data access. Only the unambiguous opt-out phrases in CONTRACTS unsubscribe; the confirmation includes a "Turn emails back on" link (O4).
+- **FR33:** Users can reply to a brief email. The inbound webhook (signature verified) matches the sender to a verified email, strips quoted history, answers in-thread, and stores both turns. Unknown senders get one generic reply with no data access, **only when `EMAIL_REPLY_UNKNOWN_SENDERS=true`** (opt-in; default false for the founder beta). Only the unambiguous opt-out phrases in CONTRACTS unsubscribe; the confirmation includes a "Turn emails back on" link (O4).
 - **FR34:** The SMS inbound webhook (Twilio signature verified) handles opt-out keywords, plain-language opt-outs, START/UNSTOP/YES, and HELP/INFO **before any LLM call and regardless of `SMS_ENABLED`**, per CONTRACTS. Conversational SMS replies run only when `SMS_ENABLED=true`.
 - **FR35:** The curated KB is versioned markdown (Investor.gov, FINRA, Fed, and BLS-sourced explainers written in-house, with source URLs). Ingestion supports optional embeddings with a full-text fallback, and `chat_focus` weights retrieval.
 - **FR36:** Per-user daily chat caps (D11) return a friendly limit message without calling the model.
@@ -156,7 +157,7 @@ These replace the PM defaults they name. The original rows in §1.4 are kept, st
 **Reliability & timeliness**
 - **NFR14:** ≥ 98% of briefs are delivered within 10 minutes of the scheduled time on trading days, and ≥ 95% of trading days finish all stages without a manual rerun.
 - **NFR15:** Stage deadlines (ET): analyze 05:45, compose 06:15, review 06:50. If a Message Batch hasn't finished by `deadline − 10 min`, the pipeline cancels it and completes the remaining requests with the synchronous API.
-- **NFR16:** A failed ticker or user never blocks others. A missing digest renders as "coverage unavailable today" for that holding.
+- **NFR16:** A failed ticker or user never blocks others. A failed, over-budget, or late ticker gets a degraded digest ("limited coverage" or "coverage unavailable") exactly as defined in CONTRACTS §degraded-digests. A missing digest row renders as "coverage unavailable today" for that holding.
 - **NFR17:** EDGAR uses a single process-wide limiter (≤ 10 req/s total) and a declared `SEC_USER_AGENT`. Vendor adapters respect rate limits with backoff on 429.
 
 **Cost**
@@ -222,8 +223,8 @@ These replace the PM defaults they name. The original rows in §1.4 are kept, st
 | Epic | Title | Goal | Stories |
 |---|---|---|---|
 | E1 | Foundation & CI | Monorepo, schema/RLS, seeded securities, CI, and a deployable skeleton on Vercel + Cloud Run | 5 |
-| E2 | Accounts, holdings & onboarding | Invite-gated users can sign up, consent, add holdings, set preferences, and manage settings | 7 |
-| E3 | Morning research pipeline | Shared per-ticker digests + market digest produced daily within budget | 6 |
+| E2 | Accounts, holdings & onboarding | Invite-gated users can sign up, consent, add holdings, set preferences, and manage settings | 8 (incl. SM-added 2.8) |
+| E3 | Morning research pipeline | Shared per-ticker digests + market digest produced daily within budget | 7 (incl. SM-added 3.7) |
 | E4 | Brief composition, review & delivery | Reviewed, rendered briefs delivered by email on time, with unsubscribe, archive, and admin queue | 7 |
 | E5 | Educational chat | Safe educational chat over web and email, SMS keywords always on, policy eval in CI | 7 |
 | E6 | Launch readiness | Monitoring, runbooks, license/beta gates, SMS enablement, metrics, legal review, soak test | 7 |
@@ -321,6 +322,18 @@ As a user, I want a home page showing my status so that I know what to expect to
 2. The empty state before the first brief says "Your first brief arrives on the next trading day at HH:MM."
 3. It links to holdings, settings, archive, and chat.
 
+**Story 2.8: Accessibility & design-system pass** *(added by the SM, approved by the team lead 2026-09-16; full tasks in `docs/stories/2.8.story.md`)*
+As a keyboard or screen-reader user on a phone, I want every web page to meet WCAG 2.2 AA and the calm design system so that I can onboard, read briefs, and chat without barriers (NFR23, NFR24).
+1. axe (`@axe-core/playwright`) runs on every route visited by the E2E suite with zero serious or critical findings, and the CI e2e job fails otherwise (front-end-spec §7 "Testing").
+2. Forms show an error summary that receives focus and lists every error with links to fields, plus inline messages with `aria-invalid` and `aria-describedby`. Questionnaire Next and Back move focus to the step heading (G22).
+3. The ticker combobox follows APG 1.2 exactly as in spec §7 (roles, keys, separate `role=status` region, no non-option children in the listbox, no lost selection on blur, lookup-error state) (G19).
+4. Site chrome has a skip link, `aria-current="page"`, a labelled "Menu" disclosure below 640px, a Holdings nav item, and an Admin item only for admins. Global CSS honors `prefers-reduced-motion`, uses the system font stack (no Geist), and placeholders have at least 4.5:1 contrast (G26, G28).
+5. The primary color uses the `accent` token (`#2F5D8A`), replacing `emerald-800` everywhere, and the tokens in spec §5.1 are defined as CSS variables. No green is left in the palette (G31).
+6. Web chat uses `role="log"` for messages, a separate `role="status"` for pending ("Working on an answer…", then "Still working. Answers can take up to a minute." after 15 s), and `role="alert"` for errors. It shows the remaining count when 5 or fewer are left, keeps a draft in `sessionStorage` on 401, doesn't auto-scroll when the user has scrolled up, and doesn't smooth-scroll under reduced motion (G25, spec §3.5/§11.5).
+7. Onboarding shows a 3-step outer stepper (Account ✓ · Holdings · Preferences) with inner "Step n of 3". `account_types` in the questionnaire is pre-filled from holdings (G23, G24).
+8. The holdings editor uses a disclosure ("Import from a broker file") instead of `role="tab"` buttons, remove offers Undo, and every icon button's hit area is at least 24×24 px (G20 a11y parts).
+9. Settings has in-page section navigation, and the sticky save bar never hides focused fields (`scroll-padding`) (G27).
+
 ### E3: Morning research pipeline
 **Goal:** every trading day by 05:45 ET, each unique held ticker has a shared digest and the market has one digest, within the daily LLM budget.
 
@@ -347,7 +360,7 @@ As the founder, I want quiet tickers to skip the LLM so that cost scales with ne
 **Story 3.4: Ticker analyst agent**
 As a user, I want a cited digest per holding so that I can trust what the brief says.
 1. One structured call per non-quiet ticker, with bounded concurrency, `web_search` limited to allowed domains, and `max_uses` from config.
-2. Output validates against CONTRACTS §ticker-digest. Invalid output is retried once, then a "coverage unavailable" digest is written.
+2. Output validates against CONTRACTS §ticker-digest. Invalid output is retried once. After that, the analyst writes a degraded digest per CONTRACTS §degraded-digests (limited coverage when filings or news were collected, otherwise coverage unavailable), with `model` = `fallback:<shape>:error`.
 3. Every development references existing source ids, and source URLs must be on allowed domains or the collected URLs.
 4. The model comes from `MODEL_TICKER_ANALYST`, and usage is recorded (FR17).
 
@@ -361,8 +374,15 @@ As a user, I want a short market overview so that I have context for my holdings
 As the founder, I want spend tracked and capped so that a bad day can't cost hundreds of dollars.
 1. Every LLM call writes a usage row with a USD estimate from a configurable price table (batch discount applied).
 2. Before each analyst call, the budget is checked: alert at 80%, degrade low-priority tickers past 100% (D4, D5).
-3. Degraded digests are labeled "limited coverage today". Compose, review, and macro are never blocked.
+3. Over-budget tickers get degraded digests per CONTRACTS §degraded-digests (cause `budget`). Compose, review, and macro are never blocked.
 4. `/admin` and the daily summary can read today's spend (the query is exposed for E4/E6).
+
+**Story 3.7: Postgres integration & founder-loop dry run** *(added by the SM, approved by the team lead 2026-09-16; full tasks in `docs/stories/3.7.story.md`)*
+As the founder, I want the pipeline, deliverer, and chat service proven against a real Supabase Postgres so that the first staging run doesn't fail on SQL, types, RLS grants, or migrations that were only ever tested in memory.
+1. A CI job starts local Supabase (migrations applied), seeds an invite-created founder user with holdings and securities, and runs `python -m research.run --stage collect,analyze,macro,compose,review,deliver --date <fixed trading day> --no-batch --ignore-deadlines` against `DATABASE_URL`. It uses a fake LLM, a fake market data provider, and fake senders selected by env (no network). It asserts a `briefs` row `ready` then `delivered`, `deliveries` `sent`, and `pipeline_runs` rows for every stage.
+2. Every public method of `services/research/research/db.py PostgresStorage` and `services/chat/chat/db.py PostgresStorage` is exercised at least once against that database by a pytest marked `postgres` (skipped when `DATABASE_URL` is unset). Their results match the in-memory implementation for the same inputs.
+3. The chat service's `/chat` endpoint answers a seeded user through `PostgresStorage` with a fake model, storing `conversations` and `messages` rows. An inbound email opt-out writes `profiles.email_unsubscribed` and an `email_unsubscribe` consent in Postgres.
+4. A documented manual "founder loop" script runs in Codespaces with real keys (Claude, Finnhub, SEC UA; Resend optional): signup via invite → holdings → `research.run --stage all --dry-run` (from Postgres snapshot) → inspect `out/<user>/brief.html` → deliver to the founder's inbox (optional) → reply → chat answer. The results are recorded in QA Results.
 
 ### E4: Brief composition, compliance review & delivery
 **Goal:** every user gets a reviewed, cited, correctly rendered brief by email at their chosen time, can unsubscribe safely, can read past briefs, and the founder can act on flagged briefs.
@@ -385,7 +405,7 @@ As the founder, I want every brief checked against the advice policy so that not
 As a user, I want a clean, readable email so that I can scan it in 2 minutes.
 1. Jinja templates produce HTML + text with the §3 layout (holdings before the market overview, O5), `DISCLAIMER_LONG`, postal address, unsubscribe link, Report-issue link, and signed `/r/` links (D16).
 2. SMS render is body + brief URL + footer, passed through `to_gsm7`, with a test that the output is pure GSM-7 and ≤ 5 segments.
-3. `--dry-run` writes `out/brief.html` and `out/sms.txt`.
+3. `--dry-run` sends nothing and writes one folder per user: `out/<user_id>/brief.html`, `brief.txt`, `sms.txt`, and `digests.json`.
 4. Renders correctly in Gmail, Apple Mail, and Outlook (manual check against screenshots), in dark mode, with images off.
 
 **Story 4.4: Email deliverer**
@@ -449,7 +469,7 @@ As a user, I want to chat on the web so that I can ask questions without email.
 As a user, I want to reply to my brief email so that I can ask questions from my inbox.
 1. The inbound webhook verifies its signature, matches the sender to a verified profile email, and strips quoted and signature text.
 2. The reply is threaded (In-Reply-To/References), includes the disclaimer per FR32, and both turns are stored.
-3. Unknown senders get one generic reply with no user data. Only the CONTRACTS unambiguous opt-out phrases unsubscribe (tested on a table of phrases, including near-misses like "how do I unsubscribe?" and "remove me from this position?" that must go to chat). The confirmation includes a "Turn emails back on" link to `/settings#email` (O4).
+3. Unknown senders get one generic reply with no user data, only when `EMAIL_REPLY_UNKNOWN_SENDERS=true` (default false for the founder beta). Only the CONTRACTS unambiguous opt-out phrases unsubscribe (tested on a table of phrases, including near-misses like "how do I unsubscribe?" and "remove me from this position?" that must go to chat). The confirmation includes a "Turn emails back on" link to `/settings#email` (O4).
 
 **Story 5.6: SMS inbound webhook & opt-out keywords**
 As an SMS recipient, I want STOP, plain-language opt-out, START, and HELP to always work so that my consent choices are honored.

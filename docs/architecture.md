@@ -29,6 +29,9 @@ Python services are hand-rolled `hatchling` packages.
 | 2026-09-16 | 0.1 | As-built architecture. Resolves C2–C12. Adds migration `20260916010000_beta_ops.sql` and CONTRACTS beta-ops sections. | Winston (Architect) |
 | 2026-09-16 | 0.1.1 | PO alignment only (no redesign): §5.4 and §8.7 add the O1 delay notice for unresolved flagged briefs; §5.3 and §8.4 narrow email-reply opt-out to the O4 unambiguous phrases. The delay-notice storage column is an open Architect follow-up (`docs/po-validation.md`). Sharded into `docs/architecture/`. | Sarah (PO) |
 | 2026-09-16 | 0.1.2 | F2: migration `20260916020000_delay_notice.sql` (`delay_notices` table + `briefs.delay_notice_sent_at`); §4, §5.4, §9, §16 row 17. Shards in `docs/architecture/` need re-extraction. | Winston (Architect) |
+| 2026-09-16 | 0.1.3 | Scrum Master doc fixes (po-validation §4): F15 SMS window 08:00–20:45 (§7 C6, §16 row 6); F16 §11.2 no Cloud Run retries for research jobs, with the rationale; F17 §10 source tree adds `20260916020000_delay_notice.sql` and `research/pipeline_runs.py`; F18 §8.4 and §16 row 15 keep `EMAIL_REPLY_UNKNOWN_SENDERS=false` by default (the FR33 reply is opt-in; PM to reword FR33); F19 §8.3, §12 and new §16 row 18 point to CONTRACTS §degraded-digests; F22 counts in CONTRACTS. Shards need re-extraction. | Winston (Architect) |
+| 2026-09-16 | 0.1.4 | QA schema fixes: migration `20260916030000_qa_fixes.sql` (briefs RLS limited to viewable rows + `brief_day_states()`; SMS-001 no-account opt-out consents + `sms_number_opted_out()`); §9 table and RLS matrix, §15, §16 rows 19–21. Shards need re-extraction. | Winston (Architect) |
+| 2026-09-29 | 0.1.5 | Aligned with 338159c (research), 16a6eb3 (chat), 95690ac (web): §16 rows 19–21 done with what is still open; §5.3 model-aware guard retry and SMS keyword normalization; §5.4 and §8.5 number-level opt-out and no-account STOP; §10 source tree (QA migration, `supabase/tests/rls.sql`, new web lib modules, docs layout); §12 collector failures are not quiet (QUIET-001); §14 and §18 RLS test status. Shards in `docs/architecture/` re-extracted from this version. | Winston (Architect) |
 
 ---
 
@@ -255,11 +258,20 @@ Shared pieces:
 **Core modules:**
 - `assistant.py`: tool loop with max iterations, a directive-language guard with regenerate or fallback,
   and code-inserted disclaimers.
+  - **Guard retry message shape (model-aware):** the regenerate call adds a reminder naming the rules
+    that were hit. A mid-conversation `{"role": "system"}` entry inside `messages` is used only for
+    models in the allowlist `MID_CONVERSATION_SYSTEM_MODELS` (`claude-opus-5`, `claude-opus-5-5`). Any
+    other `MODEL_CHAT` gets the reminder as an extra top-level `system` text block after the cached
+    prompt, and `messages` is unchanged. Extend the allowlist only after checking that the model accepts
+    `role: "system"` in `messages`. The stored transcript records the reminder either way.
 - `policy.py`: system prompt that is mode-aware; a cacheable policy prefix, then the user section.
 - `tools.py`: the only four tools, `get_todays_brief`, `get_holdings`, `get_ticker_digest`,
   `search_knowledge_base` (RRF merge of FTS and vector).
-- `keywords.py`: STOP/START/HELP plus plain-language opt-out, run before any LLM call. Email replies use
-  the narrower unambiguous-phrase list in CONTRACTS ("Inbound email", PRD O4), not the SMS patterns.
+- `keywords.py`: STOP/START/HELP plus plain-language opt-out, run before any LLM call, after the
+  CONTRACTS SMS-002 normalization (NFKC, curly quotes, emoji dropped, opt-out word plus filler such as
+  "please stop"). A STOP or START from a number with no profile is still recorded as a user-less consent
+  (SMS-001). Email replies use the narrower unambiguous-phrase list in CONTRACTS ("Inbound email",
+  PRD O4), not the SMS patterns.
 - `rate_limit.py`: daily cap across channels.
 - `email_inbound.py`: parse, strip quotes, detect automated mail, threading headers, Resend sender.
 - `twilio.py`: signature check, TwiML, REST sender.
@@ -279,7 +291,9 @@ On each tick (every 15 min):
 2. **Due** means: `status = 'ready'`; review passed, rewritten, or flagged-and-released before 12:00
    local; and the user's local time is at or after `delivery_time`.
 3. Take the advisory lock, re-read the brief, and apply the skip rules: email unsubscribed or suppressed;
-   SMS disabled, opted out, or unverified.
+   SMS disabled, opted out, or unverified, or the number itself opted out
+   (`sms_number_opted_out(phone)`, reason `sms: number opted out`; queried only when SMS would otherwise
+   be sent).
 4. Send with the Resend idempotency key `brief-<id>-email`, write a `deliveries` row, and set the brief
    to `delivered`, `failed`, or `skipped`.
 4a. **Delay notice (PRD O1, CONTRACTS §brief-release):** if the user's brief is `flagged` with no
@@ -351,7 +365,7 @@ flowchart TB
 | C3 | Advice policy "Allowed" includes relating events to stated goals | Qualified as `goal_aware`-only. In `format_only`, goal/risk/weight framing is a violation the reviewer checks. | CONTRACTS §advice policy (edited) |
 | C4 | No `sms_opt_in` / `email_resubscribe` consent types | Added by dropping and re-adding `consents_type_check`. START → `sms_opt_in`; Settings resubscribe → `email_resubscribe`. | Migration `20260916010000`; CONTRACTS SMS section |
 | C5 | Plan stage times vs D7 | **D7 confirmed.** Collect 04:30, analyze+macro 04:45 (deadline 05:45), compose 05:45 (deadline 06:15), review chained right after compose (deadline 06:50). Deliverer every 15 min all day. Summary 03:30 Tue–Sat. Keep per-stage Scheduler triggers (as built in `infra/deploy.sh`) and enforce deadlines in code. | CONTRACTS §pipeline-schedule; §8.1; Required Code Changes |
-| C6 | Web delivery-time options 05:00–21:45 | 07:00–21:00 local for email, 08:00–21:00 for SMS, quarter hours, validated server-side too. | Required Code Changes |
+| C6 | Web delivery-time options 05:00–21:45 | 07:00–21:00 local for email, 08:00–20:45 for SMS (15-min margin inside the TCPA 8am–9pm window), quarter hours, validated server-side too. | Required Code Changes |
 | C7 | 3-hour batch timeout, no sync fallback | Deadline-driven: cancel at deadline − 10 min, harvest succeeded results, finish synchronously, give up at the deadline. | CONTRACTS §pipeline-schedule; §8.2; Required Code Changes |
 | C8 | Plan Next 15 vs repo Next 16.3.5 | Accept 16.x. It uses `proxy.ts` instead of `middleware.ts`, and webpack builds. | §3 |
 | C9 | Brief SMS could reach about 6 segments | D13: brief SMS = body + link + SMS footer only. `DISCLAIMER_SMS` only on the first chat SMS reply of the day. A disclaimer placement table was added. | CONTRACTS §Disclaimer (edited) |
@@ -449,7 +463,7 @@ sequenceDiagram
     alt spent at least 100 percent of LLM_DAILY_BUDGET_USD
       A->>DB: insert ops_alerts budget_100 (dedupe)
       A->>R: alert once
-      A->>DB: raw-data digest headlined Limited coverage today
+      A->>DB: degraded digest per CONTRACTS (limited coverage or coverage unavailable)
     else
       opt spent at least 80 percent
         A->>DB: insert ops_alerts budget_80 (dedupe)
@@ -476,7 +490,7 @@ sequenceDiagram
   CH->>CH: constant-time secret check, parse, strip quotes, drop automated mail
   CH->>DB: profile by lower(email) and email_verified
   alt unknown sender
-    CH->>RS: one generic reply without user data (if enabled)
+    CH->>RS: only if EMAIL_REPLY_UNKNOWN_SENDERS is true (default false), one generic reply per sender per day, no user data
   else unambiguous opt-out phrase (CONTRACTS list, O4)
     CH->>DB: email_unsubscribed true + email_unsubscribe consent
     CH->>RS: one confirmation with Turn emails back on link
@@ -504,10 +518,14 @@ sequenceDiagram
   CH->>CH: validate signature against public URL
   CH->>CH: classify keyword before any LLM call
   CH->>DB: profile by phone (verified or not)
-  CH->>DB: sms_opted_out true + sms_opt_out consent with exact text
+  alt profile found
+    CH->>DB: sms_opted_out true + sms_opt_out consent with exact text and From number
+  else no profile
+    CH->>DB: sms_opt_out consent with user_id null and channel_address = From
+  end
   CH-->>T: TwiML with one confirmation
   T-->>Ph: You're unsubscribed. Reply START to resubscribe.
-  Note over CH,DB: START writes sms_opt_in, HELP returns help text. The deliverer skips SMS when opted out.
+  Note over CH,DB: START writes sms_opt_in (also with no profile), HELP returns help text. If the write fails twice, no confirmation and HTTP 500 so Twilio retries. The deliverer skips SMS when the profile or the number is opted out.
 ```
 
 ### 8.6 Unsubscribe: GET confirms, POST acts
@@ -570,6 +588,7 @@ The schema is defined in the migrations. **Never edit an applied migration. Add 
 | `20260916000000_init.sql` | Extensions `vector` and `pg_trgm`; profiles, securities (trigram indexes), holdings, watchlist, raw_ticker_data, ticker_digests, market_digests, briefs, deliveries, conversations, messages, consents, kb_chunks (generated `fts`); `set_updated_at` and `handle_new_user` triggers; RLS on all tables. |
 | `20260916010000_beta_ops.sql` | C4 consent types; C12 consent detach + `user_hash` trigger and backfill; C14 `consents.channel_address`; C13 profile column guard; email sync from auth; email suppression columns; `deliveries.status += complained`; brief release audit + `ready_at`; `invites` (token hash, optional email) + `require_invite`/`accept_invite` triggers on `auth.users` + service-role `create_invite()`; `pipeline_runs` + `pipeline_stage_latest`; `llm_usage` + `llm_spend_daily`; `ops_alerts`; `link_clicks`; `issue_reports`; RLS and grants. |
 | `20260916020000_delay_notice.sql` | F2: `delay_notices` (claim-before-send, unique partial index `(user_id, notice_date, channel) where status <> 'failed'`, `reason` check = flagged only until P1 is decided) + `briefs.delay_notice_sent_at`; service role only |
+| `20260916030000_qa_fixes.sql` | QA: `briefs` RLS replaced by `"own viewable briefs read"` (viewable rows only); `brief_day_states(p_from, p_to)` security-definer day metadata for the caller (no content); SMS-001 `consents.user_hash` nullable with `consents_subject_check` (no-account `sms_opt_out`/`sms_opt_in` with `channel_address`); index `(channel_address, created_at desc)`; service-role `sms_number_opted_out(phone)` |
 
 **RLS matrix:**
 
@@ -577,7 +596,8 @@ The schema is defined in the migrations. **Never edit an applied migration. Add 
 |---|---|---|---|
 | profiles | none | select + update own (protected columns guarded by trigger) | all |
 | holdings, watchlist | none | all on own rows | all |
-| briefs, deliveries, conversations, messages | none | select own | all |
+| briefs | none | select own **viewable** rows only; day metadata through `brief_day_states()` | all |
+| deliveries, conversations, messages | none | select own | all |
 | consents | none | select + insert own (append-only) | all |
 | issue_reports | none | select + insert own (triage fields must be empty) | all |
 | securities, ticker_digests, market_digests | none | select | all |
@@ -607,6 +627,7 @@ investing-brief/
 ├── .github/workflows/ci.yml   paths-filtered web / research / chat jobs + e2e on main
 ├── apps/web/
 │   ├── e2e/                   Playwright specs (onboarding.spec.ts)
+│   │                          (route tests live next to the routes: api/{chat,unsubscribe}/route.test.ts)
 │   └── src/
 │       ├── app/               (auth)/login|signup, auth/confirm, onboarding/{holdings,questionnaire},
 │       │                      dashboard, briefs/[date], chat, settings, legal/*, unsubscribe,
@@ -614,14 +635,17 @@ investing-brief/
 │       │                      planned: r/[token], briefs/[date]/report, feedback/weekly, admin/*
 │       ├── components/        brief-view, disclaimer, holdings/*, questionnaire/*, ui
 │       ├── lib/               actions/*, supabase/{client,server,admin,proxy}, flags, constants,
-│       │                      delivery, csv, questionnaire, unsubscribe(+token), database.types.ts
+│       │                      delivery, csv, questionnaire, invites, unsubscribe(+token, -request,
+│       │                      -inspect), brief-state (day states, archive rows), sms-opt-out
+│       │                      (service-role number check), database.types.ts
 │       └── proxy.ts           session refresh (Next 16)
 ├── services/research/
 │   ├── research/
 │   │   ├── agents/            claude_client, ticker_analyst, macro, composer, reviewer, digest_utils
 │   │   ├── collect/           collector, edgar, market_data (MarketDataProvider), finnhub, http
 │   │   ├── deliver/           deliverer, email, sms, render, templates/*.j2
-│   │   ├── ops/               (planned) runs.py, usage.py, budget.py, alerts.py, summary.py
+│   │   ├── ops/               (planned) usage.py, budget.py, alerts.py, summary.py
+│   │   ├── pipeline_runs.py   stage run ledger (pipeline_runs rows, deadline flag, counts)
 │   │   ├── calendar_utils.py, config.py, db.py, models.py, policy.py, run.py
 │   ├── fixtures/demo.json     dry-run dataset
 │   ├── tests/                 pytest + recorded vendor fixtures
@@ -632,11 +656,17 @@ investing-brief/
 │   ├── evals/                 (planned) advice_refusal cases + runner (Story 5.7)
 │   ├── tests/
 │   └── Dockerfile             uvicorn chat.app:app
-├── supabase/migrations/       20260916000000_init.sql, 20260916010000_beta_ops.sql
+├── supabase/migrations/       20260916000000_init.sql, 20260916010000_beta_ops.sql,
+│                              20260916020000_delay_notice.sql, 20260916030000_qa_fixes.sql
+├── supabase/tests/rls.sql     pgTAP RLS test (briefs visibility, brief_day_states, function grants;
+│                              not yet in CI, Story 1.4)
+├── supabase/seed.sql          local seed
 ├── infra/                     deploy.sh (apis…alerts, kb), cloudbuild.yaml, .gcloudignore
 ├── scripts/seed_securities.py SEC + Finnhub symbol seed (idempotent)
 ├── docker-compose.yml         local chat + research (Supabase via CLI)
-├── docs/                      brief.md, prd.md, CONTRACTS.md, architecture.md, (front-end-spec.md)
+├── docs/                      brief.md, prd.md (+ prd/ shards), CONTRACTS.md, architecture.md
+│                              (+ architecture/ shards), front-end-spec.md, po-validation.md,
+│                              stories/, qa/{assessments,gates}/
 └── .env.example
 ```
 
@@ -654,15 +684,21 @@ investing-brief/
 
 | Resource | Name | Settings |
 |---|---|---|
-| Cloud Run Job | `research-collect` | 1 task, timeout 15m, retries 1 |
-| Cloud Run Job | `research-analyze` | `analyze && macro`, timeout 60m, retries 1 (idempotent, skips existing digests) |
-| Cloud Run Job | `research-compose` | `compose && review`, timeout 70m, retries 1 |
+| Cloud Run Job | `research-collect` | 1 task, timeout 15m, **retries 0** |
+| Cloud Run Job | `research-analyze` | `--stage analyze,macro`, timeout 60m, **retries 0** |
+| Cloud Run Job | `research-compose` | `--stage compose,review`, timeout 70m, **retries 0** |
 | Cloud Run Job | `research-deliver` | timeout 10m, **retries 0** |
-| Cloud Run Job | `research-summary` *(add)* | timeout 5m, retries 1 |
+| Cloud Run Job | `research-summary` *(add)* | timeout 5m, **retries 0** |
 | Cloud Run Job | `chat-kb-ingest` | on demand |
 | Cloud Run Service | `chat` | min 0 / max 5 instances, 1 CPU, 512Mi, concurrency 20, timeout 120s, `--no-cpu-throttling`, unauthenticated ingress (webhooks), app-level auth |
 | Cloud Scheduler | per CONTRACTS §pipeline-schedule, `America/New_York` | collect `30 4 * * 1-5`, analyze `45 4 * * 1-5`, compose `45 5 * * 1-5`, deliver `*/15 * * * *`, summary `30 3 * * 2-6` |
 | Monitoring | log-based alert on `severity>=ERROR` for `research-*` jobs → email | plus app-level alerts through Resend |
+
+**No Cloud Run retries for any research job** (matches `infra/deploy.sh step_jobs`). A retry would start
+after the stage's deadline, when that stage should already have degraded and handed off to the next
+scheduled stage. A retried deliver could also re-send messages. A failed or timed-out execution is
+reported by the job-failure alert instead. Recovery is a manual rerun (`gcloud run jobs execute` or
+`research.run --stage X --date D`), which is safe because stage outputs are idempotent upserts.
 
 **Why per-stage triggers rather than one chained execution:**
 - A failed stage doesn't stop later stages from producing degraded output.
@@ -738,8 +774,9 @@ against `supabase start`).
 | Layer | Failure | Handling |
 |---|---|---|
 | Collect | One source fails for a symbol | `CollectorError` is caught per source and appended to `raw.errors`. The symbol still gets a row. Never fatal. |
+| Analyze | Ticker looks quiet only because news, filings, or the whole symbol failed (`news:`, `filings:` incl. `CIK not found`, `collect:`) | Not quiet (QUIET-001): write a coverage-unavailable degraded digest (`fallback:unavailable:error`, or `:deadline` for `collect: deadline`). Quote, earnings, or dividends failures alone still take the quiet shortcut. Mutual funds are exempt. CONTRACTS quiet-ticker rule. |
 | Collect | 429 / 5xx | `get_json` retries (3 attempts, exponential backoff), with rate limiters per vendor |
-| Analyze | LLM error, refusal, invalid JSON | Retry the structure call once. Otherwise write the raw-data digest (factual, no interpretation) and log with `symbol`. |
+| Analyze | LLM error, refusal, invalid JSON | Retry the structure call once. Otherwise write a **degraded digest** per CONTRACTS §degraded-digests: "Limited coverage today" when news or filings were collected, otherwise "Coverage unavailable today". Log with `symbol`. |
 | Any LLM call | `refusal` | Server-side `fallbacks: "default"` on sync calls. Batch refusals are retried synchronously. Final refusal → `RefusalError` → degraded output. |
 | Any LLM call | `max_tokens` | Retry once at double the limit, capped at `max_tokens_ceiling` |
 | Compose / review | Batch late | §8.2 fallback. Past the deadline → no brief or pending brief, plus an alert. |
@@ -803,7 +840,7 @@ Rules specific to this repo. General style is handled by ESLint and ruff.
 |---|---|---|---|---|
 | Unit / fixture | CSV parsers, questionnaire schema, delivery-time rules, unsubscribe and link tokens (web); collectors against recorded JSON, quiet rule boundaries, composer ranking per mode, reviewer pre-checks on known-bad briefs, render (GSM-7, ≤ 5 segments, disclaimer present), deliverer eligibility; keyword table, Twilio signature, email parsing, tool list, KB retrieval (chat) | Vitest, pytest + respx | `apps/web/src/**/*.test.ts`, `services/*/tests` | Every PR (path-filtered) |
 | Contract | Cross-language parity: canonical JSON examples in `docs/contracts/fixtures/*.json` (brief, digests, questionnaire, tokens) validated by pydantic **and** zod. The token test vector (user id → unsubscribe token) must match in TS and Python. | pytest + Vitest | new `docs/contracts/fixtures/` | Every PR touching CONTRACTS or models |
-| DB / RLS | Migrations apply on local Supabase. As `authenticated`, user A cannot select, update, or insert B's rows. The profile guard holds. Ops tables are denied. Signup without an invite fails. | SQL script run with `psql` against `supabase start` | `supabase/tests/rls.sql` (to add) | E2E job |
+| DB / RLS | Migrations apply on local Supabase. As `authenticated`, user A cannot select, update, or insert B's rows. The profile guard holds. Ops tables are denied. Signup without an invite fails. | pgTAP SQL script (`supabase test db`, or `psql -v ON_ERROR_STOP=1 -f`) against `supabase start`; ends with `finish(true)` so any failure exits non-zero | `supabase/tests/rls.sql` (briefs visibility, `brief_day_states`, function grants written; the rest of Story 1.2 AC3 open) | E2E job (step to add, Story 1.4) |
 | Pipeline dry run | `research.run --stage all --fixtures fixtures/demo.json --dry-run --no-batch` with a fake LLM writes `out/*` | pytest | research tests | Every research PR |
 | E2E | Invite seed → signup → confirm → holdings → questionnaire → archive empty state → unsubscribe POST | Playwright + local Supabase | `apps/web/e2e` | `main` + manual dispatch |
 | Advice-refusal eval | About 50 single- and multi-turn adversarial prompts against the real chat assistant **and** composer/reviewer samples. Hard rules graded by code (no directive verbs, no targets or %, disclaimer present, reframe present); 100% pass is required. | pytest runner + `ANTHROPIC_API_KEY_EVAL` | `services/chat/evals/` | Only when policy, prompts, model config, KB, or `MODEL_*` change; not on forks; results artifact uploaded |
@@ -813,7 +850,8 @@ Rules specific to this repo. General style is handled by ESLint and ruff.
 
 ## 15. Security
 
-- **RLS everywhere** (§9). Client-writable columns are narrowed by the profile guard trigger. New tables
+- **RLS everywhere** (§9). Brief content is readable only when viewable (CONTRACTS §brief-visibility), so the
+  O1 review gate can't be bypassed through the API. Client-writable columns are narrowed by the profile guard trigger. New tables
   default to service-role only.
 - **Service role only on servers:** Vercel server code (`server-only` import) and the Python workers.
   The browser gets the anon key and the user JWT only. The `/api/chat` proxy derives `user_id` from the
@@ -851,7 +889,8 @@ Rules specific to this repo. General style is handled by ESLint and ruff.
 ## 16. Required Code Changes
 
 These are for the Dev agents. The Architect did not edit code. Each row was re-checked against the tree
-on 2026-09-16; the agents are mid-flight, so re-check each one before acting.
+on 2026-09-16; the agents are mid-flight, so re-check each one before acting. Rows 19–21 were re-checked
+on 2026-09-29 and are marked done with their commits; the other rows were not re-audited in v0.1.5.
 
 | # | Ref | File(s) | Change | Owner |
 |---|---|---|---|---|
@@ -860,7 +899,7 @@ on 2026-09-16; the agents are mid-flight, so re-check each one before acting.
 | 3 | C5 | `services/research/research/config.py`, `run.py`, stage modules | Add settings `deadline_{collect,analyze,compose,review}_et`, `batch_fallback_margin_minutes`, `pipeline_enabled`. Each stage writes `pipeline_runs` (start/end, counts, `deadline_missed`), stops dispatching at deadline − 10 min, and cancels in-flight work at the deadline. `PIPELINE_ENABLED=false` → `skipped` row, exit 0. | research-service |
 | 4 | C5 | `services/research/research/calendar_utils.py` `collection_window_start` | Window start 05:00 → **04:30** ET on the previous trading day, to match the new collect time. Otherwise news from 04:30–05:00 is never collected. | research-service |
 | 5 | D6 | `services/research/research/run.py` `research_profiles` | Non-trading day → log "market closed" and exit 0 for every stage. Ignore `weekend_recap` (it currently selects recap users). | research-service |
-| 6 | C6 / D8 | `apps/web/src/lib/delivery.ts` (`deliveryTimeOptions`, `deliverySchema`) | Options 07:00–21:00 inclusive (21:45 removed), and 08:00–21:00 when the channel uses SMS. Enforce the same range in the zod schema (server-side), not only in the UI. Hide `weekend_recap`. | web-app |
+| 6 | C6 / D8 | `apps/web/src/lib/delivery.ts` (`deliveryTimeOptions`, `deliverySchema`) | Options 07:00–21:00 inclusive (21:45 removed), and 08:00–20:45 (TCPA margin) when the channel uses SMS. Enforce the same range in the zod schema (server-side), not only in the UI. Hide `weekend_recap`. | web-app |
 | 7 | C7 | `services/research/research/agents/claude_client.py` `run_batch`; `config.py`; `composer.py`, `reviewer.py` callers | Replace the 3-hour `batch_timeout_seconds` with `run_batch(reqs, *, tag, deadline)`: poll until `deadline − margin`, cancel, wait ≤ 2 min for `ended`, keep succeeded results, run the rest via `complete()` under `llm_sync_concurrency`, and cancel at `deadline` (leftovers → `LLMError("deadline")`). Compose passes 06:15, review passes 06:50. | research-service |
 | 8 | C4 | `apps/web/src/lib/actions/profile.ts` `setEmailSubscribed` | The resubscribe consent type `"email"` becomes `"email_resubscribe"`. | web-app |
 | 9 | C11 / C15 migration impact | `apps/web/e2e/onboarding.spec.ts`, `src/app/(auth)/signup/*`, `src/app/(auth)/actions.ts`, `src/lib/database.types.ts`, `.env.local.example` | **The new `auth.users` trigger rejects signups without a valid invite token.** Signup reads `?invite=<token>`, hashes it (sha256 hex) and pre-checks the invite with the service role (friendly errors: not_found, expired, revoked, used, email_mismatch, plus `BETA_MAX_USERS`), then calls `supabase.auth.signUp({ email, password, options: { data: { invite_token } } })`. E2E creates a token first (`select public.create_invite()` through `psql` or service-role `rpc`) and passes it. Admin invite creation calls `rpc('create_invite')` only after checking `ADMIN_EMAILS` and the D3 gate (email in `ADMIN_EMAILS` while `DATA_LICENSE_CONFIRMED=false`). Regenerate types (`consents.user_id` nullable, `consents.channel_address`, new tables, `create_invite` function). Add the server-only env vars. | web-app |
@@ -869,9 +908,13 @@ on 2026-09-16; the agents are mid-flight, so re-check each one before acting.
 | 12 | NFR17 | `services/research/research/collect/finnhub.py` (`min_interval=0.05`), `collector.py`, `macro.py` | Use `FINNHUB_MIN_INTERVAL_SECONDS` (default 1.05; the free tier allows 60 calls/min), with one limiter instance shared by collect and macro index quotes. | research-service |
 | 13 | D11 | `services/chat/chat/rate_limit.py`, `assistant.py`, `config.py` | Add `chat_sms_daily_message_cap` (10) alongside the 30/day cross-channel cap. Record `llm_usage` rows (`stage='chat'`, `user_id`). | chat-service |
 | 14 | FR26 / C11 | `services/chat/chat/app.py` | Add `POST /webhooks/email-events` per CONTRACTS §email-events (Svix verification with `RESEND_WEBHOOK_SECRET`, update deliveries by `provider_id`, falling back to `delay_notices` by `provider_id` (F2), suppress, alert). | chat-service |
-| 15 | FR33 | `.env.example` (`EMAIL_REPLY_UNKNOWN_SENDERS=false`), `chat/app.py` | FR33 says unknown senders get one generic reply. Set the default to true and send at most one reply per sender address per day, to avoid mail loops with autoresponders. | chat-service |
+| 15 | FR33 / F18 | `.env.example` (`EMAIL_REPLY_UNKNOWN_SENDERS=false`), `chat/app.py` | **Keep the default `false`** for the email-first founder beta: unknown senders get no reply. This avoids mail loops with autoresponders and LLM spend driven by strangers. The FR33 generic reply is opt-in: when the flag is `true`, send at most one generic reply (no user data, no LLM call) per sender address per day. The PM should reword FR33 to match. | chat-service |
 | 16 | C14 | `apps/web/src/lib/actions/profile.ts` (`insertConsent` callers), `src/app/api/unsubscribe/route.ts`, `src/app/(auth)/actions.ts`; `services/chat/chat/keywords.py`, `app.py` (email opt-out), `db.py` `insert_consent` | Fill `channel_address` on every sms or email consent insert: E.164 phone for `sms`, `sms_opt_in`, `sms_opt_out` (the `From` number for keywords); lower-cased email for `email`, `email_resubscribe`, `email_unsubscribe` (the sender address for email-reply opt-outs). | web-app, chat-service |
 | 17 | F2 / O1 / Story 4.4 AC5 | `services/research/research/deliver/deliverer.py`, `db.py` (Storage protocol + Postgres + in-memory), `deliver/render.py` + new delay-notice templates, watchdog | Delay notice per CONTRACTS §brief-release. On each tick, a brief with `review_status='flagged'`, `release_action is null`, and delivery time reached is eligible. For each eligible channel (normal skip rules), claim with `insert into delay_notices (user_id, notice_date, brief_id, reason='flagged', channel, variant) ... on conflict (user_id, notice_date, channel) where status <> 'failed' do nothing returning id`. If a row comes back, send the before- or after-noon copy (email key `brief-<id>-delay-email`), then set `status='sent'`, `provider_id`, `sent_at` and `briefs.delay_notice_sent_at` (if null), or `status='failed'` with `error`. Stop retrying after `delivery_max_attempts` failed rows. Never write `deliveries` and never change `briefs.status` for a notice. Keep the eligibility rule in one function (`needs_delay_notice`) so P1 can widen it. The watchdog alerts on `queued` notices older than 15 min. | research-service |
+| 18 | F19 / Story 3.4 | `services/research/research/agents/ticker_analyst.py` (`raw_data_digest`, `FALLBACK_MODEL_TAG`, `DEADLINE_MODEL_TAG`), budget path, composer rendering | Implement CONTRACTS §degraded-digests: the limited-coverage headline prefix, the coverage-unavailable digest when no filings or news were collected, and model tags `fallback:limited:<cause>` / `fallback:unavailable:<cause>`, replacing `fallback:raw-data` and `fallback:deadline`. Write `limited` and `unavailable` counts, and in deliver `delay_notices_sent` / `delay_notices_failed`, to `pipeline_runs`. The composer matches the tag prefix. | research-service |
+| 19 | QA (briefs RLS) | `apps/web/src/app/briefs/page.tsx`, `src/app/briefs/[date]/page.tsx`, `src/app/dashboard/page.tsx`, `src/lib/database.types.ts`, `src/lib/actions/profile.ts` + `src/lib/delivery.ts` (`smsConsentRequired`) | **Done in 95690ac (2026-09-29)**, CI-unverified: archive, brief page, and dashboard use `brief_day_states`; SMS re-consent via `lib/sms-opt-out.ts`; `supabase/tests/rls.sql` covers the briefs cases. **Still open:** wiring `rls.sql` into CI (Story 1.4, E2E job after `supabase start`); the rest of Story 1.2's AC3 RLS list (cross-user update/insert on profiles, holdings, messages, consents; profile guard C13; ops-table denial; signup without an invite); regenerating `database.types.ts` (still hand-written, Story 1.2 AC4). Original spec: after `20260916030000_qa_fixes.sql`, a `briefs` select returns only viewable rows, so held days would silently disappear. Replace the metadata selects (`id,date,status,review_status,release_action`) with `supabase.rpc("brief_day_states", { p_from, p_to })` (archive: last 365 days; brief page and dashboard: that date). Keep `briefDayState`/`isBriefViewable` unchanged, and load content with the normal select only when available. The dashboard's "any viewable" count can stay a table count (RLS now gives the right answer). Regenerate types for the function. SMS-001: when the saved phone is reported opted out by `sms_number_opted_out` (server action, service role), require SMS consent again and show the CONTRACTS copy. Add an RLS test in `supabase/tests/rls.sql`: a flagged or pending brief is not selectable as its owner. | web-app |
+| 20 | SMS-001 / CHAT-TOOLS-001 | `services/chat/chat/keywords.py` (`handle_sms_keyword`), `db.py` (`insert_consent` accepts `user_id=None`), `tools.py` (`get_todays_brief`) | **Done in 16a6eb3 (2026-09-29)** for the no-account STOP/START (`check_consent_subject` mirrors `consents_subject_check` in both storages); the `get_todays_brief` viewable rule landed earlier (CHAT-TOOLS-001, 5e3a080). Original spec: STOP from a number with no profile: insert `sms_opt_out` with `user_id=None` and `channel_address=from_phone` (no `user_hash`; the DB check allows it). Do the same for START (`sms_opt_in`). Reply text unchanged. `InMemoryStorage` mirrors the DB rule (reject null-user consents except these two types with an address). Separately, `get_todays_brief` applies the CONTRACTS §brief-visibility viewable rule, because the service connection bypasses RLS. | chat-service |
+| 21 | SMS-001 | `services/research/research/deliver/deliverer.py` (`eligible_channels`), `db.py` | **Done in 338159c (2026-09-29)**; recorded in Story 4.4 (owner of the deliverer). The number check runs only when every other rule allows SMS. It must also apply to SMS delay notices when row 17 is built. Original spec: SMS is also skipped when `select public.sms_number_opted_out(profile.phone_e164)` is true (reason `sms: number opted out`). This is inert while `SMS_ENABLED=false`, but required before enabling SMS. | research-service |
 
 **Not conflicts, just unbuilt stories that now have a contract:** web `/r/[token]`, archive-view logging,
 `/briefs/[date]/report`, `/feedback/weekly`, `/admin/*`, account deletion (web-app); `research-summary`
@@ -915,7 +958,8 @@ on 2026-09-16; the agents are mid-flight, so re-check each one before acting.
    4.4, 2.1, 2.4, 5.1, 5.5, 4.6).
 4. **Dev agents:**
    - Add Python lockfiles (`uv lock`) and Dependabot.
-   - Add `supabase/tests/rls.sql` to the E2E job.
+   - Add `supabase/tests/rls.sql` (written for briefs, 95690ac) to the E2E job (Story 1.4) and finish the
+     Story 1.2 AC3 cases.
    - Add `docs/contracts/fixtures/` contract tests.
    - Add a JSON log formatter and Sentry.
 5. **Founder setup before the first staging run:**

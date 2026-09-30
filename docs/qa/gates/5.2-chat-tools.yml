@@ -1,0 +1,73 @@
+schema: 1
+story: '5.2'
+story_title: Chat tools
+gate: CONCERNS
+status_reason: 'Re-review 2026-09-29: CHAT-TOOLS-001 (high) is closed. The review gate is enforced in SQL, in the
+  in-memory store and again in the tool, with 13 state cases plus a leaky-storage test. The guard retry is now
+  model-aware (CHAT-TOOLS-004 addressed in code). Only low issues remain. Waiting on G1 (green CI) and 3.7 (the
+  get_brief SQL and a live guard retry have never run against real Postgres or the live API).'
+reviewer: Quinn (BMAD QA, emulated)
+updated: '2026-09-29T00:00:00Z'
+top_issues:
+- id: CHAT-TOOLS-002
+  severity: low
+  finding: In format_only, stored goal_aware relevance_to_goals and intros pass through unchanged after a mode switch.
+    (The research composer now blanks relevance_to_goals in format_only, so only briefs composed before a switch
+    are affected.)
+  suggested_action: Blank relevance_to_goals in the tool payload in format_only.
+  refs:
+  - services/chat/chat/tools.py:114-137
+  owner: chat-service
+- id: CHAT-TOOLS-003
+  severity: low
+  finding: test_request_shape compares a set of names (duplicates or re-ordering would pass). Unchanged.
+  suggested_action: Assert the ordered list and a length of 4.
+  refs:
+  - services/chat/tests/test_assistant.py:84-90
+  owner: chat-service
+- id: CHAT-TOOLS-004
+  severity: low
+  finding: 'Addressed in code (16a6eb3): role system goes inside messages only for claude-opus-5 and claude-opus-5-5,
+    and every other model gets an extra top-level system block. The Claude API reference confirms mid-conversation
+    system messages on Opus 5 and 5.5 (not Sonnet 5) when they follow a user turn, which the retry satisfies. Still
+    verified only against a mock transport; kept open until the 3.7/5.7 live run.'
+  suggested_action: Confirm one live guard retry in the 3.7 founder loop or the 5.7 eval.
+  refs:
+  - services/chat/chat/assistant.py:34-36,177-188,349-355
+  owner: chat-service
+closed_issues:
+- id: CHAT-TOOLS-001
+  severity: high
+  closed: '2026-09-29'
+  evidence: is_brief_viewable (db.py:59-66) matches web isBriefViewable; PostgresStorage.get_brief filters in SQL
+    (db.py:284-297); InMemoryStorage filters; get_todays_brief rechecks (tools.py:114-126) and returns no title or
+    content when not viewable. Tests test_tools.py::test_todays_brief_review_gate (13 cases), ::test_brief_gate_in_tool_even_if_storage_leaks,
+    ::test_postgres_get_brief_filters_on_review_gate (SQL shape only).
+nfr_validation:
+  security:
+    status: PASS
+    notes: Per-user scoping plus the review gate applied at three layers. The web RLS policy now matches (migration
+      20260916030000).
+  performance:
+    status: PASS
+    notes: Payloads capped.
+  reliability:
+    status: PASS
+    notes: Tool exceptions become is_error results; a guard retry on an unsupported model no longer depends on
+      mid-conversation system messages.
+  maintainability:
+    status: PASS
+    notes: Small handlers, strict schemas.
+  compliance:
+    status: CONCERNS
+    notes: CHAT-TOOLS-001 closed. Live guard retry unverified (CHAT-TOOLS-004); advice eval is 5.7.
+waiver:
+  active: false
+history:
+- date: '2026-09-16'
+  gate: FAIL
+  note: CHAT-TOOLS-001 (high) flagged or unreviewed brief content reachable by the chat model.
+- date: '2026-09-29'
+  gate: CONCERNS
+  note: 'Re-review at 29341d5. CHAT-TOOLS-001 closed; CHAT-TOOLS-004 addressed in code, live check pending. Chat
+    suite 253 passed; ruff clean. Waiting on G1/3.7.'

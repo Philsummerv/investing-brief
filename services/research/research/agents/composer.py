@@ -19,7 +19,7 @@ from research.agents.claude_client import (
     execute,
     output_schema,
 )
-from research.agents.digest_utils import dumps
+from research.agents.digest_utils import dumps, is_limited, is_unavailable
 from research.calendar_utils import brief_title
 from research.config import PersonalizationMode, Settings
 from research.db import Storage
@@ -32,7 +32,12 @@ from research.models import (
     Profile,
     TickerDigest,
 )
-from research.policy import ADVICE_POLICY
+from research.policy import (
+    ADVICE_POLICY_FORMAT_ONLY,
+    ADVICE_POLICY_GOAL_AWARE,
+    COVERAGE_UNAVAILABLE_QUIET,
+    LIMITED_COVERAGE_NOTE,
+)
 
 log = logging.getLogger(__name__)
 
@@ -47,14 +52,18 @@ _COMMON_FIELD_RULES = f"""\
 - `title`: use the exact title given in the request.
 - `market.summary`: 1-3 sentences drawn from the market digest; `market.source_urls` from its sources.
 - `quiet_holdings` and `upcoming`: return empty lists; code fills them in.
-- `learning_note`: one term from today's brief explained simply. Always include one for beginners, \
-include one for intermediate readers when a term deserves it, and use null for advanced readers \
-unless a concept is genuinely unusual.
+- `learning_note`: null when the request's `learning_note_enabled` is false. Otherwise one term from \
+today's brief explained simply: always include one for beginners, include one for intermediate readers \
+when a term deserves it, and use null for advanced readers unless a concept is genuinely unusual.
+- Featured entries with `limited_coverage: true` have only collected facts (filings, headlines, price \
+move) and no analyst explanation. Keep those items to the collected facts and add no interpretation.
 - `sms_text`: a plain-text teaser of at most {SMS_TARGET_CHARS} characters naming the one or two \
 most important developments. No links, no emoji, no disclaimer (code appends those).
 """
 
-_COMMON_WRITING_RULES = f"""\
+
+def _writing_rules(policy: str) -> str:
+    return f"""\
 Writing rules:
 - Match the reader's experience: define jargon for beginners, be more technical for advanced readers.
 - `brief_length` "short" means about a two-minute read: bodies of at most two sentences. "standard" \
@@ -67,10 +76,11 @@ item is mainly about one.
 - Do not include disclaimers or sign-offs; code adds them.
 
 Content policy (strict):
-{ADVICE_POLICY}
+{policy}
 Frame anything decision-like as questions an investor might research or discuss with a licensed \
 professional.
 """
+
 
 COMPOSER_SYSTEM_FORMAT_ONLY = f"""\
 You write Investing Brief, a morning research brief about the securities a US retail investor follows. \
@@ -87,10 +97,10 @@ Field rules:
 - `intro`: 1-2 sentences of general educational context for today's most important development.
 - `items`: one per featured development, in the order given (ranked by materiality). `headline` is \
 one neutral line. `body` explains what happened and why this kind of news can matter to long-term \
-investors in general. `relevance_to_goals` is always an empty string. `materiality` copies the \
+investors in general. Leave the per-item personal relevance field empty. `materiality` copies the \
 digest's score. `source_urls` lists the URLs from that digest's sources that support the item.
 
-{_COMMON_WRITING_RULES}"""
+{_writing_rules(ADVICE_POLICY_FORMAT_ONLY)}"""
 
 COMPOSER_SYSTEM_GOAL_AWARE = f"""\
 You write Investing Brief, a personalized morning research brief for a US retail investor. The \
@@ -111,7 +121,7 @@ one or two sentences (for example what an income-focused investor might want to 
 dividend change) without suggesting any action. `materiality` copies the digest's score. \
 `source_urls` lists the URLs from that digest's sources that support the item.
 
-{_COMMON_WRITING_RULES}"""
+{_writing_rules(ADVICE_POLICY_GOAL_AWARE)}"""
 
 
 def composer_system(mode: PersonalizationMode) -> str:
@@ -136,6 +146,7 @@ class Candidate:
     score: float
     digest: TickerDigest
     is_watchlist: bool = False
+    limited: bool = False
 
 
 @dataclass
@@ -151,6 +162,16 @@ class ComposeContext:
     mode: PersonalizationMode = "format_only"
     allowed_urls: set[str] = field(default_factory=set)
     market_urls: set[str] = field(default_factory=set)
+    # Held symbols with a "coverage unavailable" digest or no digest row (CONTRACTS §degraded-digests).
+    coverage_unavailable: list[str] = field(default_factory=list)
+    learning_note_enabled: bool = True
+
+
+def learning_note_enabled(profile: Profile) -> bool:
+    """front-end-spec §5.2 / Story 4.1 AC3: glossary help only when `chat_glossary` is on or the reader is a
+    beginner. `finalize_brief` enforces it; the prompt flag just tells the model not to write one."""
+    q = profile.questionnaire
+    return q.chat_glossary or q.experience == "beginner"
 
 
 def derive_weights(holdings: Sequence[Holding], prices: dict[str, float | None]) -> list[WeightedHolding]:
@@ -281,15 +302,22 @@ def build_context(
     symbols = sorted({h.symbol.upper() for h in holdings} | set(watchlist))
     raw = storage.get_raw_ticker_data(run_date, symbols)
     prices = {s: (r.quote.price if r.quote else None) for s, r in raw.items()}
-    digests = {s: d.digest for s, d in storage.get_ticker_digests(run_date, symbols).items()}
+    stored = storage.get_ticker_digests(run_date, symbols)
+    # Decisions use the model tag only, never headlines.
+    unavailable = {s for s, d in stored.items() if is_unavailable(d.model)}
+    limited = {s for s, d in stored.items() if is_limited(d.model)}
+    digests = {s: d.digest for s, d in stored.items() if s not in unavailable}
     weights = derive_weights(holdings, prices)
-    featured = select_featured(
-        rank_candidates(weights, digests, watchlist, mode=mode), profile.questionnaire.brief_length
-    )
+    candidates = rank_candidates(weights, digests, watchlist, mode=mode)
+    for candidate in candidates:
+        candidate.limited = candidate.symbol in limited
+    featured = select_featured(candidates, profile.questionnaire.brief_length)
     featured_symbols = {c.symbol for c in featured}
-    quiet = [w.symbol for w in weights if (d := digests.get(w.symbol)) is None or d.materiality == 0]
+    coverage_unavailable = [w.symbol for w in weights if w.symbol not in digests]
+    quiet = [w.symbol for w in weights if (d := digests.get(w.symbol)) is not None and d.materiality == 0]
     if mode == "format_only":
         quiet.sort()
+        coverage_unavailable.sort()
     stored_market = storage.get_market_digest(run_date)
     market = stored_market.digest if stored_market else None
     market_urls = {s.url for s in market.sources} if market else set()
@@ -306,12 +334,15 @@ def build_context(
         mode=mode,
         allowed_urls=allowed,
         market_urls=market_urls,
+        coverage_unavailable=coverage_unavailable,
+        learning_note_enabled=learning_note_enabled(profile),
     )
 
 
 def _reader_profile(profile: Profile, mode: PersonalizationMode) -> dict[str, Any]:
     q = profile.questionnaire
     prefs: dict[str, Any] = {
+        "learning_note_enabled": learning_note_enabled(profile),
         "experience": q.experience,
         "account_types": q.account_types,
         "interests": q.interests,
@@ -346,6 +377,7 @@ def compose_request(ctx: ComposeContext, settings: Settings) -> LLMRequest:
             "symbol": c.symbol,
             "on_watchlist_only": c.is_watchlist,
             "materiality": c.materiality,
+            "limited_coverage": c.limited,
             "digest": c.digest.model_dump(mode="json"),
         }
         if goal_aware:
@@ -387,6 +419,7 @@ def finalize_brief(brief: Brief, ctx: ComposeContext) -> Brief:
     """Apply everything code owns: title, ranking order, quiet list, upcoming, URL hygiene, SMS length."""
     order = {c.symbol: i for i, c in enumerate(ctx.featured)}
     materiality = {c.symbol: c.materiality for c in ctx.featured}
+    limited = {c.symbol for c in ctx.featured if c.limited}
     items = {}
     for item in brief.items:
         symbol = item.symbol.upper()
@@ -396,14 +429,18 @@ def finalize_brief(brief: Brief, ctx: ComposeContext) -> Brief:
         update: dict[str, Any] = {"symbol": symbol, "materiality": materiality[symbol], "source_urls": urls}
         if ctx.mode == "format_only":
             update["relevance_to_goals"] = ""
+        if symbol in limited and not item.body.startswith(LIMITED_COVERAGE_NOTE):
+            update["body"] = f"{LIMITED_COVERAGE_NOTE} {item.body}".strip()
         items[symbol] = item.model_copy(update=update)
     market_urls = [u for u in dict.fromkeys(brief.market.source_urls) if u in ctx.market_urls]
     return brief.model_copy(
         update={
             "title": ctx.title,
             "items": sorted(items.values(), key=lambda it: order[it.symbol]),
-            "quiet_holdings": ctx.quiet,
+            "quiet_holdings": ctx.quiet
+            + [COVERAGE_UNAVAILABLE_QUIET.format(symbol=s) for s in ctx.coverage_unavailable],
             "upcoming": ctx.upcoming,
+            "learning_note": brief.learning_note if ctx.learning_note_enabled else None,
             "market": brief.market.model_copy(update={"source_urls": market_urls}),
             "sms_text": _trim(brief.sms_text, SMS_TEXT_MAX),
         }

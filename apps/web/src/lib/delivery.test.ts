@@ -5,6 +5,7 @@ import {
   deliveryTimeOptions,
   isAllowedDeliveryTime,
   normalizePhone,
+  showNumberOptedOutNotice,
   smsConsentRequired,
   toHHMM,
 } from "@/lib/delivery";
@@ -127,6 +128,36 @@ describe("smsConsentRequired", () => {
     expect(smsConsentRequired(next, { ...current, sms_opted_out: true })).toBe(true);
     expect(smsConsentRequired(next, { ...current, delivery_channel: "email" })).toBe(true);
     expect(smsConsentRequired(next, { ...current, has_sms_consent: false })).toBe(true);
+  });
+
+  it("is required again when the saved number was opted out by a STOP (SMS-001)", () => {
+    const next = { delivery_channel: "sms" as const, phone_e164: "+14155550123" };
+    expect(smsConsentRequired(next, { ...current, number_opted_out: true })).toBe(true);
+    expect(smsConsentRequired(next, { ...current, number_opted_out: false })).toBe(false);
+    // Email only: no SMS consent is ever required.
+    expect(smsConsentRequired({ ...next, delivery_channel: "email" }, { ...current, number_opted_out: true })).toBe(
+      false,
+    );
+  });
+});
+
+describe("showNumberOptedOutNotice", () => {
+  const current = {
+    delivery_channel: "sms" as const,
+    phone_e164: "+14155550123",
+    sms_opted_out: false,
+    has_sms_consent: true,
+    number_opted_out: true,
+  };
+  const next = { delivery_channel: "both" as const, phone_e164: "+14155550123" };
+
+  it("shows the notice only for the saved number when it is reported opted out", () => {
+    expect(showNumberOptedOutNotice(next, current)).toBe(true);
+    expect(showNumberOptedOutNotice({ ...next, phone_e164: "+14155550199" }, current)).toBe(false);
+    expect(showNumberOptedOutNotice(next, { ...current, number_opted_out: false })).toBe(false);
+    expect(showNumberOptedOutNotice(next, null)).toBe(false);
+    expect(showNumberOptedOutNotice({ ...next, delivery_channel: "email" }, current)).toBe(false);
+    expect(showNumberOptedOutNotice({ ...next, phone_e164: null }, { ...current, phone_e164: null })).toBe(false);
   });
 });
 

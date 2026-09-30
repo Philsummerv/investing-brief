@@ -112,17 +112,44 @@ export const deliverySchema = z
 
 export type DeliveryPrefs = z.infer<typeof deliverySchema>;
 
+export type CurrentSms = {
+  delivery_channel: Channel;
+  phone_e164: string | null;
+  sms_opted_out: boolean;
+  has_sms_consent: boolean;
+  /**
+   * `sms_number_opted_out(phone_e164)`: the saved number's latest SMS consent event, from any account or
+   * none, is a STOP (CONTRACTS C14, SMS-001). Looked up server-side with the service role; omitted = false.
+   */
+  number_opted_out?: boolean;
+};
+
 /**
  * TCPA: a fresh SMS consent is needed when SMS is newly chosen, the number changed,
- * or the user previously opted out. Shared by the form and the server action.
+ * the user previously opted out, or the saved number was opted out by a STOP (from any account or none).
+ * Shared by the form and the server action.
  */
 export function smsConsentRequired(
   next: { delivery_channel: Channel; phone_e164: string | null },
-  current: { delivery_channel: Channel; phone_e164: string | null; sms_opted_out: boolean; has_sms_consent: boolean } | null,
+  current: CurrentSms | null,
 ): boolean {
   if (!usesSms(next.delivery_channel)) return false;
   if (!current || !current.has_sms_consent) return true;
   if (!usesSms(current.delivery_channel)) return true;
   if (current.sms_opted_out) return true;
-  return current.phone_e164 !== next.phone_e164;
+  if (current.phone_e164 !== next.phone_e164) return true;
+  return current.number_opted_out === true;
+}
+
+/** Whether to show SMS_NUMBER_OPTED_OUT_TEXT: the number being saved is the saved one, reported opted out. */
+export function showNumberOptedOutNotice(
+  next: { delivery_channel: Channel; phone_e164: string | null },
+  current: CurrentSms | null,
+): boolean {
+  return (
+    usesSms(next.delivery_channel) &&
+    current?.number_opted_out === true &&
+    current.phone_e164 !== null &&
+    current.phone_e164 === next.phone_e164
+  );
 }

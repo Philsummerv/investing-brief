@@ -23,30 +23,30 @@ export default async function DashboardPage() {
   const today = localDate(profile.timezone);
   const [{ holdings, watchlist, names }, todayRes, anyViewableRes] = await Promise.all([
     loadHoldingsData(supabase, user.id),
-    supabase
-      .from("briefs")
-      .select("id,date,status,review_status,release_action")
-      .eq("user_id", user.id)
-      .eq("date", today)
-      .maybeSingle(),
+    // Today's day metadata (including a held or in-review brief) comes from brief_day_states(); a plain
+    // `briefs` select only returns viewable rows under RLS (CONTRACTS #brief-visibility, arch §16 row 19).
+    supabase.rpc("brief_day_states", { p_from: today, p_to: today }),
+    // "Has any brief arrived yet": RLS already limits this count to viewable briefs.
     supabase
       .from("briefs")
       .select("id", { count: "exact", head: true })
       .eq("user_id", user.id)
       .in("status", ["ready", "delivered"]),
   ]);
+  if (todayRes.error) throw todayRes.error;
+  const todayBrief = todayRes.data?.[0] ?? null;
   const state = briefDayState({
     date: today,
     today,
     localTime: localTime(profile.timezone),
-    brief: todayRes.data,
+    brief: todayBrief,
   });
 
   // Load content only when today's brief is viewable; held content never reaches the page.
   let content = null;
   let briefTitle: string | null = null;
-  if (state.kind === "available" && todayRes.data) {
-    const { data } = await supabase.from("briefs").select("title,items").eq("id", todayRes.data.id).single();
+  if (state.kind === "available" && todayBrief) {
+    const { data } = await supabase.from("briefs").select("title,items").eq("id", todayBrief.id).maybeSingle();
     content = data ? parseBriefContent(data.items, personalizationMode()) : null;
     briefTitle = data?.title ?? null;
   }
