@@ -1,7 +1,7 @@
 # Epic 3: Morning research pipeline
 
-> Re-sharded by the PO ("Sarah") on 2026-09-29 from `docs/prd.md` v0.4 (first sharded 2026-09-16 from v0.3). **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
-> Precedence: product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F7) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1) > `docs/CONTRACTS.md` > PRD > architecture > plan.
+> Re-sharded by the PO ("Sarah") on 2026-09-30 from `docs/prd.md` v0.5 (first sharded 2026-09-16 from v0.3). **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
+> Precedence: product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F9) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > architecture > plan.
 
 ## Sharding notes (PO)
 - **Covers:** FR11–FR17, FR40 (Sunday collection), NFR5, NFR15–NFR18. Decisions: D4, D5, D6, D7, D9; SEC EDGAR + Finnhub founder-only, behind `MarketDataProvider`.
@@ -20,9 +20,14 @@
   - **Story 3.8 (new, F2):** the Sunday `week_ahead` calendar collection (FR40). Story 3.1 AC2 now lets this one stage run on Sundays. Waits on the Architect's CONTRACTS entry for week-ahead raw data and the schedule change in CONTRACTS §pipeline-schedule. Do it after 3.1, 3.2, and 3.6.
   - **NFR16 clarified:** a failed `news:`, `filings:`, or `collect:` source gives "coverage unavailable", never quiet (CONTRACTS QUIET-001); mutual funds are the exception (D9). This matches Story 3.3's existing QA fix.
   - **Models (F7):** every agent defaults to `claude-sonnet-5` during founder-only testing. `fallbacks="default"` is sent only to the Opus 5/5.5 and Fable 5/5.1 models. Code is on branch `feat/sonnet-test-models` (e48f094).
+- **v0.5 (2026-09-30), F9 four-section research:**
+  - **Story 3.9 (new):** collect adds the SEC SIC industry code, key figures (P/E, EPS, revenue, market cap) from the `MarketDataProvider`, and provider commentary items (analyst rating changes); shared sector items are gathered once per SIC industry. New error prefixes `industry:`, `fundamentals:`, `commentary:` never block the quiet shortcut. After 3.2 and 3.6.
+  - **Story 3.10 (new):** the analyst fills four sections (`company`, `sector`, `macro`, `commentary`) with an importance rating 1–5 on every item (FR42–FR43; rubric in CONTRACTS §four-sections). `materiality` becomes the highest item importance. After 3.4, 3.5, and 3.9.
+  - **Amended:** 3.4 AC5 (new digest shape), 3.5 AC4 (shared macro and policy items), 3.7 AC3/AC4 (no inbound email check; founder loop asks in web chat, F8). FR14 quiet rule: commentary items or a shared sector item wake a ticker, macro news alone doesn't (D19, founder to confirm).
+  - **Load for dev:** CONTRACTS §raw-ticker-data, §ticker-digest, §four-sections, §degraded-digests (v0.5 changes). Code conflict: PRD §7.1 C18 (the analyst's move-based materiality rubric is replaced).
 
 ### E3: Morning research pipeline
-**Goal:** every trading day by 05:45 ET, each unique held ticker has a shared digest and the market has one digest, within the daily LLM budget. Every Sunday, the coming week's calendar is collected for the week-ahead brief (Story 3.8).
+**Goal:** every trading day by 05:45 ET, each unique held ticker has a shared digest, organized in the four F9 sections with an importance rating on every item, and the market has one digest, within the daily LLM budget. Every Sunday, the coming week's calendar is collected for the week-ahead brief (Story 3.8).
 
 **Story 3.1: Pipeline runner, trading calendar & run ledger**
 As the founder, I want a CLI and run log so that I can run, rerun, and inspect any stage.
@@ -50,12 +55,14 @@ As a user, I want a cited digest per holding so that I can trust what the brief 
 2. Output validates against CONTRACTS §ticker-digest. Invalid output is retried once. After that, the analyst writes a degraded digest per CONTRACTS §degraded-digests (limited coverage when filings or news were collected, otherwise coverage unavailable), with `model` = `fallback:<shape>:error`.
 3. Every development references existing source ids, and source URLs must be on allowed domains or the collected URLs.
 4. The model comes from `MODEL_TICKER_ANALYST`, and usage is recorded (FR17).
+5. *(v0.5, F9)* The digest shape now includes the four sections and per-item importance ratings (FR42–FR43, CONTRACTS §ticker-digest). The section and rating work is built in Story 3.10; this story's ACs 1–4 still apply to the reworked analyst.
 
 **Story 3.5: Macro agent**
 As a user, I want a short market overview so that I have context for my holdings.
 1. One market digest per date, validating against CONTRACTS §market-digest.
 2. Uses index ETF proxies, FRED/econ calendar, and Fed events. Themes cite sources.
 3. On failure, writes a minimal digest (indices + calendar only), and the run continues.
+4. *(v0.5, F9)* The macro stage also writes the shared, cited list of macro and policy items that ticker analysts attach to holdings with a stated link (FR16, Story 3.10). On failure the list is empty, and holdings' Macro & policy sections show "Nothing new" that day.
 
 **Story 3.6: LLM usage ledger & daily budget cap**
 As the founder, I want spend tracked and capped so that a bad day can't cost hundreds of dollars.
@@ -68,8 +75,8 @@ As the founder, I want spend tracked and capped so that a bad day can't cost hun
 As the founder, I want the pipeline, deliverer, and chat service proven against a real Supabase Postgres so that the first staging run doesn't fail on SQL, types, RLS grants, or migrations that were only ever tested in memory.
 1. A CI job starts local Supabase (migrations applied), seeds an invite-created founder user with holdings and securities, and runs `python -m research.run --stage collect,analyze,macro,compose,review,deliver --date <fixed trading day> --no-batch --ignore-deadlines` against `DATABASE_URL`. It uses a fake LLM, a fake market data provider, and fake senders selected by env (no network). It asserts a `briefs` row `ready` then `delivered`, `deliveries` `sent`, and `pipeline_runs` rows for every stage.
 2. Every public method of `services/research/research/db.py PostgresStorage` and `services/chat/chat/db.py PostgresStorage` is exercised at least once against that database by a pytest marked `postgres` (skipped when `DATABASE_URL` is unset). Their results match the in-memory implementation for the same inputs.
-3. The chat service's `/chat` endpoint answers a seeded user through `PostgresStorage` with a fake model, storing `conversations` and `messages` rows. An inbound email opt-out writes `profiles.email_unsubscribed` and an `email_unsubscribe` consent in Postgres.
-4. A documented manual "founder loop" script runs in Codespaces with real keys (Claude, Finnhub, SEC UA; Resend optional): signup via invite → holdings → `research.run --stage all --dry-run` (from Postgres snapshot) → inspect `out/<user>/brief.html` → deliver to the founder's inbox (optional) → reply → chat answer. The results are recorded in QA Results.
+3. The chat service's `/chat` endpoint answers a seeded user through `PostgresStorage` with a fake model, storing `conversations` and `messages` rows. *(v0.5, F8: the inbound-email opt-out check is dropped with the inbound email path; unsubscribing is proven through `POST /api/unsubscribe` in Story 4.5.)*
+4. A documented manual "founder loop" script runs in Codespaces with real keys (Claude, Finnhub, SEC UA; Resend optional): signup via invite → holdings → `research.run --stage all --dry-run` (from Postgres snapshot) → inspect `out/<user>/brief.html` (the teaser) and the full brief page → deliver to the founder's inbox (optional) → ask a question in the web chat → chat answer. The results are recorded in QA Results. *(v0.5, F8: was "reply → chat answer".)*
 
 **Story 3.8: Week-ahead calendar collection (Sunday run)** *(added in v0.4, F2)*
 As a user, I want the coming week's key dates gathered every Sunday so that my week-ahead brief is complete and correct.
@@ -77,3 +84,18 @@ As a user, I want the coming week's key dates gathered every Sunday so that my w
 2. **No per-ticker LLM call and no web search.** Data comes from the `MarketDataProvider`, FRED, and the trading calendar only. At most one shared LLM call per Sunday writes the market-week context, and its usage is recorded under stage `week_ahead` (FR17).
 3. A failed source is recorded in `errors[]` and never fatal. A holding whose calendar fetch failed is shown as "dates unavailable this week", never as "nothing scheduled" (the NFR16 rule applied to calendars).
 4. Fixture tests (no network) cover a normal week, a holiday Monday, a week with an FOMC meeting, and a fetch failure. It is idempotent per Sunday date and rerunnable with `--stage week_ahead --date`.
+
+**Story 3.9: Four-section research inputs: industry codes, key figures, commentary, shared sector items** *(added in v0.5, F9; after 3.2 and 3.6)*
+As the pipeline, I want each ticker's industry, key figures, and commentary collected, and sector news gathered once per industry, so that the analyst can fill all four sections from verified data.
+1. Collect stores per ticker the SEC SIC code and description from EDGAR submissions (cached, refreshed at most daily, through the NFR17 limiter), key figures from the `MarketDataProvider` when the plan provides them (P/E, EPS, revenue, market cap; each nullable, with an as-of date), and provider commentary items such as analyst rating changes (headline, source, URL, date). Output validates against the extended CONTRACTS §raw-ticker-data. No licensed GICS data is used.
+2. Failures are recorded as `industry:`, `fundamentals:`, or `commentary:` errors, are never fatal, and do not block the quiet-ticker shortcut (FR12, FR14). The `MarketDataProvider` protocol gains the new methods, and the fake adapter and fixtures cover them (no network).
+3. Shared sector and industry items are gathered once per unique SIC industry per day (not per ticker), with sources on the allowed-domain list. Their LLM usage is recorded under its own stage name and counts against the daily budget; past 100% of the budget, sector collection is skipped and analysts use only what they find (FR16, D4).
+4. The quiet-ticker rule is extended exactly as FR14 says (commentary items or a shared sector item for its industry wake a ticker; macro news alone does not, D19), with unit tests for each new boundary.
+
+**Story 3.10: Four-section ticker analyst with importance ratings** *(added in v0.5, F9; after 3.4, 3.5, and 3.9)*
+As a user, I want every holding researched in the same four sections, with each item rated for importance, so that I can see at a glance what happened and how big it is for the company.
+1. The analyst's output fills `sections.company`, `sections.sector`, `sections.macro`, and `sections.commentary` (CONTRACTS §ticker-digest). Every item has a headline, summary, `importance` (integer 1–5), and ≥ 1 source id; macro items have a non-empty stated link to the company; commentary items name their source. Output that breaks these rules is invalid and gets the one structure retry (Story 3.4 AC2).
+2. The prompt carries the FR43 rubric word for word and defines importance as significance to the company, never price direction or a call to act. It carries the FR42 section definitions, including "never predict the effect on the stock" for macro items and "attribute, never endorse" for commentary.
+3. Shared macro and sector items (Stories 3.5, 3.9) are attached to a ticker only with a stated link, rated for that ticker. Key figures are copied into the digest by code from `raw_ticker_data`, never by the model. `materiality` = the highest item importance across the four sections (0 when all are empty); the deprecated `developments` list is filled by code from the sections for older readers (CONTRACTS).
+4. Quiet digests have four empty sections. Limited-coverage degraded digests put their items in `sections.company` with `importance: null` (D21). Fixture tests (fake LLM) cover: a normal day with all four sections, a ticker with only company news, a quiet ticker, a macro item without a link (rejected), a rating outside 1–5 (rejected), and a degraded digest.
+5. The added cost per analyzed ticker is measured (FR17) and reported in the soak (Story 6.7) against the NFR18 target.

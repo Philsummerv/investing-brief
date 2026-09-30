@@ -1,7 +1,7 @@
 # Epic 8: Research history (post-MVP)
 
-> Sharded by the PO ("Sarah") on 2026-09-29 from `docs/prd.md` v0.4. **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
-> Precedence: product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F7) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1) > `docs/CONTRACTS.md` > PRD > architecture > plan.
+> Sharded by the PO ("Sarah") on 2026-09-29 from `docs/prd.md` v0.4; re-sharded on 2026-09-30 from v0.5. **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
+> Precedence: product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F9) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > architecture > plan.
 
 ## Sharding notes (PO)
 - **Post-MVP.** Approved by the founder (F6). Don't create story files until go-live (Story 6.7) is signed.
