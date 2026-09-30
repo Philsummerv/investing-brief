@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import time
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, SecretStr
@@ -105,7 +106,8 @@ class Settings(BaseSettings):
     # Batches stop being polled, and analysts stop being dispatched, this long before the deadline.
     batch_fallback_margin_minutes: float = 10.0
 
-    market_data_provider: Literal["finnhub"] = "finnhub"
+    # "stub" is a no-network test seam (research/collect/stub_provider.py); refused in Cloud Run.
+    market_data_provider: Literal["finnhub", "stub"] = "finnhub"
     # Quiet-ticker shortcut: skip the model when nothing happened and |move| is below this.
     quiet_move_pct: float = 1.0
     quiet_event_window_days: int = 7
@@ -128,6 +130,11 @@ class Settings(BaseSettings):
     unsubscribe_signing_secret: SecretStr | None = None
 
     delivery_max_attempts: int = 3
+
+    # Test seams for the CI integration job (Story 3.7). All refuse to activate when CLOUD_RUN_EXECUTION is set.
+    research_fake_llm: bool = False  # research/testing/fake_llm.py instead of Claude
+    research_fake_senders: bool = False  # record sends in memory instead of Resend/Twilio
+    sec_fixtures_dir: Path | None = None  # read EDGAR JSON from this folder instead of sec.gov
 
     @property
     def reputable_domains(self) -> tuple[str, ...]:

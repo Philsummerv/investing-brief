@@ -33,6 +33,7 @@ build-backend = "hatchling.build"
 packages = ["research"]
 
 [tool.pytest.ini_options]
+markers = ["postgres: needs DATABASE_URL (a real Supabase Postgres); skipped when it is unset"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
