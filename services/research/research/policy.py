@@ -17,6 +17,8 @@ DISCLAIMER_LONG = (
 DISCLAIMER_VERSION = "2026-09-16"
 DISCLAIMER_SMS = "Educational info only - not investment, tax, or legal advice."
 SMS_FOOTER = "Info only, not advice. Reply STOP to opt out, HELP for help."
+# docs/CONTRACTS.md#brief-email: brief emails come from a no-reply address.
+MAILBOX_NOTICE = "This mailbox isn't monitored. To stop these emails, use the unsubscribe link."
 
 # docs/CONTRACTS.md#degraded-digests
 LIMITED_COVERAGE_PREFIX = "Limited coverage today: "

@@ -193,7 +193,8 @@ async def test_http_senders_call_resend_and_twilio() -> None:
 
     payload = resend.calls.last.request
     body = httpx.Response(200, content=payload.content).json()
-    assert body["reply_to"] == settings.email_reply_to
+    # PRD F8: no-reply sender, no Reply-To header.
+    assert "reply_to" not in body and body["from"] == settings.email_from
     assert body["headers"]["List-Unsubscribe"] == "<https://u>"
     assert payload.headers["Idempotency-Key"] == "k"
     form = parse_qs(twilio.calls.last.request.content.decode())

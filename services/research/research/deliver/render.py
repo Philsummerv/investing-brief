@@ -18,6 +18,7 @@ from research.policy import (
     DISCLAIMER_SHORT,
     GSM7_BASIC,
     GSM7_EXTENDED,
+    MAILBOX_NOTICE,
     SMS_FOOTER,
     to_gsm7,
 )
@@ -109,6 +110,8 @@ def render_brief(brief: Brief, profile: Profile, d: date, settings: Settings) ->
         "brief_url": brief_url(settings.app_base_url, d),
         "unsubscribe_url": unsubscribe_page_url(settings.app_base_url, profile.user_id, secret),
         "settings_url": f"{settings.app_base_url.rstrip('/')}/settings",
+        "chat_url": f"{settings.app_base_url.rstrip('/')}/chat",
+        "mailbox_notice": MAILBOX_NOTICE,
         "physical_address": settings.email_physical_address,
         "disclaimer_short": DISCLAIMER_SHORT,
         "disclaimer_long": DISCLAIMER_LONG,

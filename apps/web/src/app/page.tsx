@@ -38,11 +38,11 @@ export default function Home() {
     sms
       ? {
           title: "Email or text",
-          body: "Choose your delivery time and channel. Reply to ask a follow-up question in plain English.",
+          body: "Choose your delivery time and channel. Ask follow-up questions in plain English in the web chat.",
         }
       : {
           title: "In your inbox",
-          body: "Choose your delivery time. Reply to ask a follow-up question in plain English. Text delivery is coming soon.",
+          body: "Choose your delivery time. Ask follow-up questions in plain English in the web chat. Text delivery is coming soon.",
         },
     {
       title: "Explanations at your level",

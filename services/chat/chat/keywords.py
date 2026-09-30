@@ -105,38 +105,6 @@ def is_plain_language_opt_out(text: str) -> bool:
     return False
 
 
-# Inbound email (CONTRACTS "Inbound email", PRD D12 as overridden by O4): unambiguous phrases only. The SMS
-# lists above are deliberately not reused; "cancel", "end", or "remove me" in a reply to a brief are too
-# ambiguous.
-EMAIL_OPT_OUT_WORDS = frozenset({"STOP", "UNSUBSCRIBE", "STOPALL", "OPT OUT", "OPTOUT"})
-_EMAIL_OPT_OUT = re.compile(
-    r"""
-      \bunsubscribe\s+me\b
-    | \bplease\s+unsubscribe\b
-    | \bstop\s+emailing\s+me\b
-    | \bstop\s+sending\s+(?:me\s+)?(?:these|this|the)\s+emails\b
-    | \bno\s+more\s+emails\b
-    | \bopt\s+me\s+out\b
-    | \b(?:remove\s+me\s+from|take\s+me\s+off)\s+(?:this|the|your)\s+(?:mailing\s+list|list|emails)\b
-    """,
-    re.I | re.X,
-)
-_EMAIL_NEGATED = re.compile(r"\b(?:don'?t|do\s+not|never|not)\s+(?:[a-z']+\s+){0,3}$", re.I)
-
-
-def is_email_opt_out(text: str) -> bool:
-    """True only for the unambiguous email opt-outs in CONTRACTS; everything else goes to chat."""
-    stripped = text.replace("’", "'").strip()
-    if "?" in stripped:
-        return False
-    normalized = " ".join(stripped.split()).rstrip(".!,;:'\" ")
-    if not normalized or len(normalized) > PLAIN_OPT_OUT_MAX_CHARS:
-        return False
-    if normalized.upper() in EMAIL_OPT_OUT_WORDS:
-        return True
-    return any(not _EMAIL_NEGATED.search(normalized[: match.start()]) for match in _EMAIL_OPT_OUT.finditer(normalized))
-
-
 def stop_text() -> str:
     return "Investing Brief: You're unsubscribed and won't receive more texts from us. Reply START to resubscribe."
 

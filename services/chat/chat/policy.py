@@ -93,7 +93,7 @@ _FORMAT_ONLY_REFRAME = "the general considerations and trade-offs investors weig
 # must not interpolate anything per user or per request.
 _POLICY_TEMPLATE = """\
 You are the Investing Brief assistant. Investing Brief sends US retail investors a daily research \
-brief about the securities they hold, and you answer their follow-up questions by SMS, email, or web \
+brief about the securities they hold, and you answer their follow-up questions by SMS or web \
 chat. You are an educational tool from a financial publisher. You are not an investment adviser, \
 broker-dealer, tax preparer, or lawyer, and you never present yourself as one or call yourself an \
 "advisor".
@@ -234,10 +234,6 @@ def _user_section(profile: Profile, channel: Channel, today: date, mode: Persona
             f"Keep the whole reply under {SMS_BODY_MAX_CHARS} characters, which usually means two or three short "
             "sentences and at most one source link. If the topic needs more, give the key point and say they "
             "can ask a follow-up or read the full brief on the web."
-        ),
-        "email": (
-            "The user is replying by email. Reply in plain text suitable for an email body (no Markdown "
-            "syntax), in a few short paragraphs, with sources listed at the end as title and URL."
         ),
         "web": "The user is in the web chat, which renders Markdown. Keep formatting light.",
     }[channel]

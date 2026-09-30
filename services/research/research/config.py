@@ -161,8 +161,8 @@ class Settings(BaseSettings):
     http_attempts: int = 4
 
     resend_api_key: SecretStr | None = None
-    email_from: str = "Investing Brief <brief@yourdomain.com>"
-    email_reply_to: str = "reply@inbound.yourdomain.com"
+    # Brief emails are one-way (PRD F8): a no-reply sender and no Reply-To header.
+    email_from: str = "Investing Brief <no-reply@yourdomain.com>"
     email_physical_address: str = "123 Example St, City, ST 00000"
     twilio_account_sid: str | None = None
     twilio_auth_token: SecretStr | None = None

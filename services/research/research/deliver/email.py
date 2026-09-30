@@ -1,4 +1,4 @@
-"""Send email through Resend's REST API."""
+"""Send email through Resend's REST API. Brief emails are no-reply (PRD F8): `EMAIL_FROM`, no Reply-To."""
 
 from __future__ import annotations
 
@@ -33,7 +33,6 @@ async def send_email(
         "subject": subject,
         "html": html,
         "text": text,
-        "reply_to": settings.email_reply_to,
         "headers": {
             "List-Unsubscribe": f"<{unsubscribe_url}>",
             "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",

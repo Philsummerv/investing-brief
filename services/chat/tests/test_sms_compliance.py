@@ -4,9 +4,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from chat.assistant import format_reply
-from chat.keywords import Keyword, classify_keyword, handle_sms_keyword, is_email_opt_out, is_plain_language_opt_out
+from chat.keywords import Keyword, classify_keyword, handle_sms_keyword, is_plain_language_opt_out
 from chat.policy import (
-    DISCLAIMER_SHORT,
     DISCLAIMER_SMS,
     POLICY_PROMPTS,
     SMS_FOOTER,
@@ -148,15 +147,12 @@ def test_sms_chat_reply_uses_sms_disclaimer_and_gsm7(storage, settings):
 def test_sms_disabled_handles_keywords_but_never_calls_model(storage, settings):
     settings.sms_enabled = False
     claude = FakeClaude()
-    app, sms, _ = make_app(storage, settings, claude)
+    app, sms = make_app(storage, settings, claude)
     client = TestClient(app)
 
     r = signed_sms(client, settings, "Should I sell AAPL?")
     assert r.status_code == 200
-    assert (
-        "SMS chat isn't available yet - reply by email or on the web" in r.text
-        and "https://app.example.com/chat" in r.text
-    )
+    assert "SMS chat isn't available yet - ask on the web" in r.text and "https://app.example.com/chat" in r.text
     assert claude.calls == [] and storage.messages == []
 
     r = signed_sms(client, settings, "HELP")
@@ -212,7 +208,7 @@ def test_assistant_passes_mode_to_prompt(storage, settings):
     for mode, expected in (("format_only", False), ("goal_aware", True)):
         settings.personalization_mode = mode
         client = FakeClaude([response(text_block("ok"))])
-        make_assistant(storage, settings, client).respond(storage.get_profile(USER_ID), "email", "hi")
+        make_assistant(storage, settings, client).respond(storage.get_profile(USER_ID), "web", "hi")
         assert ("Stated goals" in client.calls[0]["system"][1]["text"]) is expected
 
 
@@ -249,74 +245,14 @@ def test_sms_length_cap_counts_extension_characters(storage, settings):
         assert to_gsm7(reply.text) == reply.text
 
 
-def test_web_reply_never_prefixed_but_email_first_reply_is(storage, settings):
-    client = FakeClaude([response(text_block(t)) for t in ("w1", "w2", "e1", "e2")])
+def test_web_reply_never_prefixed(storage, settings):
+    client = FakeClaude([response(text_block(t)) for t in ("w1", "w2")])
     assistant = make_assistant(storage, settings, client)
     user = storage.get_profile(USER_ID)
     assert [assistant.respond(user, "web", q).text for q in ("a", "b")] == ["w1", "w2"]
-    email = [assistant.respond(user, "email", q).text for q in ("a", "b")]
-    assert email == [f"{DISCLAIMER_SHORT}\n\ne1", "e2"]
 
 
-# --- inbound email opt-out (CONTRACTS "Inbound email", PO F6) ------------------------
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "STOP",
-        "unsubscribe.",
-        "Stopall",
-        "opt out",
-        "OPTOUT!",
-        "Unsubscribe me",
-        "Please unsubscribe",
-        "please unsubscribe me from these",
-        "Stop emailing me",
-        "stop sending me these emails",
-        "Stop sending the emails",
-        "No more emails, thanks",
-        "opt me out",
-        "Remove me from your mailing list",
-        "remove me from this list please",
-        "Take me off the list",
-        "take me off your emails",
-        "Not interested, unsubscribe me",
-    ],
-)
-def test_email_opt_out_positives(text):
-    assert is_email_opt_out(text)
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "cancel",
-        "END",
-        "quit",
-        "revoke",
-        "remove me",
-        "take me off",
-        "leave me alone",
-        "no more texts",
-        "stop texting me",
-        "stop sending me news about TSLA",
-        "stop sending me these alerts about NVDA",
-        "how do I unsubscribe?",
-        "Unsubscribe me?",
-        "don't unsubscribe me",
-        "Please do not unsubscribe me",
-        "remove me from consideration",
-        "take me off guard with that CPI number",
-        "should I stop buying index funds",
-        "is it time to end my position in X",
-        "I read every issue and never want to opt out, but please unsubscribe my old work address later",
-    ],
-)
-def test_email_opt_out_negatives(text):
-    assert not is_email_opt_out(text)
-
-
-def test_sms_opt_out_list_is_unchanged_by_email_rules():
+def test_ambiguous_sms_words_still_opt_out():
+    # Too ambiguous for an email reply, but by SMS these are opt-outs (CONTRACTS SMS rules).
     for text in ("cancel", "remove me", "leave me alone", "END"):
-        assert classify_keyword(text) is Keyword.STOP and not is_email_opt_out(text)
+        assert classify_keyword(text) is Keyword.STOP or is_plain_language_opt_out(text)
