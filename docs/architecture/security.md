@@ -1,8 +1,9 @@
 # Security
 
-> Extracted verbatim from `docs/architecture.md` (v0.1.3, 2026-09-16) by the PO for dev agents. **Do not edit here.** Edit `docs/architecture.md`, then re-extract. Cross-service shapes live in `docs/CONTRACTS.md`, which wins on conflict.
+> Extracted verbatim from `docs/architecture.md` (v0.1.5, 2026-09-29) by the Architect for dev agents. **Do not edit here.** Edit `docs/architecture.md`, then re-extract. Cross-service shapes live in `docs/CONTRACTS.md`, which wins on conflict.
 
-- **RLS everywhere** (§9). Client-writable columns are narrowed by the profile guard trigger. New tables
+- **RLS everywhere** (§9). Brief content is readable only when viewable (CONTRACTS §brief-visibility), so the
+  O1 review gate can't be bypassed through the API. Client-writable columns are narrowed by the profile guard trigger. New tables
   default to service-role only.
 - **Service role only on servers:** Vercel server code (`server-only` import) and the Python workers.
   The browser gets the anon key and the user JWT only. The `/api/chat` proxy derives `user_id` from the

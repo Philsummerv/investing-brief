@@ -1,6 +1,6 @@
 # Tech Stack
 
-> Extracted verbatim from `docs/architecture.md` (v0.1.3, 2026-09-16) by the PO for dev agents. **Do not edit here.** Edit `docs/architecture.md`, then re-extract. Cross-service shapes live in `docs/CONTRACTS.md`, which wins on conflict.
+> Extracted verbatim from `docs/architecture.md` (v0.1.5, 2026-09-29) by the Architect for dev agents. **Do not edit here.** Edit `docs/architecture.md`, then re-extract. Cross-service shapes live in `docs/CONTRACTS.md`, which wins on conflict.
 
 Versions come from `apps/web/package.json`, `services/*/pyproject.toml`, Dockerfiles, CI, and the
 devcontainer. A caret or `>=` means the lockfile (web) or the resolver (Python) picks the exact version.

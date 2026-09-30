@@ -171,15 +171,27 @@ consult a licensed professional.
   and body `{ "user_id": "...", "message": "..." }` → `{ "reply": "...", "disclaimer": "..." }`.
 - **SMS opt-out / opt-in / help:** handled by the chat service before any LLM call. Since April 2025, FCC
   rules let people revoke consent by any reasonable means.
-  - **Opt-out keywords:** the whole message, trimmed, case-insensitive, trailing punctuation ignored, is one
-    of STOP, STOPALL, UNSUBSCRIBE, CANCEL, END, QUIT, REVOKE, OPT OUT, OPTOUT.
-  - **Plain-language opt-out:** also catch short messages (≤ 60 characters) matching patterns like
-    "stop texting/messaging me", "don't/do not text me", "remove me", "take me off", "no more texts",
-    "unsubscribe me", "leave me alone".
-  - Either kind sets `profiles.sms_opted_out = true`, inserts a `sms_opt_out` consent row, and sends one
-    confirmation message.
-  - START / UNSTOP / YES clears the opt-out and inserts an `sms_opt_in` consent row. HELP / INFO returns
-    the help text.
+  - **Normalization (SMS-002)** before any matching: Unicode NFKC; curly apostrophes (`‘ ’`) become `'`;
+    emoji, symbols, and double quotes (straight or curly) are dropped; whitespace is collapsed; surrounding
+    `. ! ? , ; : ' -` are stripped; matching is case-insensitive. "Opt out", "opt-out", and "optout" all
+    count as the single word OPTOUT. So `“STOP”`, `STOP 🛑`, and `Stop!!` all read as STOP.
+  - **Opt-out keywords:** after normalization, the message is ≤ 60 characters, contains at least one of
+    STOP, STOPALL, UNSUBSCRIBE, CANCEL, END, QUIT, REVOKE, OPTOUT, and every other word is filler (PLEASE,
+    PLS, PLZ, NOW, ALL, THANKS, THANK, YOU, I, SAID, JUST). Examples: "STOP", "STOP ALL", "please stop",
+    "I said stop", "unsubscribe please", "opt-out", "stop now thanks". Any other word ("don't stop",
+    "stop loss", "end of day") disqualifies it and the message goes to plain-language matching or chat.
+  - **Plain-language opt-out:** also catch short messages (≤ 60 characters after normalization) matching
+    "stop texting/txting/messaging/msging/contacting (me)", "stop sending (me) texts/messages/sms/these/
+    this/them", "don't/do not/never text/message/contact me", "remove me", "take me off", "no more
+    texts/messages", "unsubscribe me", "opt me out", "leave me alone". A negation right before the phrase
+    ("please don't remove me", "never stop texting me") cancels the match.
+  - Either kind sets `profiles.sms_opted_out = true` (when a profile matches), inserts a `sms_opt_out`
+    consent row, and sends one confirmation message.
+  - START / UNSTOP / YES (whole message after normalization) clears the opt-out and inserts an
+    `sms_opt_in` consent row. A bare YES counts only when the matching profile is currently opted out;
+    otherwise it is ordinary conversation. HELP / INFO returns the help text.
+  - If the opt-out or opt-in can't be saved after one retry, no confirmation is sent and the webhook
+    returns 500 so Twilio retries (SMS-003).
   - Keyword handling runs whether or not `SMS_ENABLED` is true. Conversational SMS replies run only when
     it is true.
   - **Inbound email (PRD D12 as overridden by O4): unambiguous phrases only.** The SMS keyword and
@@ -208,9 +220,15 @@ consult a licensed professional.
     no profile matches.
   - **Numbers with no account (SMS-001):** a STOP (or START) from a number that matches no profile is
     still recorded. The chat service (service role) inserts `sms_opt_out` (or `sms_opt_in`) with
-    `user_id = null`, `user_hash = null`, and `channel_address` = the `From` number (E.164). The database
-    allows a consent without `user_id` and without `user_hash` only for these two types, and only with a
-    `channel_address` (`consents_subject_check`).
+    `user_id = null`, `user_hash = null`, and `channel_address` = the `From` number (E.164). No profile is
+    updated. The database allows a consent without `user_id` and without `user_hash` only for these two
+    types, and only with a `channel_address`:
+    `consents_subject_check: user_hash is not null or (user_id is null and type in ('sms_opt_out','sms_opt_in') and channel_address is not null)`.
+    (`user_hash` is set by trigger whenever `user_id` is set, and kept when an account is deleted.) The
+    chat service's `check_consent_subject` applies the same rule before inserting.
+  - **A web `sms` consent always has a user:** the checkbox is only on signed-in pages, so every `sms`
+    row has `user_id` (and therefore `user_hash`) plus `channel_address`. Only keyword rows can be
+    user-less.
   - **A prior opt-out follows the number, not the account.** The SMS consent state of a number is its most
     recent `sms`, `sms_opt_in`, or `sms_opt_out` row, from any account or none. Use
     `public.sms_number_opted_out(phone)` (service role only). If the latest row is `sms_opt_out`, the
@@ -223,9 +241,12 @@ consult a licensed professional.
       (`phone_verified`).
     - Writers insert at most one SMS consent row for a number per transaction, so `created_at` ordering
       is unambiguous.
-  The research deliverer must skip SMS when `sms_opted_out`, when not `phone_verified`, or when
-  `sms_number_opted_out(phone_e164)` is true. It skips email when `email_unsubscribed` or
-  `email_suppressed_at` is set.
+  - **Deliverer skip rules.** SMS is checked in this order, and the first match is the skip reason:
+    `SMS_ENABLED` false (`sms: disabled (SMS_ENABLED=false)`), `sms_opted_out` (`sms: opted out`), no
+    `phone_e164` or not `phone_verified` (`sms: phone not verified`), then
+    `sms_number_opted_out(phone_e164)` true (`sms: number opted out`). The number check runs **only** when
+    SMS would otherwise be sent, so it costs no query while SMS is disabled. Email is skipped when
+    `email_unsubscribed` or `email_suppressed_at` is set. The same rules apply to delay notices.
 - **Dates:** brief date is the user's local calendar date in `profiles.timezone`.
 - **Quiet-ticker shortcut (cost control):** the ticker analyst skips the LLM and writes a template digest
   with `materiality: 0` when **all** of these hold: no news items, no filings, no dividend or earnings
@@ -233,6 +254,17 @@ consult a licensed professional.
   (or no quote). Splits are not collected in the MVP, so they are not part of the rule (C10); adding them
   later means adding `splits[]` to raw ticker data first. Securities with `type = 'mutual_fund'` always
   take the shortcut (PRD D9).
+  - **Collector failures are not "quiet" (QUIET-001).** "No news" and "no filings" only count when those
+    sources were actually collected. If a ticker meets the rule above but `raw_ticker_data.errors` has an
+    entry starting with `news:`, `filings:`, or `collect:` (for example `filings: CIK not found`,
+    `news: timeout`, or `collect: deadline`), the analyst skips the LLM and writes a **coverage
+    unavailable** [degraded digest](#degraded-digests) instead of the quiet template: model
+    `fallback:unavailable:deadline` when the errors include `collect: deadline`, otherwise
+    `fallback:unavailable:error`. The brief then lists it as "coverage unavailable today", never as quiet.
+  - A failure of only `quote:`, `earnings:`, or `dividends:` still allows the quiet shortcut (a missing
+    quote already counts as "no quote"; those errors stay recorded in `errors`).
+  - Mutual funds are exempt: they always get the quiet template, even with collector errors. (ETF and
+    fund filings with no CIK are not an error: the collector returns no filings.)
 - **Budget degradation:** once today's LLM spend reaches `LLM_DAILY_BUDGET_USD` (see
   [LLM usage](#llm-usage)), low-priority tickers get a [degraded digest](#degraded-digests) instead of an
   analyst call. Macro, compose, and review are never skipped.
@@ -245,6 +277,9 @@ get a normal analyst digest, the analyze stage still writes a valid `ticker_dige
 - `error`: research or structure call failed, was refused, or was invalid after the one structure retry.
 - `budget`: `LLM_DAILY_BUDGET_USD` reached.
 - `deadline`: not finished by the analyze deadline.
+- A ticker that looks quiet only because news, filings, or the whole symbol failed to collect also gets a
+  degraded digest (cause `error`, or `deadline` for `collect: deadline`); see the quiet-ticker rule in
+  [Cross-service conventions](#cross-service-conventions).
 
 Which shape is written depends on what was collected:
 
@@ -256,7 +291,7 @@ Which shape is written depends on what was collected:
 `ticker_digests.model` records the shape and cause: `fallback:limited:<cause>` or
 `fallback:unavailable:<cause>`, where cause is `error`, `budget`, or `deadline`. Consumers match on the
 `fallback:limited` / `fallback:unavailable` prefix and never parse headlines. Quiet-ticker template
-digests are not degraded digests.
+digests are not degraded digests (their `model` is null).
 
 Rendering (composer, archive, email; front-end-spec §11.4):
 - Limited coverage: the item may appear, with the line "Limited coverage today: this is a short summary of
@@ -520,3 +555,4 @@ See `.env.example` at the repo root.
 | 2026-09-16 | F2: delay-notice storage is the `delay_notices` table (claim-before-send, unique per user/day/channel, P1 default `reason='flagged'`) plus `briefs.delay_notice_sent_at`; email events also update `delay_notices` | Architect |
 | 2026-09-16 | F19: new §degraded-digests is the single definition of limited-coverage vs coverage-unavailable digests (Story 3.4 reconciliation; `ticker_digests.model` = `fallback:{limited,unavailable}:{error,budget,deadline}`); the budget and deadline text link to it. F22: deliver counts add `delay_notices_sent` / `delay_notices_failed`; analyze counts add `limited` / `unavailable`. | Architect |
 | 2026-09-16 | QA fixes: new §brief-visibility (RLS limits `briefs` reads to viewable rows; `brief_day_states()` returns day metadata without content). SMS-001: no-account STOP/START consents (`user_id` and `user_hash` null, `channel_address` required), prior opt-outs follow the number (`sms_number_opted_out`), and deliverer skip rules updated. | Architect |
+| 2026-09-29 | Aligned with the code in 338159c / 16a6eb3 / 95690ac. SMS-002: keyword normalization (NFKC, curly quotes, emoji dropped, "opt-out"), opt-out word + filler rule ("please stop", "STOP ALL"), extended plain-language list, bare-YES rule, SMS-003 no-confirm-on-failure. C14: `consents_subject_check` quoted; web `sms` consents always have a user. Quiet-ticker rule: news/filings/collect failures give a coverage-unavailable digest (QUIET-001; funds exempt); quiet digests have `model` null. Deliverer SMS skip order and reasons, including `sms: number opted out` (checked only when SMS would otherwise send). | Architect (Winston) |

@@ -1,6 +1,6 @@
 # Source Tree
 
-> Extracted verbatim from `docs/architecture.md` (v0.1.3, 2026-09-16) by the PO for dev agents. **Do not edit here.** Edit `docs/architecture.md`, then re-extract. Cross-service shapes live in `docs/CONTRACTS.md`, which wins on conflict.
+> Extracted verbatim from `docs/architecture.md` (v0.1.5, 2026-09-29) by the Architect for dev agents. **Do not edit here.** Edit `docs/architecture.md`, then re-extract. Cross-service shapes live in `docs/CONTRACTS.md`, which wins on conflict.
 
 ```text
 investing-brief/
@@ -8,6 +8,7 @@ investing-brief/
 ├── .github/workflows/ci.yml   paths-filtered web / research / chat jobs + e2e on main
 ├── apps/web/
 │   ├── e2e/                   Playwright specs (onboarding.spec.ts)
+│   │                          (route tests live next to the routes: api/{chat,unsubscribe}/route.test.ts)
 │   └── src/
 │       ├── app/               (auth)/login|signup, auth/confirm, onboarding/{holdings,questionnaire},
 │       │                      dashboard, briefs/[date], chat, settings, legal/*, unsubscribe,
@@ -15,7 +16,9 @@ investing-brief/
 │       │                      planned: r/[token], briefs/[date]/report, feedback/weekly, admin/*
 │       ├── components/        brief-view, disclaimer, holdings/*, questionnaire/*, ui
 │       ├── lib/               actions/*, supabase/{client,server,admin,proxy}, flags, constants,
-│       │                      delivery, csv, questionnaire, unsubscribe(+token), database.types.ts
+│       │                      delivery, csv, questionnaire, invites, unsubscribe(+token, -request,
+│       │                      -inspect), brief-state (day states, archive rows), sms-opt-out
+│       │                      (service-role number check), database.types.ts
 │       └── proxy.ts           session refresh (Next 16)
 ├── services/research/
 │   ├── research/
@@ -35,10 +38,15 @@ investing-brief/
 │   ├── tests/
 │   └── Dockerfile             uvicorn chat.app:app
 ├── supabase/migrations/       20260916000000_init.sql, 20260916010000_beta_ops.sql,
-│                              20260916020000_delay_notice.sql
+│                              20260916020000_delay_notice.sql, 20260916030000_qa_fixes.sql
+├── supabase/tests/rls.sql     pgTAP RLS test (briefs visibility, brief_day_states, function grants;
+│                              not yet in CI, Story 1.4)
+├── supabase/seed.sql          local seed
 ├── infra/                     deploy.sh (apis…alerts, kb), cloudbuild.yaml, .gcloudignore
 ├── scripts/seed_securities.py SEC + Finnhub symbol seed (idempotent)
 ├── docker-compose.yml         local chat + research (Supabase via CLI)
-├── docs/                      brief.md, prd.md, CONTRACTS.md, architecture.md, (front-end-spec.md)
+├── docs/                      brief.md, prd.md (+ prd/ shards), CONTRACTS.md, architecture.md
+│                              (+ architecture/ shards), front-end-spec.md, po-validation.md,
+│                              stories/, qa/{assessments,gates}/
 └── .env.example
 ```

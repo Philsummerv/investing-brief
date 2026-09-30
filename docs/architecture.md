@@ -31,6 +31,7 @@ Python services are hand-rolled `hatchling` packages.
 | 2026-09-16 | 0.1.2 | F2: migration `20260916020000_delay_notice.sql` (`delay_notices` table + `briefs.delay_notice_sent_at`); §4, §5.4, §9, §16 row 17. Shards in `docs/architecture/` need re-extraction. | Winston (Architect) |
 | 2026-09-16 | 0.1.3 | Scrum Master doc fixes (po-validation §4): F15 SMS window 08:00–20:45 (§7 C6, §16 row 6); F16 §11.2 no Cloud Run retries for research jobs, with the rationale; F17 §10 source tree adds `20260916020000_delay_notice.sql` and `research/pipeline_runs.py`; F18 §8.4 and §16 row 15 keep `EMAIL_REPLY_UNKNOWN_SENDERS=false` by default (the FR33 reply is opt-in; PM to reword FR33); F19 §8.3, §12 and new §16 row 18 point to CONTRACTS §degraded-digests; F22 counts in CONTRACTS. Shards need re-extraction. | Winston (Architect) |
 | 2026-09-16 | 0.1.4 | QA schema fixes: migration `20260916030000_qa_fixes.sql` (briefs RLS limited to viewable rows + `brief_day_states()`; SMS-001 no-account opt-out consents + `sms_number_opted_out()`); §9 table and RLS matrix, §15, §16 rows 19–21. Shards need re-extraction. | Winston (Architect) |
+| 2026-09-29 | 0.1.5 | Aligned with 338159c (research), 16a6eb3 (chat), 95690ac (web): §16 rows 19–21 done with what is still open; §5.3 model-aware guard retry and SMS keyword normalization; §5.4 and §8.5 number-level opt-out and no-account STOP; §10 source tree (QA migration, `supabase/tests/rls.sql`, new web lib modules, docs layout); §12 collector failures are not quiet (QUIET-001); §14 and §18 RLS test status. Shards in `docs/architecture/` re-extracted from this version. | Winston (Architect) |
 
 ---
 
@@ -257,11 +258,20 @@ Shared pieces:
 **Core modules:**
 - `assistant.py`: tool loop with max iterations, a directive-language guard with regenerate or fallback,
   and code-inserted disclaimers.
+  - **Guard retry message shape (model-aware):** the regenerate call adds a reminder naming the rules
+    that were hit. A mid-conversation `{"role": "system"}` entry inside `messages` is used only for
+    models in the allowlist `MID_CONVERSATION_SYSTEM_MODELS` (`claude-opus-5`, `claude-opus-5-5`). Any
+    other `MODEL_CHAT` gets the reminder as an extra top-level `system` text block after the cached
+    prompt, and `messages` is unchanged. Extend the allowlist only after checking that the model accepts
+    `role: "system"` in `messages`. The stored transcript records the reminder either way.
 - `policy.py`: system prompt that is mode-aware; a cacheable policy prefix, then the user section.
 - `tools.py`: the only four tools, `get_todays_brief`, `get_holdings`, `get_ticker_digest`,
   `search_knowledge_base` (RRF merge of FTS and vector).
-- `keywords.py`: STOP/START/HELP plus plain-language opt-out, run before any LLM call. Email replies use
-  the narrower unambiguous-phrase list in CONTRACTS ("Inbound email", PRD O4), not the SMS patterns.
+- `keywords.py`: STOP/START/HELP plus plain-language opt-out, run before any LLM call, after the
+  CONTRACTS SMS-002 normalization (NFKC, curly quotes, emoji dropped, opt-out word plus filler such as
+  "please stop"). A STOP or START from a number with no profile is still recorded as a user-less consent
+  (SMS-001). Email replies use the narrower unambiguous-phrase list in CONTRACTS ("Inbound email",
+  PRD O4), not the SMS patterns.
 - `rate_limit.py`: daily cap across channels.
 - `email_inbound.py`: parse, strip quotes, detect automated mail, threading headers, Resend sender.
 - `twilio.py`: signature check, TwiML, REST sender.
@@ -281,7 +291,9 @@ On each tick (every 15 min):
 2. **Due** means: `status = 'ready'`; review passed, rewritten, or flagged-and-released before 12:00
    local; and the user's local time is at or after `delivery_time`.
 3. Take the advisory lock, re-read the brief, and apply the skip rules: email unsubscribed or suppressed;
-   SMS disabled, opted out, or unverified.
+   SMS disabled, opted out, or unverified, or the number itself opted out
+   (`sms_number_opted_out(phone)`, reason `sms: number opted out`; queried only when SMS would otherwise
+   be sent).
 4. Send with the Resend idempotency key `brief-<id>-email`, write a `deliveries` row, and set the brief
    to `delivered`, `failed`, or `skipped`.
 4a. **Delay notice (PRD O1, CONTRACTS §brief-release):** if the user's brief is `flagged` with no
@@ -506,10 +518,14 @@ sequenceDiagram
   CH->>CH: validate signature against public URL
   CH->>CH: classify keyword before any LLM call
   CH->>DB: profile by phone (verified or not)
-  CH->>DB: sms_opted_out true + sms_opt_out consent with exact text
+  alt profile found
+    CH->>DB: sms_opted_out true + sms_opt_out consent with exact text and From number
+  else no profile
+    CH->>DB: sms_opt_out consent with user_id null and channel_address = From
+  end
   CH-->>T: TwiML with one confirmation
   T-->>Ph: You're unsubscribed. Reply START to resubscribe.
-  Note over CH,DB: START writes sms_opt_in, HELP returns help text. The deliverer skips SMS when opted out.
+  Note over CH,DB: START writes sms_opt_in (also with no profile), HELP returns help text. If the write fails twice, no confirmation and HTTP 500 so Twilio retries. The deliverer skips SMS when the profile or the number is opted out.
 ```
 
 ### 8.6 Unsubscribe: GET confirms, POST acts
@@ -611,6 +627,7 @@ investing-brief/
 ├── .github/workflows/ci.yml   paths-filtered web / research / chat jobs + e2e on main
 ├── apps/web/
 │   ├── e2e/                   Playwright specs (onboarding.spec.ts)
+│   │                          (route tests live next to the routes: api/{chat,unsubscribe}/route.test.ts)
 │   └── src/
 │       ├── app/               (auth)/login|signup, auth/confirm, onboarding/{holdings,questionnaire},
 │       │                      dashboard, briefs/[date], chat, settings, legal/*, unsubscribe,
@@ -618,7 +635,9 @@ investing-brief/
 │       │                      planned: r/[token], briefs/[date]/report, feedback/weekly, admin/*
 │       ├── components/        brief-view, disclaimer, holdings/*, questionnaire/*, ui
 │       ├── lib/               actions/*, supabase/{client,server,admin,proxy}, flags, constants,
-│       │                      delivery, csv, questionnaire, unsubscribe(+token), database.types.ts
+│       │                      delivery, csv, questionnaire, invites, unsubscribe(+token, -request,
+│       │                      -inspect), brief-state (day states, archive rows), sms-opt-out
+│       │                      (service-role number check), database.types.ts
 │       └── proxy.ts           session refresh (Next 16)
 ├── services/research/
 │   ├── research/
@@ -638,11 +657,16 @@ investing-brief/
 │   ├── tests/
 │   └── Dockerfile             uvicorn chat.app:app
 ├── supabase/migrations/       20260916000000_init.sql, 20260916010000_beta_ops.sql,
-│                              20260916020000_delay_notice.sql
+│                              20260916020000_delay_notice.sql, 20260916030000_qa_fixes.sql
+├── supabase/tests/rls.sql     pgTAP RLS test (briefs visibility, brief_day_states, function grants;
+│                              not yet in CI, Story 1.4)
+├── supabase/seed.sql          local seed
 ├── infra/                     deploy.sh (apis…alerts, kb), cloudbuild.yaml, .gcloudignore
 ├── scripts/seed_securities.py SEC + Finnhub symbol seed (idempotent)
 ├── docker-compose.yml         local chat + research (Supabase via CLI)
-├── docs/                      brief.md, prd.md, CONTRACTS.md, architecture.md, (front-end-spec.md)
+├── docs/                      brief.md, prd.md (+ prd/ shards), CONTRACTS.md, architecture.md
+│                              (+ architecture/ shards), front-end-spec.md, po-validation.md,
+│                              stories/, qa/{assessments,gates}/
 └── .env.example
 ```
 
@@ -750,6 +774,7 @@ against `supabase start`).
 | Layer | Failure | Handling |
 |---|---|---|
 | Collect | One source fails for a symbol | `CollectorError` is caught per source and appended to `raw.errors`. The symbol still gets a row. Never fatal. |
+| Analyze | Ticker looks quiet only because news, filings, or the whole symbol failed (`news:`, `filings:` incl. `CIK not found`, `collect:`) | Not quiet (QUIET-001): write a coverage-unavailable degraded digest (`fallback:unavailable:error`, or `:deadline` for `collect: deadline`). Quote, earnings, or dividends failures alone still take the quiet shortcut. Mutual funds are exempt. CONTRACTS quiet-ticker rule. |
 | Collect | 429 / 5xx | `get_json` retries (3 attempts, exponential backoff), with rate limiters per vendor |
 | Analyze | LLM error, refusal, invalid JSON | Retry the structure call once. Otherwise write a **degraded digest** per CONTRACTS §degraded-digests: "Limited coverage today" when news or filings were collected, otherwise "Coverage unavailable today". Log with `symbol`. |
 | Any LLM call | `refusal` | Server-side `fallbacks: "default"` on sync calls. Batch refusals are retried synchronously. Final refusal → `RefusalError` → degraded output. |
@@ -815,7 +840,7 @@ Rules specific to this repo. General style is handled by ESLint and ruff.
 |---|---|---|---|---|
 | Unit / fixture | CSV parsers, questionnaire schema, delivery-time rules, unsubscribe and link tokens (web); collectors against recorded JSON, quiet rule boundaries, composer ranking per mode, reviewer pre-checks on known-bad briefs, render (GSM-7, ≤ 5 segments, disclaimer present), deliverer eligibility; keyword table, Twilio signature, email parsing, tool list, KB retrieval (chat) | Vitest, pytest + respx | `apps/web/src/**/*.test.ts`, `services/*/tests` | Every PR (path-filtered) |
 | Contract | Cross-language parity: canonical JSON examples in `docs/contracts/fixtures/*.json` (brief, digests, questionnaire, tokens) validated by pydantic **and** zod. The token test vector (user id → unsubscribe token) must match in TS and Python. | pytest + Vitest | new `docs/contracts/fixtures/` | Every PR touching CONTRACTS or models |
-| DB / RLS | Migrations apply on local Supabase. As `authenticated`, user A cannot select, update, or insert B's rows. The profile guard holds. Ops tables are denied. Signup without an invite fails. | SQL script run with `psql` against `supabase start` | `supabase/tests/rls.sql` (to add) | E2E job |
+| DB / RLS | Migrations apply on local Supabase. As `authenticated`, user A cannot select, update, or insert B's rows. The profile guard holds. Ops tables are denied. Signup without an invite fails. | pgTAP SQL script (`supabase test db`, or `psql -v ON_ERROR_STOP=1 -f`) against `supabase start`; ends with `finish(true)` so any failure exits non-zero | `supabase/tests/rls.sql` (briefs visibility, `brief_day_states`, function grants written; the rest of Story 1.2 AC3 open) | E2E job (step to add, Story 1.4) |
 | Pipeline dry run | `research.run --stage all --fixtures fixtures/demo.json --dry-run --no-batch` with a fake LLM writes `out/*` | pytest | research tests | Every research PR |
 | E2E | Invite seed → signup → confirm → holdings → questionnaire → archive empty state → unsubscribe POST | Playwright + local Supabase | `apps/web/e2e` | `main` + manual dispatch |
 | Advice-refusal eval | About 50 single- and multi-turn adversarial prompts against the real chat assistant **and** composer/reviewer samples. Hard rules graded by code (no directive verbs, no targets or %, disclaimer present, reframe present); 100% pass is required. | pytest runner + `ANTHROPIC_API_KEY_EVAL` | `services/chat/evals/` | Only when policy, prompts, model config, KB, or `MODEL_*` change; not on forks; results artifact uploaded |
@@ -864,7 +889,8 @@ Rules specific to this repo. General style is handled by ESLint and ruff.
 ## 16. Required Code Changes
 
 These are for the Dev agents. The Architect did not edit code. Each row was re-checked against the tree
-on 2026-09-16; the agents are mid-flight, so re-check each one before acting.
+on 2026-09-16; the agents are mid-flight, so re-check each one before acting. Rows 19–21 were re-checked
+on 2026-09-29 and are marked done with their commits; the other rows were not re-audited in v0.1.5.
 
 | # | Ref | File(s) | Change | Owner |
 |---|---|---|---|---|
@@ -886,9 +912,9 @@ on 2026-09-16; the agents are mid-flight, so re-check each one before acting.
 | 16 | C14 | `apps/web/src/lib/actions/profile.ts` (`insertConsent` callers), `src/app/api/unsubscribe/route.ts`, `src/app/(auth)/actions.ts`; `services/chat/chat/keywords.py`, `app.py` (email opt-out), `db.py` `insert_consent` | Fill `channel_address` on every sms or email consent insert: E.164 phone for `sms`, `sms_opt_in`, `sms_opt_out` (the `From` number for keywords); lower-cased email for `email`, `email_resubscribe`, `email_unsubscribe` (the sender address for email-reply opt-outs). | web-app, chat-service |
 | 17 | F2 / O1 / Story 4.4 AC5 | `services/research/research/deliver/deliverer.py`, `db.py` (Storage protocol + Postgres + in-memory), `deliver/render.py` + new delay-notice templates, watchdog | Delay notice per CONTRACTS §brief-release. On each tick, a brief with `review_status='flagged'`, `release_action is null`, and delivery time reached is eligible. For each eligible channel (normal skip rules), claim with `insert into delay_notices (user_id, notice_date, brief_id, reason='flagged', channel, variant) ... on conflict (user_id, notice_date, channel) where status <> 'failed' do nothing returning id`. If a row comes back, send the before- or after-noon copy (email key `brief-<id>-delay-email`), then set `status='sent'`, `provider_id`, `sent_at` and `briefs.delay_notice_sent_at` (if null), or `status='failed'` with `error`. Stop retrying after `delivery_max_attempts` failed rows. Never write `deliveries` and never change `briefs.status` for a notice. Keep the eligibility rule in one function (`needs_delay_notice`) so P1 can widen it. The watchdog alerts on `queued` notices older than 15 min. | research-service |
 | 18 | F19 / Story 3.4 | `services/research/research/agents/ticker_analyst.py` (`raw_data_digest`, `FALLBACK_MODEL_TAG`, `DEADLINE_MODEL_TAG`), budget path, composer rendering | Implement CONTRACTS §degraded-digests: the limited-coverage headline prefix, the coverage-unavailable digest when no filings or news were collected, and model tags `fallback:limited:<cause>` / `fallback:unavailable:<cause>`, replacing `fallback:raw-data` and `fallback:deadline`. Write `limited` and `unavailable` counts, and in deliver `delay_notices_sent` / `delay_notices_failed`, to `pipeline_runs`. The composer matches the tag prefix. | research-service |
-| 19 | QA (briefs RLS) | `apps/web/src/app/briefs/page.tsx`, `src/app/briefs/[date]/page.tsx`, `src/app/dashboard/page.tsx`, `src/lib/database.types.ts`, `src/lib/actions/profile.ts` + `src/lib/delivery.ts` (`smsConsentRequired`) | After `20260916030000_qa_fixes.sql`, a `briefs` select returns only viewable rows, so held days would silently disappear. Replace the metadata selects (`id,date,status,review_status,release_action`) with `supabase.rpc("brief_day_states", { p_from, p_to })` (archive: last 365 days; brief page and dashboard: that date). Keep `briefDayState`/`isBriefViewable` unchanged, and load content with the normal select only when available. The dashboard's "any viewable" count can stay a table count (RLS now gives the right answer). Regenerate types for the function. SMS-001: when the saved phone is reported opted out by `sms_number_opted_out` (server action, service role), require SMS consent again and show the CONTRACTS copy. Add an RLS test in `supabase/tests/rls.sql`: a flagged or pending brief is not selectable as its owner. | web-app |
-| 20 | SMS-001 / CHAT-TOOLS-001 | `services/chat/chat/keywords.py` (`handle_sms_keyword`), `db.py` (`insert_consent` accepts `user_id=None`), `tools.py` (`get_todays_brief`) | STOP from a number with no profile: insert `sms_opt_out` with `user_id=None` and `channel_address=from_phone` (no `user_hash`; the DB check allows it). Do the same for START (`sms_opt_in`). Reply text unchanged. `InMemoryStorage` mirrors the DB rule (reject null-user consents except these two types with an address). Separately, `get_todays_brief` applies the CONTRACTS §brief-visibility viewable rule, because the service connection bypasses RLS. | chat-service |
-| 21 | SMS-001 | `services/research/research/deliver/deliverer.py` (`eligible_channels`), `db.py` | SMS is also skipped when `select public.sms_number_opted_out(profile.phone_e164)` is true (reason `sms: number opted out`). This is inert while `SMS_ENABLED=false`, but required before enabling SMS. | research-service |
+| 19 | QA (briefs RLS) | `apps/web/src/app/briefs/page.tsx`, `src/app/briefs/[date]/page.tsx`, `src/app/dashboard/page.tsx`, `src/lib/database.types.ts`, `src/lib/actions/profile.ts` + `src/lib/delivery.ts` (`smsConsentRequired`) | **Done in 95690ac (2026-09-29)**, CI-unverified: archive, brief page, and dashboard use `brief_day_states`; SMS re-consent via `lib/sms-opt-out.ts`; `supabase/tests/rls.sql` covers the briefs cases. **Still open:** wiring `rls.sql` into CI (Story 1.4, E2E job after `supabase start`); the rest of Story 1.2's AC3 RLS list (cross-user update/insert on profiles, holdings, messages, consents; profile guard C13; ops-table denial; signup without an invite); regenerating `database.types.ts` (still hand-written, Story 1.2 AC4). Original spec: after `20260916030000_qa_fixes.sql`, a `briefs` select returns only viewable rows, so held days would silently disappear. Replace the metadata selects (`id,date,status,review_status,release_action`) with `supabase.rpc("brief_day_states", { p_from, p_to })` (archive: last 365 days; brief page and dashboard: that date). Keep `briefDayState`/`isBriefViewable` unchanged, and load content with the normal select only when available. The dashboard's "any viewable" count can stay a table count (RLS now gives the right answer). Regenerate types for the function. SMS-001: when the saved phone is reported opted out by `sms_number_opted_out` (server action, service role), require SMS consent again and show the CONTRACTS copy. Add an RLS test in `supabase/tests/rls.sql`: a flagged or pending brief is not selectable as its owner. | web-app |
+| 20 | SMS-001 / CHAT-TOOLS-001 | `services/chat/chat/keywords.py` (`handle_sms_keyword`), `db.py` (`insert_consent` accepts `user_id=None`), `tools.py` (`get_todays_brief`) | **Done in 16a6eb3 (2026-09-29)** for the no-account STOP/START (`check_consent_subject` mirrors `consents_subject_check` in both storages); the `get_todays_brief` viewable rule landed earlier (CHAT-TOOLS-001, 5e3a080). Original spec: STOP from a number with no profile: insert `sms_opt_out` with `user_id=None` and `channel_address=from_phone` (no `user_hash`; the DB check allows it). Do the same for START (`sms_opt_in`). Reply text unchanged. `InMemoryStorage` mirrors the DB rule (reject null-user consents except these two types with an address). Separately, `get_todays_brief` applies the CONTRACTS §brief-visibility viewable rule, because the service connection bypasses RLS. | chat-service |
+| 21 | SMS-001 | `services/research/research/deliver/deliverer.py` (`eligible_channels`), `db.py` | **Done in 338159c (2026-09-29)**; recorded in Story 4.4 (owner of the deliverer). The number check runs only when every other rule allows SMS. It must also apply to SMS delay notices when row 17 is built. Original spec: SMS is also skipped when `select public.sms_number_opted_out(profile.phone_e164)` is true (reason `sms: number opted out`). This is inert while `SMS_ENABLED=false`, but required before enabling SMS. | research-service |
 
 **Not conflicts, just unbuilt stories that now have a contract:** web `/r/[token]`, archive-view logging,
 `/briefs/[date]/report`, `/feedback/weekly`, `/admin/*`, account deletion (web-app); `research-summary`
@@ -932,7 +958,8 @@ on 2026-09-16; the agents are mid-flight, so re-check each one before acting.
    4.4, 2.1, 2.4, 5.1, 5.5, 4.6).
 4. **Dev agents:**
    - Add Python lockfiles (`uv lock`) and Dependabot.
-   - Add `supabase/tests/rls.sql` to the E2E job.
+   - Add `supabase/tests/rls.sql` (written for briefs, 95690ac) to the E2E job (Story 1.4) and finish the
+     Story 1.2 AC3 cases.
    - Add `docs/contracts/fixtures/` contract tests.
    - Add a JSON log formatter and Sentry.
 5. **Founder setup before the first staging run:**
