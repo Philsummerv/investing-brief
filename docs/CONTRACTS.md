@@ -18,10 +18,10 @@ Where each disclaimer goes (PRD D13, C9):
 
 | Surface | Disclaimer inserted by code |
 |---|---|
-| Brief email (HTML + text) | `DISCLAIMER_LONG` in the footer (plus postal address and unsubscribe link) |
+| Brief email (HTML + text) | `DISCLAIMER_LONG` in the footer (plus postal address and unsubscribe link). Since PRD F8 the email is a no-reply teaser (see [Brief email](#brief-email)); the same footer applies. |
 | Brief SMS | **SMS footer only.** Body is `to_gsm7(sms_text + "\n" + brief_url + "\n" + SMS_FOOTER)`. No `DISCLAIMER_SMS`: the footer already says "not advice", and the brief stays at ≤ 5 GSM-7 segments. |
 | Chat reply, SMS | `DISCLAIMER_SMS` on the first SMS reply of the user's local day; SMS footer rules per the chat service |
-| Chat reply, email | `DISCLAIMER_SHORT` on the first email reply of the day; `DISCLAIMER_LONG` in every reply footer |
+| ~~Chat reply, email~~ | **Removed by PRD F8 (2026-09-30):** there is no email chat. (Was: `DISCLAIMER_SHORT` on the first email reply of the day; `DISCLAIMER_LONG` in every reply footer.) |
 | Web chat / brief archive | `DISCLAIMER_SHORT` shown permanently in the UI |
 
 ### SMS encoding (GSM-7)
@@ -87,9 +87,22 @@ SMS as "coming soon" and doesn't let users pick it, and the deliverer skips SMS.
   "filings": [ { "form": "8-K", "filed_at": "YYYY-MM-DD", "description": "", "url": "" } ],
   "earnings": { "date": "YYYY-MM-DD", "eps_estimate": 0, "time": "bmo|amc|unknown" } | null,
   "dividends": [ { "ex_date": "YYYY-MM-DD", "amount": 0 } ],
+  // PRD v0.5 (F9, FR12). All three are optional; older rows without them stay valid.
+  "industry": { "sic_code": "3674", "sic_description": "Semiconductors & Related Devices" } | null,   // SEC EDGAR submissions; null for most ETFs/funds
+  "fundamentals": {                                      // key figures from the MarketDataProvider; every number nullable
+    "pe_ratio": 0, "eps_ttm": 0, "revenue_ttm": 0, "market_cap": 0, "currency": "USD",
+    "as_of": "YYYY-MM-DD", "source": "finnhub", "url": ""
+  } | null,
+  "commentary": [                                        // provider-supplied third-party commentary, e.g. analyst rating changes
+    { "kind": "analyst_rating|commentary", "headline": "", "summary": "", "source": "", "url": "", "published_at": "ISO8601" }
+  ],
   "errors": [ "news: timeout" ]                          // partial failures are recorded, not fatal
 }
 ```
+
+Error prefixes for the v0.5 fields are `industry:`, `fundamentals:`, and `commentary:`. Like `quote:`, they never block
+the quiet-ticker shortcut. Industries use free SEC SIC codes only, never licensed GICS. "Gamma" and other options
+measures are not collected (options are out of the MVP, PRD E7 item 15).
 
 ## Ticker digest (`ticker_digests.digest`) {#ticker-digest}
 
@@ -97,13 +110,41 @@ SMS as "coming soon" and doesn't let users pick it, and the deliverer skips SMS.
 {
   "symbol": "AAPL",
   "headline": "One-line summary of what changed",
-  "materiality": 0-5,          // 0 nothing notable, 5 thesis-level event (merger, guidance cut, fraud)
+  "materiality": 0-5,          // v0.5: = the highest `importance` across all four sections (0 when all are empty).
+                               // Degraded digests keep their own rule (#degraded-digests).
   "price_context": "Up 2.1% pre-market after ...",
-  "developments": [
+  "developments": [            // DEPRECATED (v0.5): filled by code from `sections` for older readers
+                               // (headline -> title, summary -> what_happened), highest importance first.
+                               // Removed once Stories 3.10 and 4.11 have landed. New code reads `sections`.
     { "title": "", "what_happened": "", "why_it_matters": "", "category": "earnings|filing|news|analyst|dividend|macro|other", "source_ids": [0] }
   ],
   "upcoming": [ { "date": "YYYY-MM-DD", "event": "Q3 earnings after close" } ],
-  "sources": [ { "id": 0, "title": "", "url": "", "publisher": "" } ]
+  "sources": [ { "id": 0, "title": "", "url": "", "publisher": "" } ],
+
+  // PRD v0.5 (F9, FR42-FR43). Always these four keys, always rendered in this order:
+  // company, sector, macro, commentary. An empty list renders as "Nothing new".
+  "sections": {
+    "company":    [ SectionItem ],   // company-specific news: releases, CEO statements, contracts, deals, M&A, filings
+    "sector":     [ SectionItem ],   // industry-wide news for the ticker's SIC industry
+    "macro":      [ SectionItem ],   // economy / Fed / government policy; `link_to_company` required
+    "commentary": [ SectionItem ]    // third-party commentary and analyst rating changes; `attribution` required.
+                                     // Stored for every ticker; shown per the commentary gate (#four-sections).
+  },
+  "industry": { "sic_code": "3674", "sic_description": "" } | null,   // copied by code from raw data
+  "fundamentals": { ... } | null                                       // copied by code from raw data (#raw-ticker-data); never model-written
+}
+
+// SectionItem
+{
+  "headline": "",               // one neutral line
+  "summary": "",                // 1-3 sentences, factual; summarized, never republished (NFR7)
+  "why_it_matters": "",         // optional; relevance to a long-term holder, never an action or a price call
+  "importance": 1-5 | null,     // integer, LLM-assigned (rubric in #four-sections). null only in degraded digests (PRD D21)
+  "category": "earnings|filing|news|analyst|dividend|macro|policy|sector|other",
+  "link_to_company": "",        // required (non-empty) in `macro`; recommended in `sector`; "" elsewhere
+  "attribution": "",            // required (non-empty) in `commentary`: the named source, e.g. "Yahoo Finance"; "" elsewhere
+  "published_at": "ISO8601" | null,
+  "source_ids": [0]             // >= 1; ids in this digest's `sources` (same convention as developments)
 }
 ```
 
@@ -128,16 +169,96 @@ SMS as "coming soon" and doesn't let users pick it, and the deliverer skips SMS.
   "intro": "1-2 sentences. format_only: general educational context for today's news. goal_aware: may relate it to the user's stated goals",
   "market": { "summary": "", "source_urls": [""] },
   "items": [
+    // DEPRECATED (v0.5): kept, derived by code from `holdings`, until Story 4.11 ships the new renderer and archive.
     // format_only: ordered by materiality desc, then symbol; relevance_to_goals is always "".
     // goal_aware: ordered by materiality x position weight; relevance_to_goals may be filled.
     { "symbol": "AAPL", "headline": "", "body": "", "relevance_to_goals": "", "materiality": 0-5, "source_urls": [""] }
   ],
-  "quiet_holdings": ["MSFT", "VTI"],          // no material news today
+  "quiet_holdings": ["MSFT", "VTI"],          // no material news today (DEPRECATED v0.5: derived from `holdings`)
   "upcoming": [ { "date": "", "symbol": "", "event": "" } ],
   "learning_note": { "term": "", "explanation": "" } | null,
-  "sms_text": "<= 600 chars. Body only: no link, footer, or disclaimer (code appends brief URL + SMS footer)"
+  "sms_text": "<= 600 chars. Body only: no link, footer, or disclaimer (code appends brief URL + SMS footer)",
+
+  // PRD v0.5 (F8, F9)
+  "email_teaser": "2-4 sentences, <= 400 chars. Which holdings have something new, holdings first. No link, no disclaimer (FR19, FR45)",
+  "holdings": [
+    // Same order rule as `items` (FR18): format_only by materiality desc, then symbol; goal_aware by materiality x weight.
+    // Quiet and coverage-unavailable holdings come last.
+    {
+      "symbol": "AAPL",
+      "materiality": 0-5,                    // highest importance among the items this user can see (commentary counts only if visible)
+      "coverage": "full|quiet|limited|unavailable",   // quiet = FR14 template; limited/unavailable per #degraded-digests
+      "fundamentals": { ... } | null,        // copied from the digest; rendered as the "Key figures" line in Company
+      "sections": {
+        // Same four keys and order as the digest. Items sorted by importance desc (null last), then published_at desc.
+        // `commentary` is omitted entirely for users who may not see it (#four-sections, PRD D20).
+        "company":    [ BriefSectionItem ],
+        "sector":     [ BriefSectionItem ],
+        "macro":      [ BriefSectionItem ],
+        "commentary": [ BriefSectionItem ]
+      }
+    }
+  ]
 }
+
+// BriefSectionItem: a SectionItem as the composer wrote it for this user. The composer may shorten or
+// re-word headline/summary for length and tone, but copies importance, category, link_to_company,
+// attribution, and sources unchanged from the digest, and never moves an item between sections.
+{ "headline": "", "summary": "", "importance": 1-5 | null, "category": "", "link_to_company": "", "attribution": "", "source_urls": [""] }
 ```
+
+## Four-section research and importance ratings {#four-sections}
+
+PRD F9, FR42–FR44 (2026-09-30).
+
+- **Fixed order, everywhere** (digest, brief, web page, chat tool output): `company` → `sector` → `macro` →
+  `commentary`. Display names: "Company", "Sector & industry", "Macro & policy", "Market commentary".
+- **Empty section:** an empty list renders as **"Nothing new"**. A quiet digest (FR14) has four empty lists.
+  A coverage-unavailable digest renders the existing "coverage unavailable" line, not four "Nothing new"
+  sections (a failure must never look like a quiet day).
+- **Importance rubric** (`importance`, integer 1–5, assigned by the LLM). It measures how significant the
+  news is **to the company**. It is never a likely price direction, a price impact, or a call to act.
+  - 5 = major: merger or acquisition, CEO change, earnings report, major lawsuit or regulatory action.
+  - 4 = significant: large contract, guidance change, major product launch.
+  - 3 = notable: new product, mid-size deal.
+  - 2 = minor.
+  - 1 = routine mention or filing.
+  
+  Display: the text "Importance n/5" in one neutral style for every value (no green/red, arrows, or icons).
+  Degraded (code-built) items have `importance: null` and display "Importance: not rated" (PRD D21).
+- **Macro & policy:** each item has a non-empty `link_to_company` stating why it relates to this company.
+  It may say what happened and why it is related; it never predicts the effect on the stock.
+- **Market commentary:** each item has a non-empty `attribution` (the named source) and ≥ 1 source. It is a
+  summary with a link, never republished, never endorsed or restated as our view. Social-media posts are
+  not collected in the MVP (PRD E7 item 22).
+- **Commentary gate:** `COMMENTARY_SECTION_ENABLED` (server env, default `false`; see
+  [Beta access](#beta-access)). While false, the composer includes `commentary` only for users whose email
+  is in `ADMIN_EMAILS`; for everyone else the key is omitted from `holdings[].sections` and the page hides
+  the section (PRD D20). The reviewer fails any brief that carries commentary for a user who may not see it
+  (deterministic). The chat tool `get_ticker_digest` applies the same rule. Turning it on needs the signed
+  counsel item (PRD Story 6.4 AC5) and a change-log entry here.
+- **Shared items:** macro and policy items (macro stage) and sector items (collected once per SIC industry per
+  day) are shared inputs. They appear in a ticker's digest only when the analyst attaches them with a stated
+  link, rated for that ticker.
+- **Key figures** (`fundamentals`) are copied by code from raw data; the model never writes numbers into
+  them. They have no importance rating.
+- **Holding materiality:** `materiality` = the highest `importance` in the sections the reader can see; 0
+  when there are none.
+
+## Brief email (no-reply teaser) {#brief-email}
+
+PRD F8, FR45 (2026-09-30). Every brief email (daily, week-ahead, and the delay notice):
+- is sent **from `EMAIL_FROM`, a no-reply address** (for example `Investing Brief <no-reply@<sending domain>>`),
+  with **no `Reply-To` header**;
+- carries both unsubscribe headers (see [Cross-service conventions](#cross-service-conventions)) and the
+  normal footer (`DISCLAIMER_LONG`, postal address, unsubscribe link, "Report an issue"), plus the line
+  "This mailbox isn't monitored. To stop these emails, use the unsubscribe link.";
+- daily brief body: title → `email_teaser` → holdings with something new (symbol + that holding's top
+  headline, at most 5, derived by code from `holdings`) → "Read your full brief" (signed `/r/` link,
+  `k = "brief"`, to the brief URL) → "Ask a question in chat" (signed `/r/` link to `${APP_BASE_URL}/chat`)
+  → footer. The full four-section brief is only on the web brief page.
+
+There is no inbound email processing. Nothing reads mail sent to the no-reply address.
 
 ## Advice policy (reviewer + chat)
 
@@ -194,23 +315,29 @@ consult a licensed professional.
     returns 500 so Twilio retries (SMS-003).
   - Keyword handling runs whether or not `SMS_ENABLED` is true. Conversational SMS replies run only when
     it is true.
-  - **Inbound email (PRD D12 as overridden by O4): unambiguous phrases only.** The SMS keyword and
-    plain-language lists above do **not** apply to email as-is (words like "cancel", "end", "remove me", or
-    "leave me alone" are too ambiguous in a reply to a brief). An email reply unsubscribes only when its
-    stripped body (quoted history and signature removed, trimmed, case-insensitive, trailing punctuation
-    ignored) is ≤ 60 characters, contains no `?`, is not negated ("don't unsubscribe me"), and either:
-    - is exactly one of `STOP`, `UNSUBSCRIBE`, `STOPALL`, `OPT OUT`, `OPTOUT`; or
-    - matches an explicit email opt-out phrase: "unsubscribe me", "please unsubscribe", "stop emailing me",
-      "stop sending (me) (these|this|the) emails", "no more emails", "opt me out", "remove me from
-      (this|the|your) (list|mailing list|emails)", "take me off (this|the|your) (list|mailing list|emails)".
-
-    It then has the same effect as `POST /api/unsubscribe` (sets `email_unsubscribed`, inserts
-    `email_unsubscribe` with `channel_address` = sender) and gets exactly one confirmation reply:
-    "You're unsubscribed from the Investing Brief daily email. Changed your mind? Turn emails back on:
-    ${APP_BASE_URL}/settings#email". The link needs a login and re-consent (it never resubscribes on GET).
-    Everything else, including "how do I unsubscribe?", goes to chat. Every email chat reply footer carries
-    the signed unsubscribe link, so an unrecognized request still has a one-click way out. The founder or
-    counsel may extend the phrase list; changes go through this file.
+  - **Inbound email: SUPERSEDED by PRD F8 (2026-09-30).** Brief emails are no-reply (see
+    [Brief email](#brief-email)), so there is no inbound email endpoint, no email chat, and no
+    unsubscribe-by-reply. The email opt-out is the unsubscribe link plus the one-click headers above, which
+    is the working opt-out mechanism CAN-SPAM requires. `EMAIL_REPLY_TO`, `INBOUND_EMAIL_WEBHOOK_SECRET`,
+    and `EMAIL_REPLY_UNKNOWN_SENDERS` are removed. The SMS rules above are unchanged. Previous text, kept
+    for history:
+    > - **Inbound email (PRD D12 as overridden by O4): unambiguous phrases only.** The SMS keyword and
+    > plain-language lists above do **not** apply to email as-is (words like "cancel", "end", "remove me", or
+    > "leave me alone" are too ambiguous in a reply to a brief). An email reply unsubscribes only when its
+    > stripped body (quoted history and signature removed, trimmed, case-insensitive, trailing punctuation
+    > ignored) is ≤ 60 characters, contains no `?`, is not negated ("don't unsubscribe me"), and either:
+    > - is exactly one of `STOP`, `UNSUBSCRIBE`, `STOPALL`, `OPT OUT`, `OPTOUT`; or
+    > - matches an explicit email opt-out phrase: "unsubscribe me", "please unsubscribe", "stop emailing me",
+    > "stop sending (me) (these|this|the) emails", "no more emails", "opt me out", "remove me from
+    > (this|the|your) (list|mailing list|emails)", "take me off (this|the|your) (list|mailing list|emails)".
+    >
+    > It then has the same effect as `POST /api/unsubscribe` (sets `email_unsubscribed`, inserts
+    > `email_unsubscribe` with `channel_address` = sender) and gets exactly one confirmation reply:
+    > "You're unsubscribed from the Investing Brief daily email. Changed your mind? Turn emails back on:
+    > ${APP_BASE_URL}/settings#email". The link needs a login and re-consent (it never resubscribes on GET).
+    > Everything else, including "how do I unsubscribe?", goes to chat. Every email chat reply footer carries
+    > the signed unsubscribe link, so an unrecognized request still has a one-click way out. The founder or
+    > counsel may extend the phrase list; changes go through this file.
   - Consent types: `sms` (web checkbox), `sms_opt_in` (START by text), `sms_opt_out`, `email` (signup),
     `email_resubscribe` (Settings toggle), `email_unsubscribe`, `terms`, `disclaimer`.
   - **`consents.channel_address`** (C14) records which address the consent covers: the E.164 phone
@@ -251,7 +378,9 @@ consult a licensed professional.
 - **Quiet-ticker shortcut (cost control):** the ticker analyst skips the LLM and writes a template digest
   with `materiality: 0` when **all** of these hold: no news items, no filings, no dividend or earnings
   event (`dividends[].ex_date`, `earnings.date`) within the next 7 calendar days, and |change_pct| < 1.0
-  (or no quote). Splits are not collected in the MVP, so they are not part of the rule (C10); adding them
+  (or no quote). *(PRD v0.5, F9)* It also needs no `commentary` items and no shared sector item for the
+  ticker's SIC industry that day; shared macro items alone never wake a quiet ticker (PRD D19). The quiet
+  template has four empty `sections` (rendered "Nothing new") and may carry `fundamentals` from raw data. Splits are not collected in the MVP, so they are not part of the rule (C10); adding them
   later means adding `splits[]` to raw ticker data first. Securities with `type = 'mutual_fund'` always
   take the shortcut (PRD D9).
   - **Collector failures are not "quiet" (QUIET-001).** "No news" and "no filings" only count when those
@@ -261,7 +390,7 @@ consult a licensed professional.
     unavailable** [degraded digest](#degraded-digests) instead of the quiet template: model
     `fallback:unavailable:deadline` when the errors include `collect: deadline`, otherwise
     `fallback:unavailable:error`. The brief then lists it as "coverage unavailable today", never as quiet.
-  - A failure of only `quote:`, `earnings:`, or `dividends:` still allows the quiet shortcut (a missing
+  - A failure of only `quote:`, `earnings:`, `dividends:`, `industry:`, `fundamentals:`, or `commentary:` still allows the quiet shortcut (a missing
     quote already counts as "no quote"; those errors stay recorded in `errors`).
   - Mutual funds are exempt: they always get the quiet template, even with collector errors. (ETF and
     fund filings with no CIK are not an error: the collector returns no filings.)
@@ -285,8 +414,8 @@ Which shape is written depends on what was collected:
 
 | Collected raw data | Digest | Fields |
 |---|---|---|
-| ≥ 1 filing or news item with a URL | **Limited coverage** | `headline` = `"Limited coverage today: "` + the first development title. `developments` built from filings (≤ 3) then news (≤ 5 in total). Each `why_it_matters` is `"An automated summary is unavailable; see the filing for details."` (filings) or `"...; see the source for details."` (news). `sources` = those collected URLs only. `materiality` = 2 if abs(`change_pct`) > 2.0, else 1. `price_context` and `upcoming` from the raw data. |
-| No filings or news (for example only a price move or an upcoming event made it non-quiet), or no raw row at all | **Coverage unavailable** | `headline` = `"Coverage unavailable today"`, `materiality` = 0, `developments` = [], `sources` = [], `price_context` and `upcoming` from the raw data (empty if there is no raw row). |
+| ≥ 1 filing or news item with a URL | **Limited coverage** | *(v0.5)* The same items also go in `sections.company` (headline = title, summary = what_happened) with `importance: null` ("Importance: not rated", PRD D21); the other three sections are empty. `headline` = `"Limited coverage today: "` + the first development title. `developments` built from filings (≤ 3) then news (≤ 5 in total). Each `why_it_matters` is `"An automated summary is unavailable; see the filing for details."` (filings) or `"...; see the source for details."` (news). `sources` = those collected URLs only. `materiality` = 2 if abs(`change_pct`) > 2.0, else 1. `price_context` and `upcoming` from the raw data. |
+| No filings or news (for example only a price move or an upcoming event made it non-quiet), or no raw row at all | **Coverage unavailable** | `headline` = `"Coverage unavailable today"`, `materiality` = 0, `developments` = [], all four `sections` empty (rendered as the coverage-unavailable line, not "Nothing new"), `sources` = [], `price_context` and `upcoming` from the raw data (empty if there is no raw row). |
 
 `ticker_digests.model` records the shape and cause: `fallback:limited:<cause>` or
 `fallback:unavailable:<cause>`, where cause is `error`, `budget`, or `deadline`. Consumers match on the
@@ -348,7 +477,7 @@ that can't send email are also caught by the Cloud Monitoring log-based alert.
 ## LLM usage and daily budget {#llm-usage}
 
 Every Claude call (research stages and chat) writes one `llm_usage` row: `usage_date` (ET date),
-`stage` (`analyze|macro|compose|review|rewrite|chat|eval|other`), `model`, `symbol` or `user_id`, `batch`,
+`stage` (`analyze|macro|compose|review|rewrite|chat|eval|other`; v0.5 proposes `sector` for shared per-industry sector collection, PRD FR16, Architect to confirm), `model`, `symbol` or `user_id`, `batch`,
 token counts (input, output, cache read, cache write), `web_search_requests`, `cost_usd`, `outcome`.
 
 `cost_usd` comes from a price table in code (per model, USD per million tokens), halved for batch
@@ -375,6 +504,7 @@ Budget rule (D4, D5): before each analyst call, `spent = sum(cost_usd) where usa
 | `DATA_LICENSE_CONFIRMED` | web | `false` | While false, every invite must be email-bound to an address in `ADMIN_EMAILS` (D3). Email-less token invites are allowed only once it is true. Enforced in app code, because SQL can't see env vars. |
 | `LLM_DAILY_BUDGET_USD` | research (chat reads it for the admin view) | `10` | See [LLM usage](#llm-usage) |
 | `PIPELINE_ENABLED` | research | `true` | Kill switch. When false, every stage (including deliver) logs, writes a `skipped` run row, and exits 0. |
+| `COMMENTARY_SECTION_ENABLED` | research, chat, web (server only) | `false` | PRD FR44. While false, Market commentary is shown only to users whose email is in `ADMIN_EMAILS`. Set true only after the signed counsel item (PRD Story 6.4 AC5) and a change-log entry here. See [Four sections](#four-sections). |
 
 **Invites are single-use link tokens** (the UX review amended PRD D2: binding to an exact email breaks
 aliases, Hide My Email, and work vs. personal addresses).
@@ -490,7 +620,8 @@ marks a brief ready.
 - **Signed redirect (D16):** every outbound link in a brief email (sources, "read on the web",
   report-issue, survey) is `${APP_BASE_URL}/r/${token}`, where
   `token = base64url(json) + "." + hex(HMAC_SHA256(LINK_SIGNING_SECRET, base64url(json)))` and
-  `json = {"v":1,"b":"<brief_id>","k":"source|brief|report_issue|survey","u":"<absolute https URL>"}`.
+  `json = {"v":1,"b":"<brief_id>","k":"source|brief|report_issue|survey|chat","u":"<absolute https URL>"}`.
+  (`chat` added in v0.5 for the teaser's "Ask a question in chat" link; Architect to confirm the `link_clicks.kind` check allows it.)
   `GET /r/{token}` needs no session. It verifies the HMAC in constant time, inserts a `link_clicks` row
   (user id taken from the brief), and responds `302` to `u`. A bad signature returns 404 (never an open
   redirect). If the brief no longer exists, it redirects without logging. Tokens don't expire.
@@ -556,3 +687,4 @@ See `.env.example` at the repo root.
 | 2026-09-16 | F19: new §degraded-digests is the single definition of limited-coverage vs coverage-unavailable digests (Story 3.4 reconciliation; `ticker_digests.model` = `fallback:{limited,unavailable}:{error,budget,deadline}`); the budget and deadline text link to it. F22: deliver counts add `delay_notices_sent` / `delay_notices_failed`; analyze counts add `limited` / `unavailable`. | Architect |
 | 2026-09-16 | QA fixes: new §brief-visibility (RLS limits `briefs` reads to viewable rows; `brief_day_states()` returns day metadata without content). SMS-001: no-account STOP/START consents (`user_id` and `user_hash` null, `channel_address` required), prior opt-outs follow the number (`sms_number_opted_out`), and deliverer skip rules updated. | Architect |
 | 2026-09-29 | Aligned with the code in 338159c / 16a6eb3 / 95690ac. SMS-002: keyword normalization (NFKC, curly quotes, emoji dropped, "opt-out"), opt-out word + filler rule ("please stop", "STOP ALL"), extended plain-language list, bare-YES rule, SMS-003 no-confirm-on-failure. C14: `consents_subject_check` quoted; web `sms` consents always have a user. Quiet-ticker rule: news/filings/collect failures give a coverage-unavailable digest (QUIET-001; funds exempt); quiet digests have `model` null. Deliverer SMS skip order and reasons, including `sms: number opted out` (checked only when SMS would otherwise send). | Architect (Winston) |
+| 2026-09-30 | PRD v0.5 (founder decisions F8, F9). F8: new §brief-email (no-reply `EMAIL_FROM`, no Reply-To, teaser body, "mailbox isn't monitored" footer line); "Inbound email" superseded (no inbound endpoint, no email chat, no unsubscribe-by-reply; `EMAIL_REPLY_TO`, `INBOUND_EMAIL_WEBHOOK_SECRET`, `EMAIL_REPLY_UNKNOWN_SENDERS` removed); "Chat reply, email" disclaimer row removed; `/r/` kind `chat`. F9: new §four-sections (fixed order, "Nothing new", importance rubric 1–5, macro link rule, commentary attribution and gate); §raw-ticker-data adds `industry` (SEC SIC), `fundamentals`, `commentary`; §ticker-digest adds `sections` of `SectionItem` (`headline`, `summary`, `why_it_matters`, `importance`, `category`, `link_to_company`, `attribution`, `published_at`, `source_ids`), `industry`, `fundamentals`, `materiality` = max importance, `developments` deprecated (code-derived); §brief adds `email_teaser` and `holdings[]` with per-holding `sections` (`source_urls` per item), `items` and `quiet_holdings` deprecated (code-derived); quiet rule and degraded digests updated; `COMMENTARY_SECTION_ENABLED` in §beta-access; proposed usage stage `sector`. For Architect review. | PM (John) / PO (Sarah) |

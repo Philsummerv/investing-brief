@@ -9,6 +9,7 @@
 - **InProgress:** QA gate FAIL; fix work is underway.
 - **Approved:** ready for development.
 - **Draft:** work remains. Every unchecked task in the file is concrete and names the files to change.
+- **Removed by F8 2026-09-30:** taken out of the MVP by a founder decision (PRD v0.5). Only its removal tasks remain; the old ACs are history. (Story 5.5.)
 - **G1 gates every Done.** Nothing counts as verified until CI runs green on `main` (the push to `bc2ff34` happened, but no run result has been observed). Branch protection (F1) is also still pending. So no story is marked Done.
 - **Founder decisions** A1–A6 and P1–P4 are pending. Their documented defaults apply, so none of them blocks a story by itself. Where a decision matters, the story says so in its Blocked-by note.
 
@@ -47,7 +48,7 @@
 | [5.2](5.2.story.md) | Chat tools | chat-service | Review | [CONCERNS](../qa/gates/5.2-chat-tools.yml) | none | S |
 | [5.3](5.3.story.md) | Curated knowledge base & ingestion | chat-service | Review | [CONCERNS](../qa/gates/5.3-knowledge-base-ingestion.yml) | none | S |
 | [5.4](5.4.story.md) | Web chat UI | web-app | Review | [CONCERNS](../qa/gates/5.4-web-chat-ui.yml) | none | S |
-| [5.5](5.5.story.md) | Email reply-to-chat | chat-service | Draft | not reviewed | Live inbound test [Founder]; P3 default applies | S |
+| [5.5](5.5.story.md) | Email reply-to-chat | chat-service | **Removed by F8 2026-09-30** (removal tasks only, PRD §7.1 C16) | not reviewed | none | S |
 | [5.6](5.6.story.md) | SMS inbound webhook & opt-out keywords | chat-service | Review | [CONCERNS](../qa/gates/5.6-sms-inbound-keywords.yml) | none | S |
 | [5.7](5.7.story.md) | Advice-policy eval in CI | chat-service | Draft | not reviewed | G1; GitHub secret `ANTHROPIC_API_KEY_EVAL` [Founder] | L |
 | [6.1](6.1.story.md) | Monitoring & alerts | research-service (+ chat-service, web-app) | Draft | not reviewed | none for code; forced-failure proof needs staging [Founder] | L |
@@ -56,7 +57,7 @@
 | [6.4](6.4.story.md) | Counsel review packet & launch checklist | research-service (+ chat-service, web-app) | Draft | not reviewed | Counsel engagement [Founder]; 5.7 eval report | M |
 | [6.5](6.5.story.md) | SMS channel enablement (flag-gated) & 10DLC packet | web-app + research-service + chat-service | Draft | not reviewed | Entity/10DLC decision + Twilio [Founder]; 2.6; not needed for email beta | L |
 | [6.6](6.6.story.md) | Engagement metrics & feedback | web-app (+ research-service) | Draft | not reviewed | 4.6, 4.7; soak data | L |
-| [6.7](6.7.story.md) | Staging soak & go-live gate | founder (+ research-service, web-app) | Draft | not reviewed | G1; founder accounts §6 steps 1–10; A6; 1.5, 2.1, 3.6, 4.2–4.4, 4.6, 5.5, 6.1; 6.4 sign-offs | M |
+| [6.7](6.7.story.md) | Staging soak & go-live gate | founder (+ research-service, web-app) | Draft | not reviewed | G1; founder accounts §6 steps 1–10; A6; 1.5, 2.1, 3.6, 4.2–4.4, 4.6, 6.1; 6.4 sign-offs | M |
 
 **Counts:** 41 stories (the 39 PRD stories plus 2 SM-added). **Review: 10** (all gate CONCERNS after the 2026-09-29 re-review). **InProgress: 0.** **Approved: 2** (2.8, 3.7). **Draft: 29.** Done: 0.
 
@@ -123,7 +124,7 @@ Once each fix lands, QA re-gates the story. Low-severity findings stay in the ga
 | 10 | **1.5** Deploy skeleton (Schedulers paused) + founder staging deploy | infra (chat-service) + [Founder] | The first real email needs staging Supabase, GCP, and Resend. It also fixes paused-on-create. |
 
 **Stretch, if capacity allows:**
-- **5.5** (chat-service, S): unknown-sender reply and reject-before-parse, plus the founder's live inbound test.
+- **5.5** (chat-service, S): *(changed 2026-09-30, PRD v0.5 F8)* the story is removed; the stretch item is now its removal tasks (delete the inbound email endpoint, settings, and tests; PRD §7.1 C16).
 - **5.1** (chat-service, S): chat `llm_usage`.
 - **4.7** (web-app, L): admin console. Until it lands, the founder releases, discards, and creates invites through the SQL in `docs/architecture.md` §11.6 and the Story 6.2 runbook.
 
