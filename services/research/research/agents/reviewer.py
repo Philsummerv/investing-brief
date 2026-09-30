@@ -182,6 +182,7 @@ def review_request(brief: Brief, ctx: ComposeContext, settings: Settings) -> LLM
         max_tokens=settings.max_tokens_reviewer,
         effort=settings.effort_reviewer,
         output_schema=output_schema(ReviewResult),
+        user_id=ctx.profile.user_id,
     )
 
 
@@ -201,6 +202,7 @@ def rewrite_request(
         max_tokens=settings.max_tokens_composer,
         effort=settings.effort_composer,
         output_schema=output_schema(Brief),
+        user_id=ctx.profile.user_id,
     )
 
 

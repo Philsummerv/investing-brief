@@ -12,13 +12,16 @@ import os
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
 
 from research.db import InMemoryStorage, PostgresStorage
 from research.models import BriefRecord, DeliveryRecord, Quote, RawTickerData
-from tests.helpers import digest, market_digest
+from research.ops.budget import BudgetGate
+from research.ops.usage import UsageRow, cost_usd
+from tests.helpers import digest, make_settings, market_digest
 
 DATABASE_URL = os.environ.get("DATABASE_URL")
 
@@ -165,7 +168,8 @@ def env() -> Iterator[dict[str, Any]]:
     finally:
         pg.close()
         for table, column in (("raw_ticker_data", "date"), ("ticker_digests", "date"), ("market_digests", "date"),
-                              ("pipeline_runs", "run_date")):  # fmt: skip
+                              ("pipeline_runs", "run_date"), ("llm_usage", "usage_date"),
+                              ("ops_alerts", "alert_date")):  # fmt: skip
             _sql(conn, f"delete from public.{table} where {column} in (%s, %s)", (DAY, DAY2))
         _sql(conn, "delete from public.consents where channel_address = %s", (opted_out_number,))
         _sql(conn, "delete from auth.users where id in (%s, %s)", (onboarded, pending))
@@ -408,3 +412,75 @@ def test_snapshot_from_postgres_copies_the_run_date(env) -> None:
     assert {h.symbol for h in snap.holdings} == {"ZTESTA", "ZTESTC"}
     assert set(snap.securities) == {"ZTESTA", "ZTESTB", "ZTESTC"}
     assert "ZTESTC" in snap.get_raw_ticker_data(DAY)
+
+
+def test_llm_usage_ledger_and_spend(env) -> None:
+    """Story 3.6: rows land in public.llm_usage (check constraints, uuid FK) and sum per ET date."""
+    pg, mem = both(env)
+    rows = [
+        UsageRow(DAY, "analyze", "claude-sonnet-5", cost_usd("claude-sonnet-5", 10_000, 3_000, 10_000, 0, 4),
+                 symbol="ZTESTA", input_tokens=10_000, output_tokens=3_000, cache_read_tokens=10_000,
+                 web_search_requests=4),
+        UsageRow(DAY, "compose", "claude-opus-5", cost_usd("claude-opus-5", 5_000, 2_000, batch=True),
+                 user_id=env["onboarded"], batch=True, input_tokens=5_000, output_tokens=2_000),
+        UsageRow(DAY, "review", "claude-opus-5", Decimal("0.000123"), user_id=env["onboarded"], outcome="refused"),
+        UsageRow(DAY, "rewrite", "claude-opus-5", Decimal("0.01"), outcome="truncated"),
+        UsageRow(DAY2, "macro", "claude-opus-5", Decimal("1.5"), outcome="error"),
+    ]  # fmt: skip
+    for store in (pg, mem):
+        for row in rows:
+            store.insert_llm_usage(row)
+
+    for day in (DAY, DAY2, DAY2 + timedelta(days=30)):
+        assert pg.llm_spend_on(day) == mem.llm_spend_on(day)
+    assert pg.llm_spend_on(DAY) == Decimal("0.092000") + Decimal("0.037500") + Decimal("0.010123")
+    assert pg.llm_spend_on(DAY2 + timedelta(days=30)) == Decimal(0)
+
+    # The view the admin page and the daily summary read (Stories 4.7 and 6.1).
+    view = _sql(
+        env["conn"],
+        "select stage, model, calls, input_tokens, output_tokens, web_search_requests, cost_usd "
+        "from public.llm_spend_daily where usage_date = %s order by stage",
+        (DAY,),
+    )
+    assert [(r[0], r[2]) for r in view] == [("analyze", 1), ("compose", 1), ("review", 1), ("rewrite", 1)]
+    assert view[0][3:6] == (10_000, 3_000, 4)
+    total = _sql(
+        env["conn"], "select sum(cost_usd) from public.llm_spend_daily where usage_date = %s", (DAY,)
+    )
+    assert total[0][0] == pg.llm_spend_on(DAY)
+
+
+def test_ops_alerts_dedupe_and_sent_at(env) -> None:
+    pg, mem = both(env)
+    sent = datetime(2031, 1, 6, 10, 0, tzinfo=UTC)
+    for store in (pg, mem):
+        first = store.insert_ops_alert(alert_date=DAY, kind="budget_80", dedupe_key=DAY.isoformat(),
+                                       detail={"spent_usd": "8.00"})  # fmt: skip
+        assert first is not None
+        assert (
+            store.insert_ops_alert(alert_date=DAY, kind="budget_80", dedupe_key=DAY.isoformat(), detail={})
+            is None
+        )
+        store.mark_ops_alert_sent(first, sent)
+    [row] = _sql(
+        env["conn"],
+        "select kind, detail, sent_at from public.ops_alerts where alert_date = %s and kind = 'budget_80'",
+        (DAY,),
+    )
+    assert row[0] == "budget_80" and row[1] == {"spent_usd": "8.00"} and row[2] == sent
+
+
+async def test_budget_gate_reads_postgres_spend(env) -> None:
+    pg, _ = both(env)
+    pg.insert_llm_usage(UsageRow(DAY2, "compose", "claude-opus-5", Decimal("12.5")))
+    noon_et = datetime(2031, 1, 7, 17, 0, tzinfo=UTC)
+
+    gate = BudgetGate(
+        pg, make_settings(llm_daily_budget_usd=10.0, admin_alert_email=""), clock=lambda: noon_et
+    )
+    assert await gate.check() == "over"
+    kinds = _sql(
+        env["conn"], "select kind from public.ops_alerts where alert_date = %s order by kind", (DAY2,)
+    )
+    assert [k[0] for k in kinds] == ["budget_100", "budget_80"]

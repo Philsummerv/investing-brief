@@ -28,6 +28,8 @@ from research.db import InMemoryStorage, PostgresStorage, Storage
 from research.deliver.deliverer import HttpSenders, Senders, deliver
 from research.deliver.render import render_brief
 from research.models import Brief, Profile
+from research.ops.budget import BudgetGate
+from research.ops.usage import StorageUsageRecorder
 from research.pipeline_runs import StageRun, record_skipped, utc_now
 
 log = logging.getLogger("research.run")
@@ -102,7 +104,8 @@ def parse_now(value: str) -> datetime:
     return parsed
 
 
-def build_llm(settings: Settings) -> LLMClient:
+def build_llm(settings: Settings, storage: Storage | None = None) -> LLMClient:
+    """Real Claude writes an llm_usage row per call into `storage` (docs/CONTRACTS.md#llm-usage)."""
     if settings.research_fake_llm:
         from research.testing import require_test_seams_allowed
         from research.testing.fake_llm import FakeLLM
@@ -110,7 +113,8 @@ def build_llm(settings: Settings) -> LLMClient:
         require_test_seams_allowed("RESEARCH_FAKE_LLM")
         log.warning("RESEARCH_FAKE_LLM=1: using canned model output, not Claude")
         return FakeLLM()
-    return LazyClaudeClient(settings)
+    recorder = StorageUsageRecorder(storage) if storage is not None else None
+    return LazyClaudeClient(settings, recorder=recorder)
 
 
 def build_senders(settings: Settings, http: httpx.AsyncClient) -> Senders:
@@ -275,6 +279,8 @@ async def run_pipeline(
                 await analyze(
                     storage, llm, settings, run_date, symbols, force=args.force,
                     deadline=deadlines.get("analyze"), clock=clock,
+                    budget=BudgetGate(storage, settings, http=http, clock=clock),
+                    holdings=storage.list_holdings([p.user_id for p in profiles]) if profiles else [],
                 )  # fmt: skip
                 run.counts, run.deadline_missed = _analyze_counts(storage, run_date, symbols)
                 run.partial = run.counts["degraded"] > 0 or run.counts["failed"] > 0
@@ -357,7 +363,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     run_date = resolve_date(args.date)
     storage = open_storage(args, settings, run_date)
     try:
-        return asyncio.run(run_pipeline(args, settings, storage, build_llm(settings), now=args.now))
+        return asyncio.run(run_pipeline(args, settings, storage, build_llm(settings, storage), now=args.now))
     finally:
         close = getattr(storage, "close", None)
         if close:

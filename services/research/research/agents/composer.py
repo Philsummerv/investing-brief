@@ -404,6 +404,7 @@ def compose_request(ctx: ComposeContext, settings: Settings) -> LLMRequest:
         max_tokens=settings.max_tokens_composer,
         effort=settings.effort_composer,
         output_schema=output_schema(Brief),
+        user_id=ctx.profile.user_id,
     )
 
 
