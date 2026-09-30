@@ -44,7 +44,7 @@
 | [4.6](4.6.story.md) | Brief archive & email events webhook | web-app + chat-service | Draft | not reviewed | none for code; live webhook needs Resend setup [Founder] | L |
 | [4.7](4.7.story.md) | Admin console: flagged queue, invites, runs & spend | web-app | Draft | not reviewed | none for code (spend view needs 3.6, reports need 4.6) | L |
 | [5.1](5.1.story.md) | Chat service core, policy & storage | chat-service | Draft | not reviewed | none | S |
-| [5.2](5.2.story.md) | Chat tools | chat-service | InProgress | [FAIL](../qa/gates/5.2-chat-tools.yml) | none | S |
+| [5.2](5.2.story.md) | Chat tools | chat-service | Review | [CONCERNS](../qa/gates/5.2-chat-tools.yml) | none | S |
 | [5.3](5.3.story.md) | Curated knowledge base & ingestion | chat-service | Review | [CONCERNS](../qa/gates/5.3-knowledge-base-ingestion.yml) | none | S |
 | [5.4](5.4.story.md) | Web chat UI | web-app | Review | [CONCERNS](../qa/gates/5.4-web-chat-ui.yml) | none | S |
 | [5.5](5.5.story.md) | Email reply-to-chat | chat-service | Draft | not reviewed | Live inbound test [Founder]; P3 default applies | S |
@@ -58,7 +58,7 @@
 | [6.6](6.6.story.md) | Engagement metrics & feedback | web-app (+ research-service) | Draft | not reviewed | 4.6, 4.7; soak data | L |
 | [6.7](6.7.story.md) | Staging soak & go-live gate | founder (+ research-service, web-app) | Draft | not reviewed | G1; founder accounts §6 steps 1–10; A6; 1.5, 2.1, 3.6, 4.2–4.4, 4.6, 5.5, 6.1; 6.4 sign-offs | M |
 
-**Counts:** 41 stories (the 39 PRD stories plus 2 SM-added). **Review: 9** (all gate CONCERNS). **InProgress: 1** (5.2, gate FAIL). **Approved: 2** (2.8, 3.7). **Draft: 29.** Done: 0.
+**Counts:** 41 stories (the 39 PRD stories plus 2 SM-added). **Review: 10** (all gate CONCERNS after the 2026-09-29 re-review). **InProgress: 0.** **Approved: 2** (2.8, 3.7). **Draft: 29.** Done: 0.
 
 ## QA gate results (2026-09-16)
 QA reviewed all 10 Review-status stories. Gate files are in `docs/qa/gates/`.
@@ -75,6 +75,20 @@ QA reviewed all 10 Review-status stories. Gate files are in `docs/qa/gates/`.
 | 5.3 | CONCERNS | KB-001 (the focus boost overwhelms relevance), KB-002 (the Postgres retrieval SQL has never run) |
 | 5.4 | CONCERNS | WCHAT-001 (no automated evidence for the ACs) |
 | 5.6 | CONCERNS | SMS-001 (STOP from an unknown number writes no consent row; needs a migration), SMS-002 (common opt-out phrasings aren't recognized), SMS-003 (a storage error on STOP is swallowed) |
+
+### QA re-review (2026-09-29, at `29341d5`)
+Details: `docs/qa/assessments/qa-rereview-2026-09-29.md`. 4.5 and 5.4 are waiting for a CI run.
+
+| Story | Gate | Open medium or high findings |
+|---|---|---|
+| 1.1 | CONCERNS (unchanged) | SCAF-001 |
+| 3.2 | CONCERNS (lows only; waiting on G1/3.7) | none (COLL-001 closed) |
+| 3.3 | CONCERNS (lows only; waiting on G1/3.7) | none (QUIET-001 closed) |
+| 3.5 | CONCERNS (lows only; waiting on G1/3.7) | none (MACRO-001 closed) |
+| 4.1 | CONCERNS (lows only; waiting on G1/3.7) | none (COMP-001/002/003 closed) |
+| 5.2 | FAIL → **CONCERNS**, InProgress → Review (lows only; waiting on G1/3.7) | none (CHAT-TOOLS-001 closed) |
+| 5.3 | CONCERNS | KB-006 (new: `chat_focus` is tie-break only, AC3 partial), KB-002 (via 3.7) |
+| 5.6 | CONCERNS | SMS-007 (new: further opt-out phrasings; blocks enabling SMS) |
 
 ## Recommended next sprint: founder-only end-to-end loop
 Goal: **signup → holdings → pipeline dry run against real Postgres → brief email to the founder → reply → chat answer**, with cost recorded and nothing unsafe sent. Stories are listed in dependency and risk order.

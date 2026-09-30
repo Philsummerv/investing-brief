@@ -2,63 +2,54 @@ schema: 1
 story: '4.1'
 story_title: Composer agent (mode-aware)
 gate: CONCERNS
-status_reason: Code-owned fields, format_only ranking and user-prompt hygiene, and batch->sync deadline handling
-  are solid. But the format_only system prompt still allows goal framing (and the guarding test is vacuous), the
-  glossary preference is ignored (AC3), and Batches API errors crash the stage instead of falling back (NFR15).
+status_reason: 'Re-review 2026-09-29: COMP-001, COMP-002 and COMP-003 are closed with non-vacuous tests (normalized
+  prompt text, a five-case glossary matrix, and Batches fakes that raise from each lifecycle call). Only low issues
+  remain. Waiting on G1 (green CI) and 3.7 (no live Claude or Batches run, and the failed-brief rows have never been
+  written to real Postgres). The 4.2 reviewer, still Draft, remains the second line for format_only framing.'
 reviewer: Quinn (BMAD QA, emulated)
-updated: '2026-09-16T00:00:00Z'
+updated: '2026-09-29T00:00:00Z'
 top_issues:
-- id: COMP-001
-  severity: medium
-  finding: The format_only system prompt embeds ADVICE_POLICY, which lists 'how an event relates to the user's *stated*
-    goals' as allowed (missing the goal_aware-only qualifier). The test's `"stated goals" not in req.system` passes
-    only because the markdown asterisks split the phrase.
-  suggested_action: Split ADVICE_POLICY per mode (as chat/policy.py does); format_only must forbid goal/horizon/risk/position
-    framing; fix the test to normalize markdown. Mirror in the 4.2 reviewer prompt.
-  refs:
-  - services/research/research/policy.py:45
-  - services/research/research/agents/composer.py:69-70
-  - services/research/tests/test_composer.py:200
-  owner: research-service
-- id: COMP-002
-  severity: medium
-  finding: 'AC3 glossary: chat_glossary never reaches the composer, and the prompt always adds a learning note for
-    beginners and optionally for others.'
-  suggested_action: Pass chat_glossary; in finalize_brief set learning_note=None unless experience=beginner or chat_glossary=true;
-    add tests.
-  refs:
-  - services/research/research/agents/composer.py:50-52,312-330
-  owner: research-service
-- id: COMP-003
-  severity: medium
-  finding: 'anthropic.APIError from batches.create, retrieve, cancel or results isn''t caught: the compose/review
-    stage crashes with no sync fallback and no failed brief rows.'
-  suggested_action: Wrap the batch lifecycle; on error send all unfinished requests to _finish_sync under the deadline;
-    add fakes that raise.
-  refs:
-  - services/research/research/agents/claude_client.py:300-310,325-354,472-473
-  owner: research-service
 - id: COMP-004
   severity: low
-  finding: Holdings with news beyond the length cap are neither featured nor listed as quiet.
+  finding: Holdings with news beyond the length cap are neither featured nor listed as quiet. Unchanged.
   suggested_action: List them as 'Also in the news' (code-owned) or revisit the cap with UX.
   refs:
-  - services/research/research/agents/composer.py:252-257,290
+  - services/research/research/agents/composer.py:245-260
   owner: research-service
 - id: COMP-005
   severity: low
-  finding: Free-text exclusions go into the prompt without an untrusted-data label.
+  finding: Free-text exclusions go into the prompt without an untrusted-data label. Unchanged.
   suggested_action: Wrap and label as user-provided data.
   refs:
-  - services/research/research/agents/composer.py:318
+  - services/research/research/agents/composer.py:340-356
   owner: research-service
 - id: COMP-006
   severity: low
   finding: format_only sends account_types, and the generic intro is enforced only by the prompt and the Draft reviewer.
+    Unchanged (architect decision).
   suggested_action: Architect or counsel to confirm account_types; 4.2 prechecks must catch goal framing in intro.
   refs:
-  - services/research/research/agents/composer.py:316
+  - services/research/research/agents/composer.py:340-348
   owner: architect
+closed_issues:
+- id: COMP-001
+  severity: medium
+  closed: '2026-09-29'
+  evidence: policy.py splits ADVICE_POLICY_FORMAT_ONLY and ADVICE_POLICY_GOAL_AWARE; composer, analyst, macro and
+    reviewer pick per mode. test_composer.py::test_format_only_prompt_has_no_goal_risk_or_weight_content normalizes
+    markdown and asserts "goal" appears nowhere in the format_only system and user prompt (the old test was vacuous).
+- id: COMP-002
+  severity: medium
+  closed: '2026-09-29'
+  evidence: learning_note_enabled() = chat_glossary or beginner, sent to the model and enforced in finalize_brief
+    (composer.py:170-174, 448); test_learning_note_follows_glossary_preference covers five combinations.
+- id: COMP-003
+  severity: medium
+  closed: '2026-09-29'
+  evidence: run_batch wraps create, retrieve, cancel and results in anthropic.APIError handling, cancels best-effort,
+    keeps partial results and finishes via sync under the deadline; execute() maps an LLMError into per-request
+    errors. test_deadlines.py covers each lifecycle failure, sync also down (failed brief rows) and a batch that
+    cannot start (review leaves briefs pending).
 nfr_validation:
   security:
     status: PASS
@@ -67,13 +58,22 @@ nfr_validation:
     status: PASS
     notes: Batches plus a cached system prefix.
   reliability:
-    status: CONCERNS
-    notes: COMP-003.
+    status: PASS
+    notes: COMP-003 closed; the compose/review stage no longer crashes on Batches API errors.
   maintainability:
-    status: CONCERNS
-    notes: Duplicated policy text drifted from CONTRACTS.
+    status: PASS
+    notes: The per-mode policy is a single source used by all four prompts.
   compliance:
     status: CONCERNS
-    notes: 'COMP-001: the format_only prompt contradicts CONTRACTS.'
+    notes: The format_only prompt now matches CONTRACTS. Framing still depends on the prompt plus the 4.2 reviewer
+      (Draft) and the 5.7 eval (not built).
 waiver:
   active: false
+history:
+- date: '2026-09-16'
+  gate: CONCERNS
+  note: COMP-001, COMP-002, COMP-003 (medium).
+- date: '2026-09-29'
+  gate: CONCERNS
+  note: 'Re-review at 29341d5. COMP-001/002/003 closed. Research suite 179 passed; ruff clean. Only lows remain;
+    waiting on G1/3.7.'
