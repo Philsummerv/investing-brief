@@ -26,7 +26,7 @@ FastAPI service behind the reply-to-chat assistant. Users reach it by replying t
 5. **Personalization mode** (`PERSONALIZATION_MODE`, see `docs/CONTRACTS.md#personalization-mode`):
    - **`format_only` (default):** the system prompt contains only experience level and chat style/glossary/focus. `get_holdings` returns only symbol and account type, in alphabetical order, with no shares or weights. The policy tells the model it doesn't know the user's goals.
    - **`goal_aware`:** also includes goals, target, horizon, risk score, drawdown reaction, accounts, interests, and exclusions, plus position sizes.
-6. **Claude loop** (`chat/assistant.py`). The request uses `MODEL_CHAT` (default `claude-opus-5`) with adaptive thinking, `fallbacks: "default"`, and four client tools only (no web search):
+6. **Claude loop** (`chat/assistant.py`). The request uses `MODEL_CHAT` (default `claude-sonnet-5` for founder testing) with adaptive thinking, `fallbacks: "default"` on models that support it (Opus 5/5.5, Fable 5/5.1), and four client tools only (no web search):
    - `get_todays_brief`
    - `get_holdings`
    - `get_ticker_digest` (only for symbols the user holds or watches)

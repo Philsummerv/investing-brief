@@ -25,9 +25,11 @@ from research.collect.collector import collect, unique_symbols
 from research.collect.market_data import build_provider
 from research.config import Settings, get_settings
 from research.db import InMemoryStorage, PostgresStorage, Storage
-from research.deliver.deliverer import HttpSenders, deliver
+from research.deliver.deliverer import HttpSenders, Senders, deliver
 from research.deliver.render import render_brief
 from research.models import Brief, Profile
+from research.ops.budget import BudgetGate
+from research.ops.usage import StorageUsageRecorder
 from research.pipeline_runs import StageRun, record_skipped, utc_now
 
 log = logging.getLogger("research.run")
@@ -90,7 +92,40 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--out", type=Path, default=Path("out"), help="dry-run output directory (default: out)"
     )
     parser.add_argument("-v", "--verbose", action="store_true", help="debug logging")
+    # Hidden: pin "now" (ISO 8601 with offset) so the deliver stage is due in CI (Story 3.7).
+    parser.add_argument("--now", type=parse_now, default=None, help=argparse.SUPPRESS)
     return parser.parse_args(argv)
+
+
+def parse_now(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        raise argparse.ArgumentTypeError("--now needs a UTC offset, e.g. 2026-09-16T12:00:00+00:00")
+    return parsed
+
+
+def build_llm(settings: Settings, storage: Storage | None = None) -> LLMClient:
+    """Real Claude writes an llm_usage row per call into `storage` (docs/CONTRACTS.md#llm-usage)."""
+    if settings.research_fake_llm:
+        from research.testing import require_test_seams_allowed
+        from research.testing.fake_llm import FakeLLM
+
+        require_test_seams_allowed("RESEARCH_FAKE_LLM")
+        log.warning("RESEARCH_FAKE_LLM=1: using canned model output, not Claude")
+        return FakeLLM()
+    recorder = StorageUsageRecorder(storage) if storage is not None else None
+    return LazyClaudeClient(settings, recorder=recorder)
+
+
+def build_senders(settings: Settings, http: httpx.AsyncClient) -> Senders:
+    if settings.research_fake_senders:
+        from research.testing import require_test_seams_allowed
+        from research.testing.fake_senders import RecordingSenders
+
+        require_test_seams_allowed("RESEARCH_FAKE_SENDERS")
+        log.warning("RESEARCH_FAKE_SENDERS=1: recording sends, not calling Resend or Twilio")
+        return RecordingSenders()
+    return HttpSenders(http, settings)
 
 
 def resolve_date(value: str) -> date:
@@ -244,6 +279,8 @@ async def run_pipeline(
                 await analyze(
                     storage, llm, settings, run_date, symbols, force=args.force,
                     deadline=deadlines.get("analyze"), clock=clock,
+                    budget=BudgetGate(storage, settings, http=http, clock=clock),
+                    holdings=storage.list_holdings([p.user_id for p in profiles]) if profiles else [],
                 )  # fmt: skip
                 run.counts, run.deadline_missed = _analyze_counts(storage, run_date, symbols)
                 run.partial = run.counts["degraded"] > 0 or run.counts["failed"] > 0
@@ -292,7 +329,7 @@ async def run_pipeline(
                     write_dry_run_outputs(storage, settings, run_date, profiles, args.out)
                 else:
                     report = await deliver(
-                        storage, settings, profiles, now=now or clock(), senders=HttpSenders(http, settings)
+                        storage, settings, profiles, now=now or clock(), senders=build_senders(settings, http)
                     )
                     run.counts = {
                         "sent": len(report.sent),
@@ -326,7 +363,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     run_date = resolve_date(args.date)
     storage = open_storage(args, settings, run_date)
     try:
-        return asyncio.run(run_pipeline(args, settings, storage, LazyClaudeClient(settings)))
+        return asyncio.run(run_pipeline(args, settings, storage, build_llm(settings, storage), now=args.now))
     finally:
         close = getattr(storage, "close", None)
         if close:

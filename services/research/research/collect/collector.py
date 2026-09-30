@@ -10,7 +10,7 @@ from datetime import UTC, date, datetime, timedelta
 import httpx
 
 from research.calendar_utils import collection_window_start, previous_trading_day
-from research.collect.edgar import EdgarClient
+from research.collect.edgar import EdgarClient, sec_fixtures_dir
 from research.collect.http import CollectorError, stage_deadline
 from research.collect.market_data import MarketDataProvider, build_provider
 from research.config import Settings
@@ -115,6 +115,7 @@ async def collect(
             settings.sec_user_agent,
             min_interval=settings.sec_min_interval_seconds,
             attempts=settings.http_attempts,
+            fixtures_dir=sec_fixtures_dir(settings),
         )
         securities = storage.get_securities(symbols)
         sem = asyncio.Semaphore(settings.collector_concurrency)
