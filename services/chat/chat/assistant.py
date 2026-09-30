@@ -34,6 +34,8 @@ FALLBACK_BETA = "server-side-fallback-2026-07-01"
 # Models that accept a mid-conversation `role: "system"` message in `messages` (no beta header). Kept
 # conservative: only the Opus 5 family. Any other model gets the guard reminder in the top-level `system`.
 MID_CONVERSATION_SYSTEM_MODELS = frozenset({"claude-opus-5", "claude-opus-5-5"})
+# Models documented to accept `fallbacks="default"`. Others get no fallback; refusals are still handled.
+FALLBACK_MODELS = frozenset({"claude-opus-5", "claude-opus-5-5", "claude-fable-5", "claude-fable-5-1"})
 MAX_INPUT_CHARS = 4000
 
 ERROR_TEXT = "Sorry, I'm having trouble answering right now. Please try again in a few minutes."
@@ -134,8 +136,7 @@ def run_agent(
             thinking={"type": "adaptive"},
             output_config={"effort": effort},
             cache_control={"type": "ephemeral"},
-            fallbacks="default",
-            betas=[FALLBACK_BETA],
+            **fallback_kwargs(model),
         )
         prompt_tokens, output_tokens = _usage_tokens(response.usage)
         result.input_tokens += prompt_tokens
@@ -172,6 +173,13 @@ def run_agent(
 
     log.warning("agent loop hit max_iterations=%s without a final answer", max_iterations)
     return result
+
+
+def fallback_kwargs(model: str) -> dict[str, Any]:
+    """`fallbacks="default"` + its beta header for models documented to accept it; nothing otherwise."""
+    if model in FALLBACK_MODELS:
+        return {"fallbacks": "default", "betas": [FALLBACK_BETA]}
+    return {}
 
 
 def supports_mid_conversation_system(model: str) -> bool:

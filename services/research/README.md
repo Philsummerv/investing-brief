@@ -24,7 +24,7 @@ python -m venv .venv
 # or: uv sync --extra dev
 ```
 
-Settings are read from the environment, or from `.env` / `../../.env` (see the repo root `.env.example`). The main ones are `PIPELINE_ENABLED`, `DEADLINE_*_ET`, `BATCH_FALLBACK_MARGIN_MINUTES`, `FINNHUB_MIN_INTERVAL_SECONDS`, `PERSONALIZATION_MODE`, `SMS_ENABLED`, `DATABASE_URL`, `ANTHROPIC_API_KEY`, `MODEL_*` (default `claude-opus-5`), `FINNHUB_API_KEY`, `SEC_USER_AGENT`, `RESEND_API_KEY`, `TWILIO_*`, `UNSUBSCRIBE_SIGNING_SECRET`, `EMAIL_PHYSICAL_ADDRESS`, and `APP_BASE_URL`. Tuning knobs such as concurrency, effort, and web-search `max_uses` live in `research/config.py`.
+Settings are read from the environment, or from `.env` / `../../.env` (see the repo root `.env.example`). The main ones are `PIPELINE_ENABLED`, `DEADLINE_*_ET`, `BATCH_FALLBACK_MARGIN_MINUTES`, `FINNHUB_MIN_INTERVAL_SECONDS`, `PERSONALIZATION_MODE`, `SMS_ENABLED`, `DATABASE_URL`, `ANTHROPIC_API_KEY`, `MODEL_*` (default `claude-sonnet-5` for founder testing; `fallbacks` is sent only to Opus 5/5.5 and Fable 5/5.1), `FINNHUB_API_KEY`, `SEC_USER_AGENT`, `RESEND_API_KEY`, `TWILIO_*`, `UNSUBSCRIBE_SIGNING_SECRET`, `EMAIL_PHYSICAL_ADDRESS`, and `APP_BASE_URL`. Tuning knobs such as concurrency, effort, and web-search `max_uses` live in `research/config.py`.
 
 ## Product flags
 

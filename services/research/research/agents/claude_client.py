@@ -16,7 +16,7 @@ from typing import Any, Protocol
 import anthropic
 from pydantic import BaseModel
 
-from research.config import FALLBACK_BETA, WEB_SEARCH_TOOL_TYPE, Settings
+from research.config import FALLBACK_BETA, FALLBACK_MODELS, WEB_SEARCH_TOOL_TYPE, Settings
 
 log = logging.getLogger(__name__)
 
@@ -173,6 +173,13 @@ class _Usage:
         self.cache_write += getattr(usage, "cache_creation_input_tokens", 0) or 0
 
 
+def fallback_kwargs(model: str) -> dict[str, Any]:
+    """`fallbacks="default"` + its beta header for models documented to accept it; nothing otherwise."""
+    if model in FALLBACK_MODELS:
+        return {"fallbacks": "default", "betas": [FALLBACK_BETA]}
+    return {}
+
+
 def _fallback_ran(message: Any) -> bool:
     if any(getattr(b, "type", None) == "fallback" for b in message.content):
         return True
@@ -235,12 +242,12 @@ class ClaudeClient:
         usage = _Usage()
         fallback = False
         message: Any = None
+        fallback_params = fallback_kwargs(params["model"])
         for _ in range(self._settings.max_pause_continuations + 1):
             messages = [user_turn] + ([{"role": "assistant", "content": blocks}] if blocks else [])
             async with self._client.beta.messages.stream(
                 **{**params, "messages": messages},
-                betas=[FALLBACK_BETA],
-                fallbacks="default",
+                **fallback_params,
             ) as stream:
                 message = await stream.get_final_message()
             usage.add(message.usage)

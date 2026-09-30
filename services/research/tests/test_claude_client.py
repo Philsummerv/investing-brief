@@ -10,6 +10,7 @@ from research.agents.claude_client import (
     LLMRequest,
     RefusalError,
     TruncatedError,
+    fallback_kwargs,
     web_search_tool,
 )
 from research.config import FALLBACK_BETA
@@ -185,3 +186,9 @@ async def test_batch_results_keyed_by_custom_id_and_refusals_retried_sync() -> N
     assert out["compose-b"].text == "B via fallback"
     assert messages.requests[0]["fallbacks"] == "default"
     assert isinstance(out["compose-c"], LLMError)
+
+
+def test_fallback_kwargs_only_for_documented_models():
+    assert fallback_kwargs("claude-opus-5") == {"fallbacks": "default", "betas": [FALLBACK_BETA]}
+    assert fallback_kwargs("claude-sonnet-5") == {}
+    assert fallback_kwargs("claude-haiku-4-5") == {}
