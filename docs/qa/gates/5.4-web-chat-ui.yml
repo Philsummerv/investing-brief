@@ -2,20 +2,28 @@ schema: 1
 story: '5.4'
 story_title: Web chat UI
 gate: CONCERNS
-status_reason: The code meets all three ACs on reading (session-derived user_id, server-only secret, spec error
-  copy, sticky disclaimer, labeled keyboard-operable form, https-only markdown links), but there are no automated
-  tests for the route or UI states and the manual state checks haven't run. Web-only verification is pending CI.
+status_reason: >-
+  AC1 now has executed evidence. src/app/api/chat/route.test.ts (17 tests) ran green in CI run
+  36656213885 and covers the 401 with no upstream call, the session user id used even when the body sends user_id,
+  the X-Service-Secret header, and every status mapping including timeout 504 and unreachable 503. AC2 (permanent
+  disclaimer, loading, error with draft restore) and AC3 (keyboard and labels) still have no executed test. The E2E
+  never visits /chat, and the manual state checklist against a live chat service hasn't run. So WCHAT-001 stays
+  open (medium), narrowed to the UI.
 reviewer: Quinn (BMAD QA, emulated)
-updated: '2026-09-16T00:00:00Z'
+updated: '2026-09-30T00:00:00Z'
 top_issues:
 - id: WCHAT-001
   severity: medium
-  finding: 'No automated evidence for any AC: the route status mappings and UI states are unverified.'
-  suggested_action: Add a Vitest route-handler test (mock fetch and the supabase server client; include a body-supplied
-    user_id that must be ignored), a Playwright banner/label check, and run the manual state checklist.
+  finding: 'Partly closed. The route mappings are tested and ran in CI. AC2 and AC3 have no executed evidence:
+    no test renders /chat (banner, "Message" label, Send button, "Thinking…", error alert that restores the draft).'
+  suggested_action: Add a Playwright step to the signed-in E2E that opens /chat and checks the banner, the labelled
+    textarea and the Send button. Stub /api/chat with page.route to check "Thinking…", a 503 error alert with the
+    text restored to the box, and a 200 reply. No chat service is needed. Run the live checklist (docker compose up
+    chat) in 3.7 or 1.5.
   refs:
-  - apps/web/src/app/api/chat/route.ts
   - apps/web/src/app/chat/chat-client.tsx
+  - apps/web/src/app/chat/page.tsx
+  - apps/web/e2e/onboarding.spec.ts
   owner: web-app
 - id: WCHAT-002
   severity: low
@@ -56,15 +64,31 @@ top_issues:
 nfr_validation:
   security:
     status: PASS
-    notes: Session-derived identity, server-only secret, no raw HTML, https-only links.
+    notes: Session-derived identity (tested, body user_id ignored), server-only secret, no raw HTML, https-only links.
   performance:
     status: PASS
     notes: Single proxy hop, 90 s timeout.
   reliability:
     status: CONCERNS
-    notes: Timeout and platform limit untested (WCHAT-005).
+    notes: Timeout and unreachable mappings are now tested; the platform limit is still unconfirmed (WCHAT-005) and
+      the UI error path is untested (WCHAT-001).
   maintainability:
-    status: CONCERNS
-    notes: No tests (WCHAT-001).
+    status: PASS
+    notes: Route-handler test with mocked fetch and Supabase server client.
+evidence:
+  ci_run: 36656213885 (workflow_dispatch, head f4c5a89 = PR #1 head, all five jobs success)
+  vitest:
+  - src/app/api/chat/route.test.ts (17 passed)
+  - src/lib/markdown-lite.test.ts (6 passed; https-only links)
+  playwright: none for /chat (onboarding.spec.ts doesn't visit it)
+  eslint_build: web job lint and next build passed; /chat and /api/chat compiled as dynamic routes
+history:
+- date: '2026-09-16'
+  gate: CONCERNS
+  note: Code met all ACs on reading; no tests (WCHAT-001, medium).
+- date: '2026-09-30'
+  gate: CONCERNS
+  note: Web re-review after green CI. WCHAT-001 route part closed; the UI part (AC2, AC3) stays open as medium.
+    WCHAT-002 to 006 unchanged.
 waiver:
   active: false

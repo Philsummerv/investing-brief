@@ -1,35 +1,23 @@
 schema: 1
 story: '4.5'
 story_title: Unsubscribe flow (GET confirm / POST act / one-click)
-gate: CONCERNS
-status_reason: Implementation is correct and secure (GET read-only, constant-time HMAC, audit row first, no duplicate
-  rows, RFC 8058 status codes, proxy exclusions); both token vectors independently recomputed by QA. The AC1 no-write
-  proof is an E2E that has never run and checks the flag but not consent rows. Web-only verification is pending
-  CI.
+gate: PASS
+status_reason: >-
+  UNSUB-001 and UNSUB-003 are closed by tests that ran green in CI (run 36656213885, head f4c5a89).
+  The GET page's lookup is unit-tested against a read-only fake that throws on any write. The route test covers
+  form, query and one-click POSTs (urlencoded, charset, no content type, multipart), idempotency, bad tokens and DB
+  errors. The Playwright E2E ran against local Supabase with all four migrations applied. It asserts that the GET
+  changes neither the flag nor the consents count, and that the POST sets both. Only low findings remain: UNSUB-002
+  (accepted), UNSUB-004 (waits on counsel), UNSUB-005 (now covered at unit level) and UNSUB-006 (new).
 reviewer: Quinn (BMAD QA, emulated)
-updated: '2026-09-16T00:00:00Z'
+updated: '2026-09-30T00:00:00Z'
 top_issues:
-- id: UNSUB-001
-  severity: low
-  finding: The GET no-write E2E asserts only email_unsubscribed (not consent rows) and has never run.
-  suggested_action: Assert the consents count is unchanged; add a Vitest inspect() test with a select-only mocked
-    admin client; run E2E via workflow_dispatch.
-  refs:
-  - apps/web/e2e/onboarding.spec.ts:219-221
-  owner: web-app
 - id: UNSUB-002
   severity: low
   finding: Concurrent one-click and form POSTs can both insert a consent row.
   suggested_action: Accept, or use a conditional update ... where email_unsubscribed=false returning first.
   refs:
   - apps/web/src/app/api/unsubscribe/route.ts:31-42
-  owner: web-app
-- id: UNSUB-003
-  severity: low
-  finding: A multipart/form-data one-click body isn't detected (unsubscribes, but returns 303 instead of 200).
-  suggested_action: Detect List-Unsubscribe=One-Click whatever the content type.
-  refs:
-  - apps/web/src/lib/unsubscribe-request.ts:12
   owner: web-app
 - id: UNSUB-004
   severity: low
@@ -41,24 +29,51 @@ top_issues:
   owner: web-app
 - id: UNSUB-005
   severity: low
-  finding: No E2E for one-click success or a second POST writing no second row.
-  suggested_action: Add both.
+  finding: No E2E for one-click success or for a second POST writing no second row. Both are now covered at unit
+    level (route.test.ts one-click 200 and idempotent repeat), so only the real-Postgres path is missing.
+  suggested_action: Add both to the E2E when convenient.
   refs:
   - apps/web/e2e/onboarding.spec.ts
+  owner: web-app
+- id: UNSUB-006
+  severity: low
+  finding: The E2E consents-count check ignores the query error. If the count query failed, it would compare null
+    with null and pass.
+  suggested_action: Assert that the count query has no error and returns a number before comparing.
+  refs:
+  - apps/web/e2e/onboarding.spec.ts:217-227
   owner: web-app
 nfr_validation:
   security:
     status: PASS
     notes: timingSafeEqual with a length check, UUID payload validation, server-only admin client, fixed same-origin
-      redirects.
+      redirects. Forged, truncated and malformed tokens are rejected before any DB client is created (tested).
   performance:
     status: PASS
     notes: Two queries per POST.
   reliability:
     status: PASS
-    notes: Audit row first, idempotent.
+    notes: Audit row first (tested; the flag isn't set when the insert fails) and idempotent (tested).
   maintainability:
     status: PASS
-    notes: Pure token and parsing modules with unit tests.
+    notes: Pure token, parsing and inspect modules with unit tests; injectable admin client.
+evidence:
+  ci_run: 36656213885 (workflow_dispatch, head f4c5a89 = PR #1 head, all five jobs success)
+  vitest:
+  - src/lib/unsubscribe.test.ts (26 passed)
+  - src/lib/unsubscribe-inspect.test.ts (11 passed)
+  - src/app/api/unsubscribe/route.test.ts (19 passed)
+  - src/proxy.test.ts (16 passed)
+  playwright:
+  - onboarding.spec.ts:32 invited user can sign up ... and unsubscribe (passed; the unsubscribe step ran because
+    UNSUBSCRIBE_SIGNING_SECRET is set in the e2e job)
+  - onboarding.spec.ts:245 unsubscribe endpoints never act on GET (passed)
+history:
+- date: '2026-09-16'
+  gate: CONCERNS
+  note: Code correct. The AC1 no-write proof was an E2E that had never run and didn't check consent rows (UNSUB-001).
+- date: '2026-09-30'
+  gate: PASS
+  note: Web re-review after green CI. UNSUB-001 and UNSUB-003 closed; UNSUB-006 (low) added.
 waiver:
   active: false

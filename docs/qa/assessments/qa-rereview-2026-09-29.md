@@ -83,3 +83,24 @@ No high finding is open, and the only FAIL is cleared. The branch can merge **on
 4. **4.2 reviewer** has code (`research/agents/reviewer.py`, now with per-mode prompts) but the story is Draft and hasn't been QA-reviewed. It's the second line for format_only framing (COMP-006) and a natural home for the MACRO-006 check, and every brief must pass it to become viewable or delivered. Review it before the first real run.
 5. **Founder setup:** Supabase project with migrations, Vercel root dir, Resend and Postmark, and Anthropic, Finnhub, and SEC UA keys. Finnhub free is personal-use only, so it's acceptable for the founder loop only (`DATA_LICENSE_CONFIRMED` stays false).
 6. **Not blocking the founder loop, but blocking any other user:** 5.7 advice eval, counsel review (KB-004, SMS copy), a commercial data license, SMS-007 before SMS is ever enabled, and KB-006 (PO decision).
+
+## 2026-09-30 web addendum (4.5, 5.4)
+
+> Quinn (BMAD QA, emulated). Branch `wip/qa-fixes-2026-09-16` at `f4c5a89` (PR #1 head). No application code modified; no Node tooling run locally.
+
+**CI evidence:** run 36656213885 (workflow_dispatch, head `f4c5a89`). All five jobs passed: `changes`, `research`, `chat`, `web` and `e2e`.
+- **web:** ESLint clean. Vitest ran 13 files and 189 tests, all passing, none skipped. That includes `app/api/chat/route.test.ts` (17), `app/api/unsubscribe/route.test.ts` (19), `lib/unsubscribe-inspect.test.ts` (11), `lib/unsubscribe.test.ts` (26), `brief-state` (14), `sms-opt-out` (4), `delivery` (27) and `proxy` (16). `next build` passed.
+- **e2e:** `supabase start` (Postgres 17.6) applied all four migrations, including `20260916030000_qa_fixes.sql`, and the seed loaded 14 securities. Playwright ran 3 tests against the production build: 3 passed, 0 skipped (the onboarding and unsubscribe flow, "unsubscribe endpoints never act on GET", and the protected-route redirect).
+- **research / chat:** Python 3.12; `ruff check` clean; 179 and 253 passed (same counts as the local 3.13 runs).
+- Commits since `0800887`: the two e2e locator fixes (`8b25710`, `f4c5a89`) only add `exact: true`, so they tighten the tests. `4be4be4` adds `pull-requests: read` for paths-filter. None of them weakens a test.
+
+| Story | Before | After | Status | Why |
+|---|---|---|---|---|
+| 4.5 | CONCERNS | **PASS** | Review → **Done** | UNSUB-001 and UNSUB-003 closed by tests that ran, including the E2E on real Postgres. Remaining: UNSUB-002, 004 and 005 (low) and **UNSUB-006 (low, new)**: the E2E consents-count helper ignores the query error, so a failing query would compare null with null and pass. |
+| 5.4 | CONCERNS | CONCERNS | Review | AC1 is now covered (route test). **WCHAT-001 stays medium, narrowed:** AC2 and AC3 (banner, loading, error with draft restore, label and keyboard) have no executed test, and no E2E opens `/chat`. Fix: an E2E step with `page.route("/api/chat")` stubs, which needs no chat service. WCHAT-002 to 006 (low) unchanged. |
+
+**Updated tally (all 10 re-reviewed stories): 1 PASS (4.5), 9 CONCERNS, 0 FAIL.**
+
+**1.1 and G1:** **G1 is satisfied.** The branch head that PR #1 would merge has a fully green CI run, including the web and e2e jobs. So the "no web code has ever run" concern for `5e3a080` and `95690ac` is closed, and so is Python 3.12 (condition 2, second half). 1.1 itself stays **CONCERNS** because SCAF-001 (medium, the Supabase CLI in the devcontainer) is still open. CI gets around it with `supabase/setup-cli` plus `supabase init --force`, since `supabase/config.toml` still isn't committed. That proves the migrations apply cleanly, but it doesn't fix the dev environment. The G1 wait on the other stories is lifted, but their 3.7 dependencies (the Python `PostgresStorage` paths, live Claude) are unchanged. The e2e job applying `20260916030000` cleanly is a useful partial signal for 3.7, but it doesn't exercise the Python SQL.
+
+**Merging PR #1 into `main`:** nothing blocks it. No high findings are open, and the only medium in these two stories (WCHAT-001) is a test gap, not a defect. Still open and non-blocking: `ruff format --check` isn't in CI; `supabase/tests/rls.sql` isn't wired into CI; the e2e job runs only on workflow_dispatch or `main`, so later PR pushes won't run it unless it's dispatched again; and the migration/web deploy coupling in item 3 above still applies. Item 4 above is relaxed for web-only stories. A green workflow_dispatch run on the exact commit being merged counts as G1, which is why 4.5 is Done before the merge. If a post-merge `main` run fails, reopen it.
