@@ -88,6 +88,15 @@ def test_request_shape(storage, settings):
         "search_knowledge_base",
     }
     assert not any(t.get("type", "").startswith("web_search") for t in call["tools"])
+
+
+def test_request_shape_sonnet_omits_fallbacks(storage, settings):
+    settings = settings.model_copy(update={"model_chat": "claude-sonnet-5"})
+    client = FakeClaude([response(text_block("ok"), model="claude-sonnet-5")])
+    make_assistant(storage, settings, client).respond(profile(storage), "web", "hi")
+    call = client.calls[0]
+    assert call["model"] == "claude-sonnet-5"
+    assert "fallbacks" not in call and "betas" not in call
     policy_block, user_block = call["system"]
     assert policy_block["cache_control"] == {"type": "ephemeral"}
     assert TODAY.isoformat() in user_block["text"]

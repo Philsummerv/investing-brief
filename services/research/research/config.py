@@ -12,7 +12,9 @@ from typing import Literal
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-DEFAULT_MODEL = "claude-opus-5"
+# Founder-testing default (2026-09-29): Sonnet 5 costs 60% less than Opus 5. Switch back to claude-opus-5
+# (or set MODEL_* per agent) before inviting other users.
+DEFAULT_MODEL = "claude-sonnet-5"
 
 
 @dataclass(frozen=True)
@@ -50,6 +52,8 @@ BATCH_DISCOUNT = Decimal("0.5")
 
 # Server-side refusal fallback: `fallbacks="default"` requires exactly this beta header.
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+# Models documented to accept `fallbacks="default"`. Others get no fallback; refusals are still handled.
+FALLBACK_MODELS = frozenset({"claude-opus-5", "claude-opus-5-5", "claude-fable-5", "claude-fable-5-1"})
 
 WEB_SEARCH_TOOL_TYPE = "web_search_20260209"
 

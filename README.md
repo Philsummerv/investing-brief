@@ -35,11 +35,11 @@ A daily AI research brief for US retail investors.
             │   inbound webhooks: Twilio SMS, Resend/Postmark inbound email     │
             └───────────────────────────────────────────────────────────────────┘
  External data: SEC EDGAR (free), Finnhub or FMP (prices, news, earnings calendar,
-                symbol list), FRED (macro), Claude API (claude-opus-5 + web_search)
+                symbol list), FRED (macro), Claude API (claude-sonnet-5 for founder testing + web_search)
 ```
 
-- **Research** (`services/research`): collectors are plain Python. The analyst, macro, composer, and reviewer agents use `claude-opus-5`. Web search is limited to reputable domains, and the Batches API is used for composing and reviewing.
-- **Chat** (`services/chat`): uses `claude-opus-5` with four read-only tools (today's brief, holdings, ticker digest, knowledge-base search) and no web access. It has a regex output guard, a per-user daily cap, and every message is stored for audit.
+- **Research** (`services/research`): collectors are plain Python. The analyst, macro, composer, and reviewer agents use `claude-sonnet-5` during founder testing (switch to `claude-opus-5` via `MODEL_*` before inviting other users). Web search is limited to reputable domains, and the Batches API is used for composing and reviewing.
+- **Chat** (`services/chat`): uses `claude-sonnet-5` during founder testing (`MODEL_CHAT`) with four read-only tools (today's brief, holdings, ticker digest, knowledge-base search) and no web access. It has a regex output guard, a per-user daily cap, and every message is stored for audit.
 - **Shared contracts:** all three apps read and write the same Postgres tables. The JSON shapes, disclaimer text, and cross-service conventions are in [`docs/CONTRACTS.md`](docs/CONTRACTS.md).
 
 ## Repo layout

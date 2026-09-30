@@ -28,7 +28,8 @@ class Settings(BaseSettings):
 
     # Claude
     anthropic_api_key: str = ""
-    model_chat: str = "claude-opus-5"
+    # Founder-testing default (2026-09-29); switch to claude-opus-5 before inviting other users.
+    model_chat: str = "claude-sonnet-5"
     chat_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     chat_max_tokens: int = 8000
     chat_max_iterations: int = 6

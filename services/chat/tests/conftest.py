@@ -98,6 +98,8 @@ def settings() -> Settings:
         email_from="Investing Brief <brief@example.com>",
         email_reply_to="reply@inbound.example.com",
         support_email="help@example.com",
+        # Pinned so the Opus-only paths (fallbacks, mid-conversation system) stay covered.
+        model_chat="claude-opus-5",
         chat_daily_message_cap=30,
         chat_sms_daily_message_cap=10,
         sms_sync_reply_seconds=5.0,
