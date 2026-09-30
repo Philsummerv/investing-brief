@@ -74,7 +74,8 @@ test("invited user can sign up, add holdings, set preferences and unsubscribe", 
   });
 
   await test.step("add a holding with ticker autocomplete", async () => {
-    await page.getByRole("combobox", { name: "Ticker" }).fill("AAPL");
+    // exact: the watchlist box ("Add a ticker to your watchlist") also matches a substring search.
+    await page.getByRole("combobox", { name: "Ticker", exact: true }).fill("AAPL");
     await page.getByRole("option", { name: /^AAPL/ }).click();
     if (GOAL_AWARE) {
       await page.getByLabel("Position size (optional)").selectOption("shares");
