@@ -193,7 +193,7 @@ test("invited user can sign up, add holdings, set preferences and unsubscribe", 
   });
 
   await test.step("dashboard first-brief state and archive", async () => {
-    await expect(page.getByRole("heading", { name: "Today" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
     await expect(page.getByText(/Your first brief arrives/)).toBeVisible();
     await expect(page.getByText("Educational information only — not investment, tax, or legal advice.").first()).toBeVisible();
 
