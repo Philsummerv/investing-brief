@@ -43,4 +43,10 @@ def build_provider(settings: Settings, http: httpx.AsyncClient) -> MarketDataPro
             limiter=RateLimiter(settings.finnhub_min_interval_seconds),
             attempts=settings.http_attempts,
         )
+    if settings.market_data_provider == "stub":
+        from research.collect.stub_provider import StubMarketDataProvider
+        from research.testing import require_test_seams_allowed
+
+        require_test_seams_allowed("MARKET_DATA_PROVIDER=stub")
+        return StubMarketDataProvider()
     raise ValueError(f"Unknown MARKET_DATA_PROVIDER {settings.market_data_provider!r}")

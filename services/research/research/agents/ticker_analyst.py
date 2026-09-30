@@ -26,7 +26,8 @@ from research.agents.digest_utils import (
 )
 from research.config import Settings
 from research.db import Storage
-from research.models import Development, RawTickerData, Source, TickerDigest, UpcomingEvent
+from research.models import Development, Holding, RawTickerData, Source, TickerDigest, UpcomingEvent
+from research.ops.budget import BudgetGate
 from research.policy import (
     ADVICE_POLICY_FORMAT_ONLY,
     COVERAGE_UNAVAILABLE_HEADLINE,
@@ -268,6 +269,7 @@ def research_request(raw: RawTickerData, run_date: date, settings: Settings) -> 
         max_tokens=settings.max_tokens_research,
         effort=settings.effort_research,
         tools=[web_search_tool(settings.analyst_web_search_max_uses, settings.reputable_domains)],
+        symbol=raw.symbol,
     )
 
 
@@ -287,6 +289,7 @@ def structure_request(
         max_tokens=settings.max_tokens_structure,
         effort=settings.effort_structure,
         output_schema=output_schema(TickerDigest),
+        symbol=raw.symbol,
     )
 
 
@@ -351,9 +354,15 @@ async def analyze(
     force: bool = False,
     deadline: datetime | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    budget: BudgetGate | None = None,
+    holdings: Sequence[Holding] | None = None,
 ) -> dict[str, TickerDigest]:
     """With a deadline: no new analyst calls after deadline - BATCH_FALLBACK_MARGIN_MINUTES, and calls still
-    running at the deadline are canceled. Those tickers get a degraded digest with cause "deadline"."""
+    running at the deadline are canceled. Those tickers get a degraded digest with cause "deadline".
+
+    With a budget gate: it is checked right before each analyst dispatch, in `dispatch_order`. Once today's
+    spend reaches LLM_DAILY_BUDGET_USD, the remaining tickers get a degraded digest with cause "budget".
+    `holdings` (for the priority order) defaults to every onboarded user's holdings."""
     dispatch_cutoff = (
         deadline - timedelta(minutes=settings.batch_fallback_margin_minutes) if deadline is not None else None
     )
@@ -385,11 +394,17 @@ async def analyze(
         tokens_in: int | None = None
         tokens_out: int | None = None
         async with sem:
-            if deadline is None or takes_quiet_shortcut(raw, run_date, settings):
-                digest, model, tokens_in, tokens_out = await analyze_symbol(raw, run_date, llm, settings)
-            elif dispatch_cutoff is not None and clock() >= dispatch_cutoff:
+            quiet = takes_quiet_shortcut(
+                raw, run_date, settings
+            )  # no LLM call, so no deadline or budget check
+            if not quiet and dispatch_cutoff is not None and clock() >= dispatch_cutoff:
                 log.warning("analyst %s not dispatched: past cutoff %s", raw.symbol, dispatch_cutoff)
                 digest, model = degraded_digest(raw, raw.symbol, run_date, "deadline")
+            elif not quiet and budget is not None and await budget.check() == "over":
+                log.warning("analyst %s not dispatched: daily LLM budget reached", raw.symbol)
+                digest, model = degraded_digest(raw, raw.symbol, run_date, "budget")
+            elif deadline is None or quiet:
+                digest, model, tokens_in, tokens_out = await analyze_symbol(raw, run_date, llm, settings)
             else:
                 remaining = max(0.0, (deadline - clock()).total_seconds())
                 try:
@@ -404,5 +419,41 @@ async def analyze(
         )
         out[raw.symbol] = digest
 
-    await asyncio.gather(*(one(raw_by_symbol[s]) for s in symbols if s in raw_by_symbol))
+    if holdings is None:
+        holdings = storage.list_holdings([p.user_id for p in storage.list_profiles()])
+    ordered = dispatch_order(
+        [raw_by_symbol[s] for s in symbols if s in raw_by_symbol],
+        holdings,
+        run_date,
+        settings,
+    )
+    # Tasks start in this order and asyncio.Semaphore wakes waiters first-in first-out, so analyst calls are
+    # dispatched in priority order and the budget cap cuts the lowest-priority tickers (D5).
+    await asyncio.gather(*(one(raw) for raw in ordered))
     return out
+
+
+def dispatch_order(
+    raws: Sequence[RawTickerData], holdings: Sequence[Holding], run_date: date, settings: Settings
+) -> list[RawTickerData]:
+    """docs/CONTRACTS.md#llm-usage (D5). Quiet tickers first (they make no LLM call), then the rest by
+    (a) has filings or news, (b) number of holders, (c) summed position weight, then symbol. Weights are
+    skipped in `format_only` mode. This only decides who gets analyzed first, never the order of a brief."""
+    holders: dict[str, set[str]] = {}
+    weight: dict[str, float] = {}
+    for h in holdings:
+        holders.setdefault(h.symbol, set()).add(h.user_id)
+        if h.weight_pct is not None:
+            weight[h.symbol] = weight.get(h.symbol, 0.0) + h.weight_pct
+    use_weights = settings.personalization_mode != "format_only"
+
+    def key(raw: RawTickerData) -> tuple[bool, int, int, float, str]:
+        return (
+            not takes_quiet_shortcut(raw, run_date, settings),
+            -int(bool(raw.filings or raw.news)),
+            -len(holders.get(raw.symbol, ())),
+            -(weight.get(raw.symbol, 0.0) if use_weights else 0.0),
+            raw.symbol,
+        )
+
+    return sorted(raws, key=key)

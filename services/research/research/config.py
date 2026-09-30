@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import time
+from decimal import Decimal
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, SecretStr
@@ -12,6 +15,40 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # Founder-testing default (2026-09-29): Sonnet 5 costs 60% less than Opus 5. Switch back to claude-opus-5
 # (or set MODEL_* per agent) before inviting other users.
 DEFAULT_MODEL = "claude-sonnet-5"
+
+
+@dataclass(frozen=True)
+class ModelPrice:
+    """USD per million tokens. `cache_write` is the 5-minute TTL rate (1.25x input), the only TTL we use."""
+
+    input: Decimal
+    output: Decimal
+    cache_read: Decimal
+    cache_write: Decimal
+
+
+def _price(input_: str, output: str, cache_read: str) -> ModelPrice:
+    inp = Decimal(input_)
+    return ModelPrice(inp, Decimal(output), Decimal(cache_read), inp * Decimal("1.25"))
+
+
+# docs/CONTRACTS.md#llm-usage: the ONE research-side price table (research/ops/usage.py reads it).
+# Anthropic list prices, first-party API, checked 2026-09-30: cache reads are 0.1x input (0.05x on Opus 5.5),
+# 5-minute cache writes 1.25x input. Batch requests are billed at 50% of every token rate. Web search is
+# $10 per 1,000 searches and is not discounted for batch. Update this table when prices change.
+# Models not listed here are costed at the most expensive listed rate (with a WARNING); see UNKNOWN_MODEL_PRICE.
+MODEL_PRICES: dict[str, ModelPrice] = {
+    "claude-opus-5": _price("5.00", "25.00", "0.50"),
+    "claude-opus-5-5": _price("4.00", "20.00", "0.20"),
+    "claude-sonnet-5": _price("2.00", "10.00", "0.20"),
+    "claude-haiku-4-5": _price("1.00", "5.00", "0.10"),
+    # Possible targets of the server-side refusal fallback (`fallbacks="default"`).
+    "claude-opus-4-8": _price("5.00", "25.00", "0.50"),
+    "claude-sonnet-4-6": _price("3.00", "15.00", "0.30"),
+}
+UNKNOWN_MODEL_PRICE: ModelPrice = max(MODEL_PRICES.values(), key=lambda p: (p.output, p.input))
+WEB_SEARCH_USD_PER_1K = Decimal("10.00")
+BATCH_DISCOUNT = Decimal("0.5")
 
 # Server-side refusal fallback: `fallbacks="default"` requires exactly this beta header.
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -109,7 +146,8 @@ class Settings(BaseSettings):
     # Batches stop being polled, and analysts stop being dispatched, this long before the deadline.
     batch_fallback_margin_minutes: float = 10.0
 
-    market_data_provider: Literal["finnhub"] = "finnhub"
+    # "stub" is a no-network test seam (research/collect/stub_provider.py); refused in Cloud Run.
+    market_data_provider: Literal["finnhub", "stub"] = "finnhub"
     # Quiet-ticker shortcut: skip the model when nothing happened and |move| is below this.
     quiet_move_pct: float = 1.0
     quiet_event_window_days: int = 7
@@ -132,6 +170,16 @@ class Settings(BaseSettings):
     unsubscribe_signing_secret: SecretStr | None = None
 
     delivery_max_attempts: int = 3
+
+    # docs/CONTRACTS.md#llm-usage (D4/D5): every Claude call counts; only the ticker analyst degrades.
+    llm_daily_budget_usd: float = Field(default=10.0, gt=0)
+    # Founder alerts (ops_alerts, docs/CONTRACTS.md#pipeline-runs). Empty: alerts are logged only.
+    admin_alert_email: str = ""
+
+    # Test seams for the CI integration job (Story 3.7). All refuse to activate when CLOUD_RUN_EXECUTION is set.
+    research_fake_llm: bool = False  # research/testing/fake_llm.py instead of Claude
+    research_fake_senders: bool = False  # record sends in memory instead of Resend/Twilio
+    sec_fixtures_dir: Path | None = None  # read EDGAR JSON from this folder instead of sec.gov
 
     @property
     def reputable_domains(self) -> tuple[str, ...]:

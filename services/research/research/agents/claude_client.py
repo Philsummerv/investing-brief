@@ -9,14 +9,16 @@ import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 import anthropic
 from pydantic import BaseModel
 
+from research.calendar_utils import market_today
 from research.config import FALLBACK_BETA, FALLBACK_MODELS, WEB_SEARCH_TOOL_TYPE, Settings
+from research.ops.usage import Outcome, UsageRecorder, UsageRow, cost_usd, stage_from_tag
 
 log = logging.getLogger(__name__)
 
@@ -74,6 +76,9 @@ class LLMRequest:
     effort: str | None = None
     tools: list[dict[str, Any]] | None = None
     output_schema: dict[str, Any] | None = None
+    # Ledger attribution only (llm_usage.symbol / user_id); never sent to the API.
+    symbol: str | None = None
+    user_id: str | None = None
 
     def base_params(self) -> dict[str, Any]:
         output_config: dict[str, Any] = {}
@@ -105,6 +110,7 @@ class LLMResult:
     output_tokens: int = 0
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
+    web_search_requests: int = 0
     fallback_used: bool = False
     source_urls: list[str] = field(default_factory=list)
 
@@ -162,7 +168,7 @@ def _text_of(blocks: list[Any]) -> str:
 
 class _Usage:
     def __init__(self) -> None:
-        self.input = self.output = self.cache_read = self.cache_write = 0
+        self.input = self.output = self.cache_read = self.cache_write = self.web_search = 0
 
     def add(self, usage: Any) -> None:
         if usage is None:
@@ -171,6 +177,16 @@ class _Usage:
         self.output += getattr(usage, "output_tokens", 0) or 0
         self.cache_read += getattr(usage, "cache_read_input_tokens", 0) or 0
         self.cache_write += getattr(usage, "cache_creation_input_tokens", 0) or 0
+        server_tools = getattr(usage, "server_tool_use", None)
+        self.web_search += getattr(server_tools, "web_search_requests", 0) or 0
+
+    def any(self) -> bool:
+        return bool(self.input or self.output or self.cache_read or self.cache_write or self.web_search)
+
+    def fill(self, result: LLMResult) -> None:
+        result.input_tokens, result.output_tokens = self.input, self.output
+        result.cache_read_tokens, result.cache_write_tokens = self.cache_read, self.cache_write
+        result.web_search_requests = self.web_search
 
 
 def fallback_kwargs(model: str) -> dict[str, Any]:
@@ -195,8 +211,10 @@ class ClaudeClient:
         *,
         clock: Callable[[], datetime] | None = None,
         sleep: Callable[[float], Awaitable[None]] | None = None,
+        recorder: UsageRecorder | None = None,
     ) -> None:
         self._settings = settings
+        self._recorder = recorder
         if client is None:
             api_key = settings.anthropic_api_key.get_secret_value() if settings.anthropic_api_key else None
             client = anthropic.AsyncAnthropic(api_key=api_key)
@@ -242,39 +260,80 @@ class ClaudeClient:
         usage = _Usage()
         fallback = False
         message: Any = None
+        model = req.model
         fallback_params = fallback_kwargs(params["model"])
-        for _ in range(self._settings.max_pause_continuations + 1):
-            messages = [user_turn] + ([{"role": "assistant", "content": blocks}] if blocks else [])
-            async with self._client.beta.messages.stream(
-                **{**params, "messages": messages},
-                **fallback_params,
-            ) as stream:
-                message = await stream.get_final_message()
-            usage.add(message.usage)
-            fallback = fallback or _fallback_ran(message)
-            blocks = blocks + list(message.content)
-            if message.stop_reason != "pause_turn":
-                break
-            log.info("llm tag=%s pause_turn; continuing", tag)
-        else:
-            raise LLMError(
-                f"{tag}: still paused after {self._settings.max_pause_continuations} continuations"
-            )
+        outcome: Outcome = "error"
+        try:
+            for _ in range(self._settings.max_pause_continuations + 1):
+                messages = [user_turn] + ([{"role": "assistant", "content": blocks}] if blocks else [])
+                async with self._client.beta.messages.stream(
+                    **{**params, "messages": messages},
+                    **fallback_params,
+                ) as stream:
+                    message = await stream.get_final_message()
+                usage.add(message.usage)
+                model = message.model or model
+                fallback = fallback or _fallback_ran(message)
+                blocks = blocks + list(message.content)
+                if message.stop_reason != "pause_turn":
+                    break
+                log.info("llm tag=%s pause_turn; continuing", tag)
+            else:
+                raise LLMError(
+                    f"{tag}: still paused after {self._settings.max_pause_continuations} continuations"
+                )
+            outcome = _outcome(message.stop_reason)
+        finally:
+            # One ledger row per call that consumed tokens: refusals and truncations too, and calls that failed
+            # or were canceled after earlier `pause_turn` continuations had already been billed.
+            if outcome != "error" or usage.any():
+                self._record(tag, req, model, usage, batch=False, outcome=outcome)
 
         result = LLMResult(
             text=_text_of(blocks),
             stop_reason=message.stop_reason or "",
             model=message.model,
-            input_tokens=usage.input,
-            output_tokens=usage.output,
-            cache_read_tokens=usage.cache_read,
-            cache_write_tokens=usage.cache_write,
             fallback_used=fallback,
             source_urls=_collect_urls(blocks),
         )
+        usage.fill(result)
         _log_usage(tag, result)
         _raise_for_stop(message, tag)
         return result
+
+    def _record(
+        self, tag: str, req: LLMRequest, model: str, usage: _Usage, *, batch: bool, outcome: Outcome
+    ) -> None:
+        """docs/CONTRACTS.md#llm-usage. Costed at the model that answered, which a server-side refusal
+        fallback can make different from `req.model`."""
+        if self._recorder is None:
+            return
+        cost = cost_usd(
+            model,
+            usage.input,
+            usage.output,
+            usage.cache_read,
+            usage.cache_write,
+            usage.web_search,
+            batch=batch,
+        )
+        self._recorder.record(
+            UsageRow(
+                usage_date=market_today(self._now()),
+                stage=stage_from_tag(tag),
+                model=model,
+                cost_usd=cost,
+                symbol=req.symbol,
+                user_id=req.user_id,
+                batch=batch,
+                input_tokens=usage.input,
+                output_tokens=usage.output,
+                cache_read_tokens=usage.cache_read,
+                cache_write_tokens=usage.cache_write,
+                web_search_requests=usage.web_search,
+                outcome=outcome,
+            )
+        )
 
     async def run_batch(
         self, reqs: dict[str, LLMRequest], *, tag: str, deadline: datetime | None = None
@@ -348,7 +407,7 @@ class ClaudeClient:
         batch = await self._wait_for_batch(batch, stop_waiting, tag=tag, report=report)
         if batch.processing_status == "ended":
             async for item in await self._client.messages.batches.results(batch.id):
-                self._take_batch_item(item, results, retry, tag=tag)
+                self._take_batch_item(item, reqs, results, retry, tag=tag)
 
     async def _cancel_quietly(self, batch_id: str | None, *, tag: str) -> None:
         """Best effort, so a batch we stopped tracking doesn't keep running (and billing) next to the sync calls."""
@@ -391,7 +450,13 @@ class ClaudeClient:
         return batch
 
     def _take_batch_item(
-        self, item: Any, results: dict[str, LLMResult | LLMError], retry: list[str], *, tag: str
+        self,
+        item: Any,
+        reqs: dict[str, LLMRequest],
+        results: dict[str, LLMResult | LLMError],
+        retry: list[str],
+        *,
+        tag: str,
     ) -> None:
         cid = item.custom_id
         outcome = item.result
@@ -401,8 +466,10 @@ class ClaudeClient:
                                model=message.model)  # fmt: skip
             usage = _Usage()
             usage.add(message.usage)
-            result.input_tokens, result.output_tokens = usage.input, usage.output
-            result.cache_read_tokens, result.cache_write_tokens = usage.cache_read, usage.cache_write
+            usage.fill(result)
+            # Errored, canceled, and expired batch items are not billed, so only succeeded items get a row.
+            req = reqs.get(cid) or LLMRequest(model=message.model, system="", user="", max_tokens=0)
+            self._record(tag, req, message.model, usage, batch=True, outcome=_outcome(message.stop_reason))
             _log_usage(f"{tag}:{cid}", result)
             try:
                 _raise_for_stop(message, f"{tag}:{cid}")
@@ -443,15 +510,18 @@ def _missed(tag: str, what: str, deadline: datetime) -> DeadlineMissedError:
 
 
 def _with_max_tokens(req: LLMRequest, max_tokens: int) -> LLMRequest:
-    return LLMRequest(
-        model=req.model,
-        system=req.system,
-        user=req.user,
-        max_tokens=max_tokens,
-        effort=req.effort,
-        tools=req.tools,
-        output_schema=req.output_schema,
-    )
+    return replace(req, max_tokens=max_tokens)
+
+
+def _outcome(stop_reason: str | None) -> Outcome:
+    """llm_usage.outcome (its check constraint allows ok, refused, truncated, error)."""
+    if stop_reason in ("end_turn", "stop_sequence"):
+        return "ok"
+    if stop_reason == "refusal":
+        return "refused"
+    if stop_reason == "max_tokens":
+        return "truncated"
+    return "error"
 
 
 def _raise_for_stop(message: Any, tag: str) -> None:
@@ -468,24 +538,25 @@ def _raise_for_stop(message: Any, tag: str) -> None:
 
 def _log_usage(tag: str, r: LLMResult) -> None:
     log.info(
-        "llm tag=%s model=%s stop=%s in=%d out=%d cache_read=%d cache_write=%d fallback=%s",
+        "llm tag=%s model=%s stop=%s in=%d out=%d cache_read=%d cache_write=%d web_search=%d fallback=%s",
         tag, r.model, r.stop_reason, r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_write_tokens,
-        r.fallback_used,
+        r.web_search_requests, r.fallback_used,
     )  # fmt: skip
 
 
 class LazyClaudeClient:
     """Builds the real client on first use so stages that never call the model need no API key."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, *, recorder: UsageRecorder | None = None) -> None:
         self._settings = settings
+        self._recorder = recorder
         self._client: ClaudeClient | None = None
 
     def _get(self) -> ClaudeClient:
         if self._client is None:
             if not self._settings.anthropic_api_key:
                 raise LLMError("ANTHROPIC_API_KEY is not set")
-            self._client = ClaudeClient(self._settings)
+            self._client = ClaudeClient(self._settings, recorder=self._recorder)
         return self._client
 
     async def complete(self, req: LLMRequest, *, tag: str) -> LLMResult:

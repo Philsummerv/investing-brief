@@ -6,8 +6,7 @@
 --   supabase test db
 --   psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/rls.sql      (DB_URL from `supabase status -o env`)
 --
--- NOTE: CI does not run this file yet (.github/workflows/ci.yml has no step for it). Story 1.4 wires it
--- into the e2e job after `supabase start`.
+-- CI runs it with psql in the `integration` job (.github/workflows/ci.yml, Story 3.7) after `supabase start`.
 --
 -- Everything runs in one transaction and is rolled back.
 

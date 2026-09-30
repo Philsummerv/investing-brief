@@ -22,6 +22,7 @@ jobs:
       web: ${{ steps.filter.outputs.web }}
       research: ${{ steps.filter.outputs.research }}
       chat: ${{ steps.filter.outputs.chat }}
+      integration: ${{ steps.filter.outputs.integration }}
     steps:
       - uses: actions/checkout@v4
       - id: filter
@@ -39,6 +40,12 @@ jobs:
             chat:
               - 'services/chat/**'
               - 'docs/CONTRACTS.md'
+              - '.github/workflows/ci.yml'
+            integration:
+              - 'services/**'
+              - 'supabase/**'
+              - 'scripts/seed_local_founder.py'
+              - 'scripts/check_founder_run.py'
               - '.github/workflows/ci.yml'
 
   web:
@@ -105,6 +112,99 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check .
       - run: pytest -q
+
+  # Story 3.7: both Python services against a real local Supabase Postgres (migrations + seed.sql), with
+  # no network: fake LLM, stub market data, SEC fixtures, and recording senders (all refused in Cloud Run).
+  integration:
+    needs: changes
+    if: >-
+      needs.changes.outputs.integration == 'true' || github.event_name == 'workflow_dispatch'
+      || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      RUN_DATE: '2026-09-16'   # a Wednesday trading day
+      RUN_NOW: '2026-09-16T12:00:00+00:00'   # 08:00 in New York: after the founder's 07:00 delivery time
+      SPLIT_DATE: '2026-09-17'
+      SPLIT_NOW: '2026-09-17T12:00:00+00:00'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Start Supabase and apply migrations
+        run: |
+          [ -f supabase/config.toml ] || supabase init --force
+          supabase start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor,realtime,storage-api
+          supabase status -o env > supabase.env
+          echo "supabase status keys (values hidden):"; cut -d= -f1 supabase.env
+          set -a; . ./supabase.env; set +a
+          echo "DATABASE_URL=${DB_URL:?DB_URL missing from supabase status}" >> "$GITHUB_ENV"
+      - name: RLS isolation tests (supabase/tests/rls.sql)
+        run: |
+          command -v psql || { sudo apt-get update -q && sudo apt-get install -y -q postgresql-client; }
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/rls.sql
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            services/research/pyproject.toml
+            services/chat/pyproject.toml
+      - name: Install both services
+        run: pip install -e "services/research[dev]" -e "services/chat[dev]"
+      - name: Research PostgresStorage tests
+        working-directory: services/research
+        run: pytest -m postgres -q -rs
+      - name: Chat PostgresStorage and /chat tests
+        working-directory: services/chat
+        run: pytest -m postgres -q -rs
+      - name: Seed the founder (invite + Auth admin API + profile + holdings)
+        run: |
+          set -a; . ./supabase.env; set +a
+          python scripts/seed_local_founder.py --email founder@example.com | tee -a "$GITHUB_ENV"
+      - name: Enable the no-network test seams for the pipeline steps
+        run: |
+          {
+            echo "RESEARCH_FAKE_LLM=1"
+            echo "RESEARCH_FAKE_SENDERS=1"
+            echo "MARKET_DATA_PROVIDER=stub"
+            echo "SEC_FIXTURES_DIR=fixtures/sec"
+            echo "UNSUBSCRIBE_SIGNING_SECRET=ci-dummy-secret"
+            echo "APP_BASE_URL=http://localhost:3000"
+          } >> "$GITHUB_ENV"
+      - name: Pipeline, all stages in one run (AC1)
+        working-directory: services/research
+        run: |
+          python -m research.run --stage collect,analyze,macro,compose,review,deliver --date "$RUN_DATE" \
+            --no-batch --ignore-deadlines --now "$RUN_NOW" --user "$FOUNDER_USER_ID"
+          python ../../scripts/check_founder_run.py --user "$FOUNDER_USER_ID" --date "$RUN_DATE"
+          # A second deliver run must not send again (sent once per brief and channel).
+          python -m research.run --stage deliver --date "$RUN_DATE" --now "$RUN_NOW" --user "$FOUNDER_USER_ID"
+          test "$(psql "$DATABASE_URL" -tAc "select count(*) from public.deliveries d join public.briefs b
+            on b.id = d.brief_id where b.user_id = '$FOUNDER_USER_ID' and b.date = '$RUN_DATE'")" = 1
+      - name: Pipeline split at review (brief is ready, then delivered)
+        working-directory: services/research
+        run: |
+          python -m research.run --stage collect,analyze,macro,compose,review --date "$SPLIT_DATE" \
+            --no-batch --ignore-deadlines --user "$FOUNDER_USER_ID"
+          python ../../scripts/check_founder_run.py --user "$FOUNDER_USER_ID" --date "$SPLIT_DATE" \
+            --expect-status ready --stages collect,analyze,macro,compose,review
+          python -m research.run --stage deliver --date "$SPLIT_DATE" --now "$SPLIT_NOW" --user "$FOUNDER_USER_ID"
+          python ../../scripts/check_founder_run.py --user "$FOUNDER_USER_ID" --date "$SPLIT_DATE"
+      - name: Dry run from a Postgres snapshot (writes out/, sends nothing)
+        working-directory: services/research
+        run: |
+          python -m research.run --stage all --date "$RUN_DATE" --dry-run --no-batch \
+            --user "$FOUNDER_USER_ID" --out out
+          test -s "out/$FOUNDER_USER_ID/brief.html"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: integration-debug
+          path: |
+            services/research/out
+          if-no-files-found: ignore
 
   # Full stack: local Supabase (Docker) + migrations + Playwright signup/onboarding flow.
   e2e:

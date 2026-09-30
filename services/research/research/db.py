@@ -8,6 +8,7 @@ import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -22,6 +23,7 @@ from research.models import (
     TickerDigest,
     WatchlistEntry,
 )
+from research.ops.usage import UsageRow
 
 BRIEF_UPDATABLE = frozenset(
     {"title", "markdown", "html", "sms_text", "items", "review_status", "review_notes", "status"}
@@ -138,6 +140,26 @@ class Storage(Protocol):
     ) -> None: ...
     def list_pipeline_runs(self, run_date: date) -> list[PipelineRun]: ...
 
+    # docs/CONTRACTS.md#llm-usage
+    def insert_llm_usage(self, row: UsageRow) -> None: ...
+    def llm_spend_on(self, usage_date: date) -> Decimal: ...
+
+    # docs/CONTRACTS.md#pipeline-runs: returns the new id, or None when (kind, dedupe_key) already exists.
+    def insert_ops_alert(
+        self, *, alert_date: date, kind: str, dedupe_key: str, detail: dict[str, Any]
+    ) -> int | None: ...
+    def mark_ops_alert_sent(self, alert_id: int, sent_at: datetime) -> None: ...
+
+
+@dataclass
+class OpsAlert:
+    id: int
+    alert_date: date
+    kind: str
+    dedupe_key: str
+    detail: dict[str, Any]
+    sent_at: datetime | None = None
+
 
 def _check_brief_fields(fields: dict[str, Any]) -> None:
     unknown = set(fields) - BRIEF_UPDATABLE
@@ -163,6 +185,8 @@ class InMemoryStorage:
         self.pipeline_runs: list[PipelineRun] = []
         # Numbers whose latest SMS consent event (any account or none) is an opt-out (SMS-001).
         self.opted_out_numbers: set[str] = set()
+        self.llm_usage: list[UsageRow] = []
+        self.ops_alerts: dict[tuple[str, str], OpsAlert] = {}
         self._mutex = threading.Lock()
 
     @classmethod
@@ -377,6 +401,27 @@ class InMemoryStorage:
 
     def list_pipeline_runs(self, run_date: date) -> list[PipelineRun]:
         return [r for r in self.pipeline_runs if r.run_date == run_date]
+
+    def insert_llm_usage(self, row: UsageRow) -> None:
+        self.llm_usage.append(row)
+
+    def llm_spend_on(self, usage_date: date) -> Decimal:
+        return sum((r.cost_usd for r in self.llm_usage if r.usage_date == usage_date), Decimal(0))
+
+    def insert_ops_alert(
+        self, *, alert_date: date, kind: str, dedupe_key: str, detail: dict[str, Any]
+    ) -> int | None:
+        with self._mutex:
+            if (kind, dedupe_key) in self.ops_alerts:
+                return None
+            alert = OpsAlert(len(self.ops_alerts) + 1, alert_date, kind, dedupe_key, dict(detail))
+            self.ops_alerts[(kind, dedupe_key)] = alert
+            return alert.id
+
+    def mark_ops_alert_sent(self, alert_id: int, sent_at: datetime) -> None:
+        for alert in self.ops_alerts.values():
+            if alert.id == alert_id:
+                alert.sent_at = sent_at
 
 
 # ---------------------------------------------------------------------------
@@ -621,3 +666,35 @@ class PostgresStorage:
             "select * from public.pipeline_runs where run_date = %s order by started_at", [run_date]
         )
         return [PipelineRun(**{**r, "id": str(r["id"]), "counts": r["counts"] or {}}) for r in rows]
+
+    def insert_llm_usage(self, row: UsageRow) -> None:
+        self._exec(
+            "insert into public.llm_usage (usage_date, run_id, stage, model, symbol, user_id, batch, input_tokens, "
+            "output_tokens, cache_read_tokens, cache_write_tokens, web_search_requests, cost_usd, outcome) "
+            "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            [
+                row.usage_date, row.run_id, row.stage, row.model, row.symbol, row.user_id, row.batch,
+                row.input_tokens, row.output_tokens, row.cache_read_tokens, row.cache_write_tokens,
+                row.web_search_requests, row.cost_usd, row.outcome,
+            ],
+        )  # fmt: skip
+
+    def llm_spend_on(self, usage_date: date) -> Decimal:
+        rows = self._all(
+            "select coalesce(sum(cost_usd), 0) as spent from public.llm_usage where usage_date = %s",
+            [usage_date],
+        )
+        return Decimal(rows[0]["spent"])
+
+    def insert_ops_alert(
+        self, *, alert_date: date, kind: str, dedupe_key: str, detail: dict[str, Any]
+    ) -> int | None:
+        rows = self._all(
+            "insert into public.ops_alerts (alert_date, kind, dedupe_key, detail) values (%s, %s, %s, %s) "
+            "on conflict (kind, dedupe_key) do nothing returning id",
+            [alert_date, kind, dedupe_key, self._jsonb(detail)],
+        )
+        return int(rows[0]["id"]) if rows else None
+
+    def mark_ops_alert_sent(self, alert_id: int, sent_at: datetime) -> None:
+        self._exec("update public.ops_alerts set sent_at = %s where id = %s", [sent_at, alert_id])
