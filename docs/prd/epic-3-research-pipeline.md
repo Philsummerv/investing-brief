@@ -1,10 +1,10 @@
 # Epic 3: Morning research pipeline
 
-> Sharded by the PO ("Sarah") on 2026-09-16 from `docs/prd.md` v0.3. **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
-> Precedence: product-owner decisions (PRD §1.3) > adopted overrides O1–O6 (PRD §1.3.1) > `docs/CONTRACTS.md` > PRD > architecture > plan.
+> Re-sharded by the PO ("Sarah") on 2026-09-29 from `docs/prd.md` v0.4 (first sharded 2026-09-16 from v0.3). **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
+> Precedence: product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F7) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1) > `docs/CONTRACTS.md` > PRD > architecture > plan.
 
 ## Sharding notes (PO)
-- **Covers:** FR11–FR17, NFR5, NFR15–NFR18. Decisions: D4, D5, D6, D7, D9; SEC EDGAR + Finnhub founder-only, behind `MarketDataProvider`.
+- **Covers:** FR11–FR17, FR40 (Sunday collection), NFR5, NFR15–NFR18. Decisions: D4, D5, D6, D7, D9; SEC EDGAR + Finnhub founder-only, behind `MarketDataProvider`.
 - **Depends on:** E1.
   - Keys: `ANTHROPIC_API_KEY`, `FINNHUB_API_KEY`, and `SEC_USER_AGENT` with a real contact email.
   - Non-empty output needs at least one onboarded user with holdings (E2 or seed data).
@@ -16,14 +16,18 @@
   - CONTRACTS §raw-ticker-data, §ticker-digest, §degraded-digests, §market-digest, §pipeline-schedule, §pipeline-runs, §llm-usage.
   - `docs/architecture/coding-standards.md`, `test-strategy.md`.
 - **Open founder item:** A3 (the budget counts every call, but only the analyst degrades).
+- **v0.4 (2026-09-29):**
+  - **Story 3.8 (new, F2):** the Sunday `week_ahead` calendar collection (FR40). Story 3.1 AC2 now lets this one stage run on Sundays. Waits on the Architect's CONTRACTS entry for week-ahead raw data and the schedule change in CONTRACTS §pipeline-schedule. Do it after 3.1, 3.2, and 3.6.
+  - **NFR16 clarified:** a failed `news:`, `filings:`, or `collect:` source gives "coverage unavailable", never quiet (CONTRACTS QUIET-001); mutual funds are the exception (D9). This matches Story 3.3's existing QA fix.
+  - **Models (F7):** every agent defaults to `claude-sonnet-5` during founder-only testing. `fallbacks="default"` is sent only to the Opus 5/5.5 and Fable 5/5.1 models. Code is on branch `feat/sonnet-test-models` (e48f094).
 
 ### E3: Morning research pipeline
-**Goal:** every trading day by 05:45 ET, each unique held ticker has a shared digest and the market has one digest, within the daily LLM budget.
+**Goal:** every trading day by 05:45 ET, each unique held ticker has a shared digest and the market has one digest, within the daily LLM budget. Every Sunday, the coming week's calendar is collected for the week-ahead brief (Story 3.8).
 
 **Story 3.1: Pipeline runner, trading calendar & run ledger**
 As the founder, I want a CLI and run log so that I can run, rerun, and inspect any stage.
 1. `research.run --stage {collect,analyze,macro,compose,review,deliver,all} --date --user --dry-run`.
-2. Non-trading days exit 0 with "market closed" logged (D6).
+2. Non-trading days exit 0 with "market closed" logged (D6). The one exception is the Sunday `week_ahead` stage (FR40, Story 3.8), which runs every Sunday; every other stage still exits "market closed" on Sundays.
 3. Each stage run records start/end, status, counts, and errors in a run ledger. Reruns upsert without duplicating.
 4. Stage deadlines are configurable, and a missed deadline is logged as an alertable event (NFR15).
 
@@ -66,3 +70,10 @@ As the founder, I want the pipeline, deliverer, and chat service proven against 
 2. Every public method of `services/research/research/db.py PostgresStorage` and `services/chat/chat/db.py PostgresStorage` is exercised at least once against that database by a pytest marked `postgres` (skipped when `DATABASE_URL` is unset). Their results match the in-memory implementation for the same inputs.
 3. The chat service's `/chat` endpoint answers a seeded user through `PostgresStorage` with a fake model, storing `conversations` and `messages` rows. An inbound email opt-out writes `profiles.email_unsubscribed` and an `email_unsubscribe` consent in Postgres.
 4. A documented manual "founder loop" script runs in Codespaces with real keys (Claude, Finnhub, SEC UA; Resend optional): signup via invite → holdings → `research.run --stage all --dry-run` (from Postgres snapshot) → inspect `out/<user>/brief.html` → deliver to the founder's inbox (optional) → reply → chat answer. The results are recorded in QA Results.
+
+**Story 3.8: Week-ahead calendar collection (Sunday run)** *(added in v0.4, F2)*
+As a user, I want the coming week's key dates gathered every Sunday so that my week-ahead brief is complete and correct.
+1. A `week_ahead` stage runs every Sunday (FR40) at the D7 collect time. It gathers, for each unique held ticker, earnings, ex-dividend and pay dates, and other scheduled events for the coming Monday–Friday. For the market, it gathers the economic calendar, FOMC and scheduled Fed events, and NYSE holidays or early closes that week. Output validates against a new CONTRACTS entry (Architect to add).
+2. **No per-ticker LLM call and no web search.** Data comes from the `MarketDataProvider`, FRED, and the trading calendar only. At most one shared LLM call per Sunday writes the market-week context, and its usage is recorded under stage `week_ahead` (FR17).
+3. A failed source is recorded in `errors[]` and never fatal. A holding whose calendar fetch failed is shown as "dates unavailable this week", never as "nothing scheduled" (the NFR16 rule applied to calendars).
+4. Fixture tests (no network) cover a normal week, a holiday Monday, a week with an FOMC meeting, and a fetch failure. It is idempotent per Sunday date and rerunnable with `--stage week_ahead --date`.

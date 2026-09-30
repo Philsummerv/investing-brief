@@ -1,7 +1,7 @@
 # Epic 6: Launch readiness
 
-> Sharded by the PO ("Sarah") on 2026-09-16 from `docs/prd.md` v0.3. **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
-> Precedence: product-owner decisions (PRD §1.3) > adopted overrides O1–O6 (PRD §1.3.1) > `docs/CONTRACTS.md` > PRD > architecture > plan.
+> Re-sharded by the PO ("Sarah") on 2026-09-29 from `docs/prd.md` v0.4 (first sharded 2026-09-16 from v0.3). **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
+> Precedence: product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F7) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1) > `docs/CONTRACTS.md` > PRD > architecture > plan.
 
 ## Sharding notes (PO)
 - **Covers:** FR37, FR38, NFR3, NFR7, NFR13, NFR20–NFR22, and the launch gates: data license (D3), counsel, postal address (D14), 10DLC, soak.
@@ -15,6 +15,11 @@
   - Staging and prod projects (6.7; A6).
   - Sentry (optional, 6.1).
 - **Load for dev:** `docs/architecture.md` §11, §12, §17, §18; CONTRACTS §pipeline-runs (alerts), §beta-access, §engagement; `docs/front-end-spec.md` §4.11.
+- **v0.4 (2026-09-29) launch-gate additions:**
+  - 6.4 AC1/AC4: counsel reviews the compliance corpus and adjudicator eval set (FR39, Story 4.8); the packet adds sample week-ahead briefs.
+  - **Pre-invite model gate (F7):** agents default to `claude-sonnet-5` for founder-only testing. Before any other user is invited, the founder chooses production models (`claude-opus-5` or per agent via `MODEL_*`) and the NFR4 and NFR26 evals pass on them (6.4 AC1, 6.7 AC5).
+  - 6.5 AC1: a number that opted out before (any account, or before signup) needs fresh consent. 6.5 AC3: the 10DLC frequency and samples include the Sunday text.
+  - 6.7 AC5: the soak includes one Sunday week-ahead delivery.
 
 ### E6: Launch readiness
 **Goal:** the founder can operate the beta reliably, and no user beyond the founder is invited until the data license, legal review, and on-time soak gates pass.
@@ -38,15 +43,16 @@ As the founder, I want the license rule enforced in code so that I can't acciden
 
 **Story 6.4: Counsel review packet & launch checklist**
 As the founder, I want a ready-to-send review packet so that lawyer review is fast and cheap.
-1. `docs/launch-checklist.md` has sign-off items: securities counsel (publisher exclusion, both personalization modes), telecom/privacy counsel (TCPA, CAN-SPAM, CCPA), legal pages final, postal address (D14), data license (6.3), 10DLC approved (6.5), soak passed (6.7).
+1. `docs/launch-checklist.md` has sign-off items: securities counsel (publisher exclusion, both personalization modes), telecom/privacy counsel (TCPA, CAN-SPAM, CCPA), legal pages final, postal address (D14), data license (6.3), 10DLC approved (6.5), soak passed (6.7). *(v0.4)* Also: securities counsel has reviewed the compliance corpus and the adjudicator's labeled eval set (FR39, Story 4.8), and the founder has chosen the production models (`claude-opus-5` again, or a model per agent via `MODEL_*`), replacing the founder-testing default `claude-sonnet-5` (F7).
+4. *(v0.4)* The packet also includes the compliance corpus with its `corpus_version`, the adjudicator eval results (NFR26), and 3 sample week-ahead briefs.
 2. The packet includes 10 sample briefs (both modes), 20 chat transcripts including directive questions, eval results, questionnaire screenshots, and the disclaimers.
 3. The procedure for flipping `goal_aware` is documented and gated on the signed item (NFR3).
 
 **Story 6.5: SMS channel enablement (flag-gated) & 10DLC packet**
 As a user who prefers text, I want to receive my brief by SMS once it's approved so that I don't need to open email.
-1. With `SMS_ENABLED=true`: phone entry → OTP verification → SMS consent (exact text) → double opt-in confirmation text (FR37).
+1. With `SMS_ENABLED=true`: phone entry → OTP verification → SMS consent (exact text) → double opt-in confirmation text (FR37). If the number has opted out before (from any account, or before signup), consent is required again and nothing is texted until it is given (CONTRACTS, "A prior opt-out follows the number").
 2. The deliverer sends brief SMS via Twilio at ≥ 08:00 local, applying skip rules, `to_gsm7`, and a segment count log.
-3. The 10DLC registration packet (brand type, campaign description, sample messages, opt-in flow screenshots, privacy/terms URLs) is in `docs/`.
+3. The 10DLC registration packet (brand type, campaign description, sample messages, opt-in flow screenshots, privacy/terms URLs) is in `docs/`. The message frequency and sample messages include the Sunday week-ahead text (FR40–FR41).
 4. With the flag false, nothing SMS-outbound runs (tested). The E2E test covers both flag states.
 
 **Story 6.6: Engagement metrics & feedback**
@@ -62,3 +68,4 @@ As the founder, I want a full trading week of founder-only operation so that I i
 2. Meets NFR14 (on-time, no manual rerun on ≥ 4 of 5 days), zero sent policy failures, and cost per user-day recorded.
 3. The E2E manual script passes: invite link → signup → holdings → brief email → reply "should I sell NVDA?" (educational reframe + disclaimer + citations) → unsubscribe via POST.
 4. Go-live requires every launch-checklist item to be signed. Only then are `DATA_LICENSE_CONFIRMED` and invites for others enabled.
+5. *(v0.4)* The soak includes one Sunday with a week-ahead brief delivered on time. **Pre-invite gate (F7):** before the first non-founder invite, the `MODEL_*` settings in production are switched from the founder-testing default `claude-sonnet-5` to the founder's chosen production models, and the advice-policy eval (NFR4) and adjudicator eval (NFR26) pass on those models.

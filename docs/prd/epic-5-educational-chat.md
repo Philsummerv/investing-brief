@@ -1,7 +1,7 @@
 # Epic 5: Educational chat
 
-> Sharded by the PO ("Sarah") on 2026-09-16 from `docs/prd.md` v0.3. **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
-> Precedence: product-owner decisions (PRD §1.3) > adopted overrides O1–O6 (PRD §1.3.1) > `docs/CONTRACTS.md` > PRD > architecture > plan.
+> Re-sharded by the PO ("Sarah") on 2026-09-29 from `docs/prd.md` v0.4 (first sharded 2026-09-16 from v0.3). **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
+> Precedence: product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F7) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1) > `docs/CONTRACTS.md` > PRD > architecture > plan.
 
 ## Sharding notes (PO)
 - **Covers:** FR29–FR36, NFR4, NFR5, NFR6, NFR11.
@@ -16,6 +16,7 @@
   - `docs/architecture.md` §5.3, §8.4, §8.5, and §16 rows 13–16.
   - CONTRACTS: web chat, SMS opt-out, inbound email, advice policy, disclaimer table.
   - `docs/front-end-spec.md` §3.5, §4.6, §11.3, §11.5, and §12 gaps G11, G25, G36.
+- **v0.4 (2026-09-29):** FR34 no longer lists SMS keywords; the only source of truth is CONTRACTS (SMS keyword and plain-language rules). Story 5.6 AC2 adds: a STOP from a number with no account is still recorded against the number (CONTRACTS SMS-001), matching the chat QA item "arch §16 row 20". O4 is confirmed by the founder (F3). The NFR4 eval (5.7) sits alongside the new adjudicator eval (NFR26, Story 4.9).
 
 ### E5: Educational chat
 **Goal:** users can ask follow-up questions on web and by email reply and get cited, educational, non-directive answers. SMS opt-out handling works even while SMS is disabled.
@@ -54,7 +55,7 @@ As a user, I want to reply to my brief email so that I can ask questions from my
 **Story 5.6: SMS inbound webhook & opt-out keywords**
 As an SMS recipient, I want STOP, plain-language opt-out, START, and HELP to always work so that my consent choices are honored.
 1. Twilio signature verification. Keyword and plain-language matching exactly per CONTRACTS, tested on a table of phrases.
-2. Opt-out sets `sms_opted_out`, inserts a consent row, and sends one confirmation. START writes `sms_opt_in`. HELP returns help text. All of this runs before any LLM call.
+2. Opt-out sets `sms_opted_out`, inserts a consent row, and sends one confirmation. START writes `sms_opt_in`. HELP returns help text. All of this runs before any LLM call. A STOP from a number with no account is still recorded against that number (CONTRACTS SMS-001), so it still counts if the person signs up later (FR37).
 3. Works with `SMS_ENABLED=false`. Chat over SMS runs only when true, with `to_gsm7` on every body.
 
 **Story 5.7: Advice-policy eval in CI**

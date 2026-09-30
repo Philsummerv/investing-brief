@@ -1,10 +1,10 @@
 # Epic 4: Brief composition, compliance review & delivery
 
-> Sharded by the PO ("Sarah") on 2026-09-16 from `docs/prd.md` v0.3. **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
-> Precedence: product-owner decisions (PRD §1.3) > adopted overrides O1–O6 (PRD §1.3.1) > `docs/CONTRACTS.md` > PRD > architecture > plan.
+> Re-sharded by the PO ("Sarah") on 2026-09-29 from `docs/prd.md` v0.4 (first sharded 2026-09-16 from v0.3). **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
+> Precedence: product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F7) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1) > `docs/CONTRACTS.md` > PRD > architecture > plan.
 
 ## Sharding notes (PO)
-- **Covers:** FR18–FR28, NFR2, NFR8, NFR14, NFR16, NFR19.
+- **Covers:** FR18–FR28, FR39–FR41, NFR2, NFR5, NFR8, NFR14, NFR16, NFR19, NFR26.
 - **Overrides in force:** **O1** (delay notice for unresolved flagged briefs), **O5** (holdings before the market overview), **O6** (deliverer every 15 min, all day), plus D13, D14, D16, D17.
 - **Depends on:** E3 (digests) and E2 (profiles, holdings, preferences).
   - Keys and setup: `RESEND_API_KEY`, a verified sending domain (SPF/DKIM/DMARC), `EMAIL_PHYSICAL_ADDRESS` (virtual mailbox, D14), `UNSUBSCRIBE_SIGNING_SECRET`, `LINK_SIGNING_SECRET`.
@@ -21,9 +21,14 @@
   - CONTRACTS §brief, advice policy, cross-service conventions (unsubscribe), §brief-release, §engagement, §email-events.
   - `docs/architecture.md` §4, §5.4, §5.5, §8.6, §8.7, §9, and §16 rows 7, 10, 17.
 - **Open founder item:** A2 (keep Message Batches with the deadline fallback, or go sync-only; affects Story 4.1 AC4 and NFR19).
+- **v0.4 (2026-09-29): three new stories.**
+  - **4.8 Compliance corpus & eval set** and **4.9 Compliance adjudicator** (F1, FR39, NFR26). Order: 4.2 → 4.8 → 4.9. O1 is amended: a brief is flagged only after the adjudicator does not return "clear" with a citation. Deterministic failures skip the adjudicator. 4.9 also owns the reviewer's `borderline` flag and the verdict display in `/admin` and the flag alert, so 4.2 and 4.7 are not reopened.
+  - **4.10 Sunday week-ahead brief** (F2, FR40–FR41). After 3.8, 4.4, and 4.9. It owns the Settings switch (**default on, founder to confirm**), the dashboard's Sunday next-delivery, and the archive "Week ahead" label, so 2.5, 2.7, and 4.6 are not reopened.
+  - **Waits on the Architect:** CONTRACTS entries for the adjudicator verdict, the `borderline` flag, and the week-ahead brief; schema for the corpus store, verdict log, and brief kind (PRD §4.4, §8.3). The corpus stays "draft pending counsel review" until Story 6.4.
+  - **Models (F7):** `MODEL_COMPLIANCE_ADJUDICATOR` follows the founder-testing default `claude-sonnet-5` until the pre-invite model gate (6.7 AC5).
 
 ### E4: Brief composition, compliance review & delivery
-**Goal:** every user gets a reviewed, cited, correctly rendered brief by email at their chosen time, can unsubscribe safely, can read past briefs, and the founder can act on flagged briefs.
+**Goal:** every user gets a reviewed, cited, correctly rendered brief by email at their chosen time, can unsubscribe safely, can read past briefs, and the founder can act on flagged briefs. Questionable briefs get an isolated compliance second opinion before the founder sees them (4.8–4.9), and users get a Sunday week-ahead brief (4.10).
 
 **Story 4.1: Composer agent (mode-aware)**
 As a user, I want one brief about my holdings so that I can read everything in one place.
@@ -74,3 +79,26 @@ As the founder, I want one admin page so that I can operate the beta in minutes 
 2. The flagged queue shows the brief, review notes, and sources. **Release** marks it ready (sent at the next deliverer tick if before 12:00 user-local), **Discard** marks it skipped, and both are audit-logged. The item shows whether the delay notice was already sent (O1).
 3. Invites: create a single-use link token (optional email binding, expiry) through `create_invite` after the server checks `ADMIN_EMAILS`, the cap, and D3 (email must be in `ADMIN_EMAILS` while `DATA_LICENSE_CONFIRMED=false`). The link is shown once. Revoke, and show cap usage (O2).
 4. Shows today's stage status, deadline misses, spend vs. budget, and issue reports.
+
+**Story 4.8: Compliance corpus & adjudicator eval set** *(added in v0.4, F1; do after 4.2)*
+As the founder, I want a curated, versioned library of what counts as investment advice, and a test set of borderline briefs, so that the second-opinion checker is grounded in real sources and can be tested.
+1. A versioned corpus in the repo (markdown, one file per document, with source URL, date, and a short summary) covers: SEC material on the publisher exclusion and *Lowe v. SEC*, Advisers Act §202(a)(11), SEC and FINRA statements on AI-generated investment content, FINRA communications rules (as reference), and our advice policy with labeled good and bad example briefs. `corpus_version` is bumped on any change and recorded on every chunk.
+2. Ingestion loads it into a compliance store that is separate from the chat KB (Story 5.3) and readable by the service role only. Retrieval works with full-text search alone (embeddings optional).
+3. A labeled eval set of at least 30 borderline briefs (daily and week-ahead), each marked `clear`, `advice_like`, or `gray` with the reason, lives next to the corpus. Examples: "shares could rebound", "investors may want to consider trimming", "analysts see upside to $X", as well as neutral facts that only sound risky.
+4. The corpus is marked "draft pending counsel review" until the Story 6.4 sign-off. It is plainly described as retrieval material, not training data.
+
+**Story 4.9: Compliance adjudicator agent** *(added in v0.4, F1; after 4.8)*
+As the founder, I want an isolated second-opinion agent to review questionable briefs before I do, so that false alarms don't pile up and real advice never goes out.
+1. The reviewer's verdict gains a `borderline` flag on passes (FR20). The adjudicator runs exactly when FR39 says: a final LLM-judged fail with no deterministic-check failure, or a borderline pass. A clean pass skips it, and a deterministic failure is flagged directly (tests cover each path).
+2. Isolated prompt and model (`MODEL_COMPLIANCE_ADJUDICATOR`). The only registered tool is compliance-corpus retrieval, with no web access, and a test asserts the tool list. The input is the brief text plus the questioned passages only (no profile, holdings, or reviewer reasoning).
+3. Structured output `{verdict: clear|advice_like|gray, citations[], reason}` validates against a new CONTRACTS entry. **Only `clear` with ≥ 1 citation to an existing corpus chunk sets the brief `ready`.** `gray`, `advice_like`, a missing or invalid citation, invalid output, a refusal, an error, or a timeout leaves it `flagged`, and O1 then applies unchanged (alert, delay notice, Release/Discard).
+4. Every run is logged for recordkeeping (NFR5): brief id, verdict, citations, reason, model, `corpus_version`, tokens, and cost. Its cost counts against the daily budget (FR17) but it is never skipped for budget, and it finishes inside the review deadline (NFR15) or the brief stays flagged.
+5. The NFR26 eval runs in CI on the Story 4.8 set: 0 `advice_like` or `gray` cases may come back `clear`. It gates changes to the adjudicator prompt, corpus, eval set, or model config. `/admin` (4.7) and the flag alert (4.2) show the verdict and citations.
+
+**Story 4.10: Sunday week-ahead brief** *(added in v0.4, F2; after 3.8, 4.4, and 4.9)*
+As a user, I want a short Sunday email listing this week's important dates for my holdings and the market, so that I can plan my week.
+1. The composer builds one week-ahead brief per user with ≥ 1 holding and the switch on (FR40), from Story 3.8 data and the §3 week-ahead layout. It uses the same mode rules as daily briefs (`format_only`: no goals or weights). It lists what is scheduled only, with no forecasts, and at most one learning note.
+2. The brief goes through the reviewer, the adjudicator (4.9), and the O1 delay-notice path, with noon user-local on Sunday as the release cutoff.
+3. Rendering reuses the daily templates' footer (disclaimer, postal address, unsubscribe, Report an issue, `/r/` links). The subject says "Week ahead". The deliverer sends it at the user's usual time with the normal skip rules and never double-sends.
+4. Settings has a "Sunday week-ahead email" switch (FR41; **default on**, founder to confirm). The dashboard's next delivery shows Sunday when it is on, and the archive lists it labeled "Week ahead".
+5. `--dry-run` writes `out/<user_id>/week_ahead.html` and `.txt`. The cost per Sunday is logged and shown in the ops summary (NFR22). The founder loop (3.7 AC4) is repeated once on a Sunday date.

@@ -1,7 +1,7 @@
 # Epic 2: Accounts, holdings & onboarding
 
-> Sharded by the PO ("Sarah") on 2026-09-16 from `docs/prd.md` v0.3. **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
-> Precedence: product-owner decisions (PRD §1.3) > adopted overrides O1–O6 (PRD §1.3.1) > `docs/CONTRACTS.md` > PRD > architecture > plan.
+> Re-sharded by the PO ("Sarah") on 2026-09-29 from `docs/prd.md` v0.4 (first sharded 2026-09-16 from v0.3). **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
+> Precedence: product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F7) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1) > `docs/CONTRACTS.md` > PRD > architecture > plan.
 
 ## Sharding notes (PO)
 - **Covers:** FR1–FR10, NFR1, NFR3, NFR6, NFR12, NFR23, NFR24.
@@ -15,6 +15,7 @@
   - CONTRACTS §questionnaire, §personalization-mode, §beta-access, §deletion.
   - `docs/architecture.md` §5.1 and §16 rows 6, 8, 9, 16.
 - **Open founder or counsel items:** A1 (first invite via SQL); A4/A5 (retention on deletion; Story 2.5 AC3 uses the defaults).
+- **v0.4 (2026-09-29):** D6 is changed by F2. The "Sunday week-ahead email" switch in Settings (FR7, FR41) and the dashboard's Sunday next-delivery are built in **Story 4.10**, not by reopening 2.5 or 2.7. D9, D10, D15 were accepted by the founder (F4).
 
 ### E2: Accounts, holdings & onboarding
 **Goal:** an invited user can create an account, accept terms, enter holdings, and set format preferences in ≤ 5 minutes, and can manage or delete everything later.
