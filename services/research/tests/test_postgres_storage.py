@@ -304,16 +304,15 @@ def test_sector_digests_upsert_and_get(env) -> None:
 
 
 def test_llm_usage_accepts_the_sector_stage(env) -> None:
-    pg = env["pg"]
-    pg.insert_llm_usage(
-        UsageRow(usage_date=DAY, stage="sector", model="claude-sonnet-5", cost_usd=Decimal("0.01"))
-    )
-    rows = _sql(
-        env["conn"],
-        "select count(*) from public.llm_usage where usage_date = %s and stage = 'sector'",
-        (DAY,),
-    )
-    assert rows[0][0] >= 1
+    day = DAY + timedelta(days=3)  # its own date: other tests assert exact totals for DAY and DAY2
+    try:
+        env["pg"].insert_llm_usage(
+            UsageRow(usage_date=day, stage="sector", model="claude-sonnet-5", cost_usd=Decimal("0.01"))
+        )
+        sql = "select count(*) from public.llm_usage where usage_date = %s and stage = 'sector'"
+        assert _sql(env["conn"], sql, (day,))[0][0] == 1
+    finally:
+        _sql(env["conn"], "delete from public.llm_usage where usage_date = %s", (day,))
 
 
 def _brief_view(r: BriefRecord | None) -> dict[str, Any] | None:

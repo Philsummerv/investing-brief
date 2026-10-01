@@ -197,4 +197,3 @@ async def run_sector(
     await asyncio.gather(*(one(ind) for ind in todo))
     log.info("sector: %d industries, %d with items", len(out), sum(1 for d in out.values() if d.items))
     return out
-
