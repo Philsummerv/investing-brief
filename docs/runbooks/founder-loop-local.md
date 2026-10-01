@@ -154,7 +154,7 @@ Eastern pass the date explicitly instead.
 **Checkpoint 5:** the check prints `OK`, and `http://localhost:3000/briefs/<today>` shows the full brief: each
 holding with news has Company (with a "Key figures" line), Sector & industry, Macro & policy, and, for you
 as the founder, Market commentary; empty sections say "Nothing new"; every item shows "Importance n/5" in
-plain grey text ("Importance: not rated" on limited-coverage items).
+plain grey text ("Unable to determine accurate importance rating" on limited-coverage items).
 
 ## 6. Deliver to your inbox (optional)
 

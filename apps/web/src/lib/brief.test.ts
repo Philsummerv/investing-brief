@@ -60,9 +60,9 @@ describe("four-section briefs (PRD v0.5)", () => {
     expect(orderedSections(aapl)[3].items[0].attribution).toBe("MarketWatch");
   });
 
-  it("labels importance as neutral text, and unrated or invalid ratings as not rated", () => {
+  it("labels importance as neutral text, and unrated or invalid ratings with the D21 wording", () => {
     expect(importanceLabel(4)).toBe("Importance 4/5");
-    expect(importanceLabel(null)).toBe("Importance: not rated");
+    expect(importanceLabel(null)).toBe("Unable to determine accurate importance rating");
     const odd = structuredClone(v05);
     odd.holdings[0].sections.company[0].importance = 9;
     expect(parseBriefContent(odd, "format_only")!.holdings[0].sections.company[0].importance).toBeNull();

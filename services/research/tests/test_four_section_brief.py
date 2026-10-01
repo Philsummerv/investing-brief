@@ -172,7 +172,7 @@ def test_degraded_and_missing_digests_keep_their_coverage() -> None:
     brief = finalize_brief(output(), build_context(storage, prof, RUN_DATE, mode="format_only"))
 
     aapl, msft = brief.holdings
-    assert aapl.coverage == "limited" and aapl.sections["company"][0].importance is None  # "not rated" (D21)
+    assert aapl.coverage == "limited" and aapl.sections["company"][0].importance is None  # shown as "Unable to determine accurate importance rating" (D21)
     assert msft.coverage == "unavailable" and all(v == [] for v in msft.sections.values())
     assert brief.items[0].body.startswith("Limited coverage today")
 

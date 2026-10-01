@@ -21,7 +21,7 @@ export const SECTION_TITLES: Record<SectionKey, string> = {
 const sectionItemSchema = z.object({
   headline: str,
   summary: str,
-  // Integer 1-5, or null on code-built (degraded) items: "Importance: not rated" (PRD D21).
+  // Integer 1-5, or null on code-built (degraded) items: "Unable to determine accurate importance rating" (PRD D21, founder 2026-10-01).
   importance: z.number().int().min(1).max(5).nullable().catch(null),
   category: str,
   link_to_company: str,
@@ -136,9 +136,9 @@ export function orderedSections(holding: BriefHolding): { key: SectionKey; title
   }));
 }
 
-/** FR43: a neutral text label. Never a colour, arrow, or icon. */
+/** FR43: a neutral text label. Never a colour, arrow, or icon. Null: the D21 wording (founder 2026-10-01). */
 export function importanceLabel(importance: number | null): string {
-  return importance === null ? "Importance: not rated" : `Importance ${importance}/5`;
+  return importance === null ? "Unable to determine accurate importance rating" : `Importance ${importance}/5`;
 }
 
 export function hasNews(holding: BriefHolding): boolean {
