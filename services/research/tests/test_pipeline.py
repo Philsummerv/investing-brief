@@ -129,11 +129,9 @@ async def test_demo_dry_run_writes_outputs(respx_mock: respx.MockRouter, tmp_pat
     assert "AAPL: Buyback" in text and "Read your full brief" in text
     full = digests["brief"]
     assert [h["symbol"] for h in full["holdings"]][0] == "AAPL"
-    assert list(full["holdings"][0]["sections"]) == [
-        "company",
-        "sector",
-        "macro",
-    ]  # no commentary: not an admin
+    sections = full["holdings"][0]["sections"]
+    assert list(sections) == ["company", "sector", "macro", "commentary"]
+    assert sections["commentary"] == []  # COMMENTARY_SECTION_ENABLED is false
     assert full["email_teaser"]
     assert sms.endswith(SMS_FOOTER)
     assert digests["review_status"] == "passed"

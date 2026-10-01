@@ -436,8 +436,9 @@ class BriefHolding(BaseModel):
     materiality: int = Field(description="Highest importance among the items this reader can see; 0 if none")
     coverage: Coverage
     fundamentals: Fundamentals | None = None
-    # Keys in the fixed order company, sector, macro, commentary. `commentary` is omitted entirely for readers who
-    # may not see it (docs/CONTRACTS.md#four-sections, PRD D20).
+    # Always the four keys in the fixed order company, sector, macro, commentary. While COMMENTARY_SECTION_ENABLED is
+    # false, `commentary` is an empty list and the page shows "This part of the brief is coming soon." (founder,
+    # 2026-10-01; docs/CONTRACTS.md#four-sections).
     sections: dict[str, list[BriefSectionItem]]
 
 

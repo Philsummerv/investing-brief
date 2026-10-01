@@ -109,10 +109,10 @@ class Settings(BaseSettings):
     # docs/CONTRACTS.md#personalization-mode: stay impersonal until counsel approves goal framing.
     personalization_mode: PersonalizationMode = "format_only"
     sms_enabled: bool = False
-    # PRD FR44 / docs/CONTRACTS.md#four-sections: Market commentary only for ADMIN_EMAILS until counsel signs off
-    # (Story 6.4 AC5). ADMIN_EMAILS is comma-separated and compared lower-cased.
+    # PRD FR44 as changed by the founder (2026-10-01): while false, Market commentary is not collected or analyzed
+    # (no LLM tokens), digests and briefs carry an empty commentary list, and every reader sees "This part of the
+    # brief is coming soon." Turn on only after the signed counsel item (Story 6.4 AC5).
     commentary_section_enabled: bool = False
-    admin_emails: str = ""
 
     anthropic_api_key: SecretStr | None = None
     model_ticker_analyst: str = DEFAULT_MODEL
@@ -194,13 +194,6 @@ class Settings(BaseSettings):
     @property
     def reputable_domains(self) -> tuple[str, ...]:
         return REPUTABLE_DOMAINS
-
-    def can_see_commentary(self, email: str | None) -> bool:
-        """FR44: everyone once COMMENTARY_SECTION_ENABLED is true; until then only ADMIN_EMAILS (the founder)."""
-        if self.commentary_section_enabled:
-            return True
-        admins = {e.strip().lower() for e in self.admin_emails.split(",") if e.strip()}
-        return bool(email) and email.strip().lower() in admins
 
 
 @lru_cache

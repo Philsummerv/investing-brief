@@ -93,7 +93,8 @@ SMS as "coming soon" and doesn't let users pick it, and the deliverer skips SMS.
     "pe_ratio": 0, "eps_ttm": 0, "revenue_ttm": 0, "market_cap": 0, "currency": "USD",
     "as_of": "YYYY-MM-DD", "source": "finnhub", "url": ""
   } | null,
-  "commentary": [                                        // provider-supplied third-party commentary, e.g. analyst rating changes
+  "commentary": [                                        // provider-supplied third-party commentary, e.g. analyst rating changes;
+                                                         // collected only while COMMENTARY_SECTION_ENABLED is true (else [])
     { "kind": "analyst_rating|commentary", "headline": "", "summary": "", "source": "", "url": "", "published_at": "ISO8601" }
   ],
   "errors": [ "news: timeout" ]                          // partial failures are recorded, not fatal
@@ -128,7 +129,7 @@ measures are not collected (options are out of the MVP, PRD E7 item 15).
     "sector":     [ SectionItem ],   // industry-wide news for the ticker's SIC industry
     "macro":      [ SectionItem ],   // economy / Fed / government policy; `link_to_company` required
     "commentary": [ SectionItem ]    // third-party commentary and analyst rating changes; `attribution` required.
-                                     // Stored for every ticker; shown per the commentary gate (#four-sections).
+                                     // Empty while COMMENTARY_SECTION_ENABLED is false (#four-sections).
   },
   "industry": { "sic_code": "3674", "sic_description": "" } | null,   // copied by code from raw data
   "fundamentals": { ... } | null                                       // copied by code from raw data (#raw-ticker-data); never model-written
@@ -186,12 +187,13 @@ measures are not collected (options are out of the MVP, PRD E7 item 15).
     // Quiet and coverage-unavailable holdings come last.
     {
       "symbol": "AAPL",
-      "materiality": 0-5,                    // highest importance among the items this user can see (commentary counts only if visible)
+      "materiality": 0-5,                    // highest importance among the items shown (commentary counts only while enabled)
       "coverage": "full|quiet|limited|unavailable",   // quiet = FR14 template; limited/unavailable per #degraded-digests
       "fundamentals": { ... } | null,        // copied from the digest; rendered as the "Key figures" line in Company
       "sections": {
         // Same four keys and order as the digest. Items sorted by importance desc (null last), then published_at desc.
-        // `commentary` is omitted entirely for users who may not see it (#four-sections, PRD D20).
+        // Always all four keys. `commentary` is [] while COMMENTARY_SECTION_ENABLED is false; the page then shows
+        // "This part of the brief is coming soon." (#four-sections; founder decision 2026-10-01, replaces PRD D20).
         "company":    [ BriefSectionItem ],
         "sector":     [ BriefSectionItem ],
         "macro":      [ BriefSectionItem ],
@@ -231,12 +233,14 @@ PRD F9, FR42–FR44 (2026-09-30).
 - **Market commentary:** each item has a non-empty `attribution` (the named source) and ≥ 1 source. It is a
   summary with a link, never republished, never endorsed or restated as our view. Social-media posts are
   not collected in the MVP (PRD E7 item 22).
-- **Commentary gate:** `COMMENTARY_SECTION_ENABLED` (server env, default `false`; see
-  [Beta access](#beta-access)). While false, the composer includes `commentary` only for users whose email
-  is in `ADMIN_EMAILS`; for everyone else the key is omitted from `holdings[].sections` and the page hides
-  the section (PRD D20). The reviewer fails any brief that carries commentary for a user who may not see it
-  (deterministic). The chat tool `get_ticker_digest` applies the same rule. Turning it on needs the signed
-  counsel item (PRD Story 6.4 AC5) and a change-log entry here.
+- **Commentary switch** (founder decision 2026-10-01; replaces PRD D20 and the earlier admin-only gate):
+  `COMMENTARY_SECTION_ENABLED` (server env, default `false`; see [Beta access](#beta-access)). While false,
+  for **every** reader, admins included: commentary is not collected (no provider call) and not researched
+  (no LLM tokens), it never wakes a quiet ticker, digests and briefs carry `commentary: []`, and the web page
+  shows the section with the text **"This part of the brief is coming soon."** instead of items or "Nothing new". The reviewer fails any
+  brief that carries commentary items while the flag is false (deterministic), and the chat tool
+  `get_ticker_digest` returns an empty commentary list. Turning it on needs the signed counsel item (PRD
+  Story 6.4 AC5) and a change-log entry here. The founder may replace this category later.
 - **Shared items:** macro and policy items (macro stage) and sector items (collected once per SIC industry per
   day) are shared inputs. They appear in a ticker's digest only when the analyst attaches them with a stated
   link, rated for that ticker.
@@ -378,7 +382,8 @@ consult a licensed professional.
 - **Quiet-ticker shortcut (cost control):** the ticker analyst skips the LLM and writes a template digest
   with `materiality: 0` when **all** of these hold: no news items, no filings, no dividend or earnings
   event (`dividends[].ex_date`, `earnings.date`) within the next 7 calendar days, and |change_pct| < 1.0
-  (or no quote). *(PRD v0.5, F9)* It also needs no `commentary` items and no shared sector item for the
+  (or no quote). *(PRD v0.5, F9)* It also needs no `commentary` items (counted only while
+  `COMMENTARY_SECTION_ENABLED` is true) and no shared sector item for the
   ticker's SIC industry that day; shared macro items alone never wake a quiet ticker (PRD D19). The quiet
   template has four empty `sections` (rendered "Nothing new") and may carry `fundamentals` from raw data. Splits are not collected in the MVP, so they are not part of the rule (C10); adding them
   later means adding `splits[]` to raw ticker data first. Securities with `type = 'mutual_fund'` always
@@ -504,7 +509,7 @@ Budget rule (D4, D5): before each analyst call, `spent = sum(cost_usd) where usa
 | `DATA_LICENSE_CONFIRMED` | web | `false` | While false, every invite must be email-bound to an address in `ADMIN_EMAILS` (D3). Email-less token invites are allowed only once it is true. Enforced in app code, because SQL can't see env vars. |
 | `LLM_DAILY_BUDGET_USD` | research (chat reads it for the admin view) | `10` | See [LLM usage](#llm-usage) |
 | `PIPELINE_ENABLED` | research | `true` | Kill switch. When false, every stage (including deliver) logs, writes a `skipped` run row, and exits 0. |
-| `COMMENTARY_SECTION_ENABLED` | research, chat, web (server only) | `false` | PRD FR44. While false, Market commentary is shown only to users whose email is in `ADMIN_EMAILS`. Set true only after the signed counsel item (PRD Story 6.4 AC5) and a change-log entry here. See [Four sections](#four-sections). |
+| `COMMENTARY_SECTION_ENABLED` | research, chat, web (server only) | `false` | PRD FR44. While false, Market commentary is neither collected nor researched, and every reader (admins included) sees "This part of the brief is coming soon." (founder decision 2026-10-01). Set true only after the signed counsel item (PRD Story 6.4 AC5) and a change-log entry here. See [Four sections](#four-sections). |
 
 **Invites are single-use link tokens** (the UX review amended PRD D2: binding to an exact email breaks
 aliases, Hide My Email, and work vs. personal addresses).
@@ -689,3 +694,4 @@ See `.env.example` at the repo root.
 | 2026-09-29 | Aligned with the code in 338159c / 16a6eb3 / 95690ac. SMS-002: keyword normalization (NFKC, curly quotes, emoji dropped, "opt-out"), opt-out word + filler rule ("please stop", "STOP ALL"), extended plain-language list, bare-YES rule, SMS-003 no-confirm-on-failure. C14: `consents_subject_check` quoted; web `sms` consents always have a user. Quiet-ticker rule: news/filings/collect failures give a coverage-unavailable digest (QUIET-001; funds exempt); quiet digests have `model` null. Deliverer SMS skip order and reasons, including `sms: number opted out` (checked only when SMS would otherwise send). | Architect (Winston) |
 | 2026-09-30 | PRD v0.5 (founder decisions F8, F9). F8: new §brief-email (no-reply `EMAIL_FROM`, no Reply-To, teaser body, "mailbox isn't monitored" footer line); "Inbound email" superseded (no inbound endpoint, no email chat, no unsubscribe-by-reply; `EMAIL_REPLY_TO`, `INBOUND_EMAIL_WEBHOOK_SECRET`, `EMAIL_REPLY_UNKNOWN_SENDERS` removed); "Chat reply, email" disclaimer row removed; `/r/` kind `chat`. F9: new §four-sections (fixed order, "Nothing new", importance rubric 1–5, macro link rule, commentary attribution and gate); §raw-ticker-data adds `industry` (SEC SIC), `fundamentals`, `commentary`; §ticker-digest adds `sections` of `SectionItem` (`headline`, `summary`, `why_it_matters`, `importance`, `category`, `link_to_company`, `attribution`, `published_at`, `source_ids`), `industry`, `fundamentals`, `materiality` = max importance, `developments` deprecated (code-derived); §brief adds `email_teaser` and `holdings[]` with per-holding `sections` (`source_urls` per item), `items` and `quiet_holdings` deprecated (code-derived); quiet rule and degraded digests updated; `COMMENTARY_SECTION_ENABLED` in §beta-access; proposed usage stage `sector`. For Architect review. | PM (John) / PO (Sarah) |
 | 2026-10-01 | Founder confirmed PRD D19 and D21. D21 display text for `importance: null` is now "Unable to determine accurate importance rating" (was "Importance: not rated"). | Dev (James), per founder via team lead |
+| 2026-10-01 | Founder decision (replaces PRD D20): Market commentary is switched off for everyone while `COMMENTARY_SECTION_ENABLED` is false: no collection, no LLM research, no quiet-ticker wake-up, `commentary: []` in digests and briefs (all four section keys always present), and the page shows "This part of the brief is coming soon.". No admin exception. §four-sections, §brief, §raw-ticker-data, quiet rule, §beta-access. | Dev (James), per founder via team lead |

@@ -21,3 +21,11 @@ export function personalizationMode(): PersonalizationMode {
 export function smsEnabled(): boolean {
   return parseBooleanFlag(process.env.NEXT_PUBLIC_SMS_ENABLED);
 }
+
+/**
+ * PRD FR44 (founder decision 2026-10-01): while false, the Market commentary section shows "This part of the brief
+ * is coming soon." for every reader, admins included. Server-only env (no NEXT_PUBLIC_ mirror).
+ */
+export function commentaryEnabled(): boolean {
+  return parseBooleanFlag(process.env.COMMENTARY_SECTION_ENABLED);
+}

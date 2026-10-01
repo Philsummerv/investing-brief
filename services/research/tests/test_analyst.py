@@ -237,8 +237,9 @@ async def test_normal_day_fills_all_four_sections() -> None:
     output = _four_section_output()
     output["sections"]["company"][0]["published_at"] = "2026-09-15T12:00:00Z"
     llm = FakeLLM(_handler([output]))
+    settings = make_settings(commentary_section_enabled=True)
 
-    d = (await analyze(storage, llm, make_settings(), RUN_DATE, ["AAPL"], shared=_shared()))["AAPL"]
+    d = (await analyze(storage, llm, settings, RUN_DATE, ["AAPL"], shared=_shared()))["AAPL"]
 
     research_prompt = llm.calls[0][1].user
     assert "Fed holds rates" in research_prompt and "Chip supply eases" in research_prompt
@@ -303,8 +304,9 @@ async def test_invalid_items_get_one_retry_then_degrade(bad: dict, problem: str)
     storage = InMemoryStorage()
     storage.upsert_raw_ticker_data(RUN_DATE, _newsy())
     llm = FakeLLM(_handler([invalid, invalid]))
+    settings = make_settings(commentary_section_enabled=True)  # so the commentary rule is checked
 
-    d = (await analyze(storage, llm, make_settings(), RUN_DATE, ["AAPL"]))["AAPL"]
+    d = (await analyze(storage, llm, settings, RUN_DATE, ["AAPL"]))["AAPL"]
 
     assert llm.tags() == ["analyst:AAPL:research", "analyst:AAPL:structure", "analyst:AAPL:structure-retry"]
     assert problem in llm.calls[2][1].user  # the retry lists the problems
@@ -332,7 +334,9 @@ async def test_degraded_digest_items_go_in_company_unrated() -> None:
     d = (await analyze(storage, llm, make_settings(), RUN_DATE, ["AAPL"]))["AAPL"]
 
     assert [i.headline for i in d.sections.company] == ["Filed Form 8-K", "Apple shares rise"]
-    assert all(i.importance is None for i in d.sections.company)  # PRD D21: "Unable to determine accurate importance rating"
+    assert all(
+        i.importance is None for i in d.sections.company
+    )  # PRD D21: "Unable to determine accurate importance rating"
     assert d.sections.sector == d.sections.macro == d.sections.commentary == []
     assert d.fundamentals == FIGURES
 
@@ -357,8 +361,31 @@ def test_prompt_carries_the_rubric_word_for_word() -> None:
     ],
 )
 def test_v05_quiet_rule(raw: RawTickerData, sector_codes: tuple, expected: bool) -> None:
-    """FR14 (v0.5): commentary or a shared sector item wakes a ticker; macro items alone never do (D19)."""
-    assert needs_llm(raw, RUN_DATE, sector_codes=sector_codes) is expected
+    """FR14 (v0.5): commentary (flag on) or a shared sector item wakes a ticker; macro items alone never do (D19)."""
+    assert needs_llm(raw, RUN_DATE, sector_codes=sector_codes, commentary_enabled=True) is expected
+
+
+def test_commentary_wakes_a_ticker_only_while_the_flag_is_on() -> None:
+    """Founder decision 2026-10-01: no commentary tokens while COMMENTARY_SECTION_ENABLED is false."""
+    raw = _with(commentary=[CommentaryItem(headline="Firm upgrades MSFT", source="Firm")])
+    assert needs_llm(raw, RUN_DATE, commentary_enabled=False) is False
+    assert needs_llm(raw, RUN_DATE, commentary_enabled=True) is True
+
+
+async def test_flag_off_drops_commentary_and_tells_the_model() -> None:
+    storage = InMemoryStorage()
+    raw = _newsy().model_copy(
+        update={"commentary": [CommentaryItem(headline="Firm upgrades AAPL", source="Firm")]}
+    )
+    storage.upsert_raw_ticker_data(RUN_DATE, raw)
+    llm = FakeLLM(_handler([_four_section_output()]))
+
+    d = (await analyze(storage, llm, make_settings(), RUN_DATE, ["AAPL"], shared=_shared()))["AAPL"]
+
+    research, structure = llm.calls[0][1].user, llm.calls[1][1].user
+    assert "Market commentary is switched off" in research and "Firm upgrades AAPL" not in research
+    assert "return an empty `commentary` list" in structure and "Firm upgrades AAPL" not in structure
+    assert d.sections.commentary == [] and d.materiality == 3  # the 4/5 commentary item never counts
 
 
 async def test_macro_items_alone_never_wake_a_quiet_ticker_and_v05_errors_stay_quiet() -> None:

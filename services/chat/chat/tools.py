@@ -105,7 +105,7 @@ class ToolContext:
     corpus_version: str | None = None
     kb_limit: int = 5
     personalization_mode: PersonalizationMode = "format_only"
-    # FR44: whether this user may see the Market commentary section (ADMIN_EMAILS until counsel signs off).
+    # FR44: COMMENTARY_SECTION_ENABLED (for every user; no admin exception since 2026-10-01).
     commentary_visible: bool = False
 
 
@@ -181,9 +181,9 @@ def get_ticker_digest(ctx: ToolContext, args: dict[str, Any]) -> str:
         return _json({"available": False, "symbol": symbol, "message": f"No digest found for {symbol} yet."})
     content = digest.digest
     sections = content.get("sections") if isinstance(content, dict) else None
-    if isinstance(sections, dict) and "commentary" in sections and not ctx.commentary_visible:
-        # FR44 / D20: the section is hidden entirely for users who may not see it yet.
-        content = {**content, "sections": {k: v for k, v in sections.items() if k != "commentary"}}
+    if isinstance(sections, dict) and sections.get("commentary") and not ctx.commentary_visible:
+        # FR44 (founder 2026-10-01): while the flag is off, the commentary list is always empty.
+        content = {**content, "sections": {**sections, "commentary": []}}
     return _json({"available": True, "symbol": symbol, "date": digest.date, "digest": content})
 
 

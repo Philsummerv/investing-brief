@@ -18,6 +18,9 @@ export const SECTION_TITLES: Record<SectionKey, string> = {
   commentary: "Market commentary",
 };
 
+/** Founder decision 2026-10-01: shown in place of commentary items while COMMENTARY_SECTION_ENABLED is false. */
+export const COMMENTARY_COMING_SOON = "This part of the brief is coming soon.";
+
 const sectionItemSchema = z.object({
   headline: str,
   summary: str,
@@ -48,7 +51,7 @@ const holdingSchema = z.object({
   materiality: z.number().min(0).max(5).catch(0),
   coverage: z.enum(["full", "quiet", "limited", "unavailable"]).catch("full"),
   fundamentals: fundamentalsSchema,
-  // `commentary` is absent for readers who may not see it yet (PRD FR44, D20): the page hides the section.
+  // All four keys (company, sector, macro, commentary); commentary is empty while the section is switched off.
   sections: z.record(z.string(), z.array(sectionItemSchema).catch([])).catch({}),
 });
 
@@ -127,9 +130,9 @@ export function hostname(url: string): string {
   }
 }
 
-/** The holding's sections in the fixed FR42 order; a missing `commentary` key stays hidden (D20). */
+/** The holding's four sections in the fixed FR42 order; a missing key reads as an empty section. */
 export function orderedSections(holding: BriefHolding): { key: SectionKey; title: string; items: BriefSectionItem[] }[] {
-  return SECTION_KEYS.filter((key) => key in holding.sections).map((key) => ({
+  return SECTION_KEYS.map((key) => ({
     key,
     title: SECTION_TITLES[key],
     items: holding.sections[key] ?? [],

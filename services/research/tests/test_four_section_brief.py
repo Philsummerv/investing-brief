@@ -83,14 +83,15 @@ def output(**overrides) -> ComposerOutput:
     return ComposerOutput(**(data | overrides))
 
 
-def test_holdings_follow_the_contract_for_a_reader_without_commentary() -> None:
-    storage, prof = storage_for()
-    ctx = context_for(storage, prof, RUN_DATE, make_settings(admin_emails=FOUNDER))
+def test_holdings_follow_the_contract_while_commentary_is_off() -> None:
+    storage, prof = storage_for(FOUNDER)  # admins get no exception (founder decision 2026-10-01)
+    ctx = context_for(storage, prof, RUN_DATE, make_settings())
     brief = finalize_brief(output(), ctx)
 
     aapl, msft = brief.holdings
     assert (aapl.symbol, msft.symbol) == ("AAPL", "MSFT")  # news first, quiet last
-    assert list(aapl.sections) == ["company", "sector", "macro"]  # commentary omitted entirely (D20)
+    assert list(aapl.sections) == ["company", "sector", "macro", "commentary"]
+    assert aapl.sections["commentary"] == []  # the page shows "This part of the brief is coming soon."
     assert [i.headline for i in aapl.sections["company"]] == [
         "Expands buyback",
         "Files 8-K",
@@ -98,7 +99,7 @@ def test_holdings_follow_the_contract_for_a_reader_without_commentary() -> None:
     assert aapl.sections["sector"] == []  # rendered "Nothing new"
     assert aapl.sections["macro"][0].link_to_company == "It issues bonds."
     assert aapl.sections["macro"][0].source_urls == [FED_URL]
-    assert aapl.materiality == 3  # the 5/5 commentary item isn't visible to this reader (FR18)
+    assert aapl.materiality == 3  # the 5/5 commentary item never counts while it's off (FR18)
     assert aapl.coverage == "full" and aapl.fundamentals == FIGURES
     assert msft.coverage == "quiet" and msft.materiality == 0
     assert brief.email_teaser == "Something new today for AAPL."
@@ -108,24 +109,24 @@ def test_holdings_follow_the_contract_for_a_reader_without_commentary() -> None:
     assert VIEW_URL not in brief.model_dump_json()
 
 
-@pytest.mark.parametrize(("email", "enabled", "sees"), [(FOUNDER, False, True), ("user@example.com", False, False),
-                                                        ("user@example.com", True, True)])  # fmt: skip
-def test_commentary_gate(email: str, enabled: bool, sees: bool) -> None:
+@pytest.mark.parametrize(("email", "enabled"), [(FOUNDER, False), ("user@example.com", False),
+                                              (FOUNDER, True), ("user@example.com", True)])  # fmt: skip
+def test_commentary_follows_the_flag_for_every_reader(email: str, enabled: bool) -> None:
     storage, prof = storage_for(email)
-    settings = make_settings(
-        admin_emails=f" {FOUNDER.upper()} ,other@example.com", commentary_section_enabled=enabled
-    )
+    settings = make_settings(commentary_section_enabled=enabled)
     brief = finalize_brief(output(), context_for(storage, prof, RUN_DATE, settings))
     aapl = brief.holdings[0]
-    assert ("commentary" in aapl.sections) is sees
-    if sees:
+    assert "commentary" in aapl.sections
+    if enabled:
         assert aapl.sections["commentary"][0].attribution == "MarketWatch"
         assert aapl.materiality == 5
+    else:
+        assert aapl.sections["commentary"] == [] and aapl.materiality == 3
 
 
 def test_rewrites_change_wording_only_never_code_owned_fields() -> None:
     storage, prof = storage_for(FOUNDER)
-    ctx = context_for(storage, prof, RUN_DATE, make_settings(admin_emails=FOUNDER))
+    ctx = context_for(storage, prof, RUN_DATE, make_settings(commentary_section_enabled=True))
     rewrites = [
         {"ref": "AAPL.company.0", "headline": "Apple buys back more stock", "summary": "Shorter."},
         {"ref": "AAPL.commentary.0", "headline": "Upgrade", "summary": "A firm raised its rating."},
@@ -172,19 +173,21 @@ def test_degraded_and_missing_digests_keep_their_coverage() -> None:
     brief = finalize_brief(output(), build_context(storage, prof, RUN_DATE, mode="format_only"))
 
     aapl, msft = brief.holdings
-    assert aapl.coverage == "limited" and aapl.sections["company"][0].importance is None  # shown as "Unable to determine accurate importance rating" (D21)
+    assert (
+        aapl.coverage == "limited" and aapl.sections["company"][0].importance is None
+    )  # shown as "Unable to determine accurate importance rating" (D21)
     assert msft.coverage == "unavailable" and all(v == [] for v in msft.sections.values())
     assert brief.items[0].body.startswith("Limited coverage today")
 
 
 def test_precheck_four_section_rules() -> None:
     storage, prof = storage_for(FOUNDER)
-    founder_ctx = context_for(storage, prof, RUN_DATE, make_settings(admin_emails=FOUNDER))
+    founder_ctx = context_for(storage, prof, RUN_DATE, make_settings(commentary_section_enabled=True))
     brief = finalize_brief(output(), founder_ctx)
     assert precheck(brief, founder_ctx) == []
 
-    other_ctx = context_for(storage, prof, RUN_DATE, make_settings())  # same brief, reader not allowed
-    assert any("FR44" in v.explanation for v in precheck(brief, other_ctx))
+    off_ctx = context_for(storage, prof, RUN_DATE, make_settings())  # same brief, flag now off
+    assert any("FR44" in v.explanation for v in precheck(brief, off_ctx))
 
     bad = brief.model_copy(deep=True)
     sections = bad.holdings[0].sections
@@ -210,12 +213,11 @@ async def test_compose_writes_holdings_and_teaser_with_the_gate() -> None:
         seen["user"] = req.user
         return output().model_dump(mode="json")
 
-    await compose(
-        storage, FakeLLM(handler), make_settings(admin_emails=FOUNDER), RUN_DATE, [prof], use_batch=False
-    )
+    await compose(storage, FakeLLM(handler), make_settings(), RUN_DATE, [prof], use_batch=False)
 
-    assert "Analyst upgrade" not in seen["user"]  # the model never sees commentary the reader can't
+    assert "Analyst upgrade" not in seen["user"]  # no commentary tokens while the flag is off
     assert '"ref": "AAPL.company.0"' in seen["user"]
     items = storage.get_brief(USER_ID, RUN_DATE).items
     assert items["email_teaser"] == "Something new today for AAPL."
-    assert list(items["holdings"][0]["sections"]) == ["company", "sector", "macro"]
+    assert list(items["holdings"][0]["sections"]) == ["company", "sector", "macro", "commentary"]
+    assert items["holdings"][0]["sections"]["commentary"] == []

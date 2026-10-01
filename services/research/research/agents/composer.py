@@ -1,7 +1,7 @@
 """Stage 4: one brief per user.
 
 PRD v0.5 (F8, F9): code builds each holding's four sections from the shared digests (fixed order, items by
-importance, commentary only for readers allowed to see it); the model writes only the intro, the market summary,
+importance, commentary only while COMMENTARY_SECTION_ENABLED is true); the model writes only the intro, the market summary,
 the email teaser, the SMS teaser, the learning note, and optional re-wordings of item headlines and summaries.
 Holding order is materiality-only in `format_only` and materiality x position weight in `goal_aware`.
 """
@@ -326,9 +326,10 @@ def brief_holding(
 ) -> BriefHolding:
     """One holding's four sections for this reader (docs/CONTRACTS.md#brief, #four-sections, #degraded-digests).
 
-    Code copies every item from the digest; `commentary` is left out for readers who may not see it (D20)."""
+    Code copies every item from the digest. All four keys are always present; while commentary is switched off
+    (COMMENTARY_SECTION_ENABLED=false) its list stays empty for every reader (founder decision 2026-10-01)."""
     keys = [k for k in SECTION_KEYS if k != "commentary" or commentary_visible]
-    empty: dict[str, list[BriefSectionItem]] = {k: [] for k in keys}
+    empty: dict[str, list[BriefSectionItem]] = {k: [] for k in SECTION_KEYS}
     if stored is None or is_unavailable(stored.model):
         fundamentals = stored.digest.fundamentals if stored else None
         return BriefHolding(
@@ -372,7 +373,7 @@ def brief_holding(
     elif visible:
         coverage, materiality = "full", max((i.importance or 0 for i in visible), default=0)
     else:
-        coverage, materiality = "quiet", 0  # nothing this reader can see today: "Nothing new" (D20)
+        coverage, materiality = "quiet", 0  # nothing to show today: "Nothing new"
     return BriefHolding(
         symbol=symbol,
         materiality=materiality,
@@ -454,13 +455,13 @@ def build_context(
 def context_for(
     storage: Storage, profile: Profile, run_date: date, settings: Settings
 ) -> ComposeContext | None:
-    """`build_context` with the mode and the reader's commentary gate (FR44) from settings."""
+    """`build_context` with the mode and the commentary switch (FR44: the same for every reader) from settings."""
     return build_context(
         storage,
         profile,
         run_date,
         mode=settings.personalization_mode,
-        commentary_visible=settings.can_see_commentary(profile.email),
+        commentary_visible=settings.commentary_section_enabled,
     )
 
 
@@ -507,7 +508,7 @@ def compose_request(ctx: ComposeContext, settings: Settings) -> LLMRequest:
             "limited_coverage": c.limited,
             "headline": c.digest.headline,
             "price_context": c.digest.price_context,
-            # This reader's view only: commentary is absent when they may not see it (FR44).
+            # Commentary is an empty list while COMMENTARY_SECTION_ENABLED is false (FR44).
             "sections": {
                 key: [
                     {"ref": f"{c.symbol}.{key}.{n}"} | item.model_dump(mode="json", exclude={"category"})

@@ -48,6 +48,7 @@ async def collect_symbol(
     edgar: EdgarClient,
     max_news: int = 8,
     max_commentary: int = 5,
+    commentary_enabled: bool = False,
 ) -> RawTickerData:
     errors: list[str] = []
     since = collection_window_start(run_date)
@@ -74,6 +75,8 @@ async def collect_symbol(
         return value
 
     is_fund = sec_type == "mutual_fund"  # funds get no key figures or commentary (D9: price line only)
+    # Commentary is only collected while COMMENTARY_SECTION_ENABLED is true (founder decision 2026-10-01).
+    skip_commentary = is_fund or not commentary_enabled
     quote, news, filing_list, earnings, dividends, sic, figures, comments = await asyncio.gather(
         _capture("quote", errors, market.quote(symbol), None),
         _capture(
@@ -99,7 +102,9 @@ async def collect_symbol(
         _capture(
             "commentary",
             errors,
-            nothing([]) if is_fund else market.commentary(symbol, news_start, run_date, limit=max_commentary),
+            nothing([])
+            if skip_commentary
+            else market.commentary(symbol, news_start, run_date, limit=max_commentary),
             [],
         ),
     )
@@ -156,6 +161,7 @@ async def collect(
                     edgar=edgar,
                     max_news=settings.max_news_per_symbol,
                     max_commentary=settings.max_commentary_per_symbol,
+                    commentary_enabled=settings.commentary_section_enabled,
                 )
             storage.upsert_raw_ticker_data(run_date, data)
             if data.errors:

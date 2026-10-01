@@ -1,5 +1,6 @@
 import type { BriefContent, BriefHolding, BriefSectionItem } from "@/lib/brief";
 import {
+  COMMENTARY_COMING_SOON,
   SECTION_TITLES,
   hasNews,
   hostname,
@@ -83,7 +84,7 @@ function SectionItemView({ item, section }: { item: BriefSectionItem; section: s
 }
 
 /** One holding, its four sections in the fixed order (FR42). Headings in order for screen readers (NFR23). */
-function HoldingView({ holding }: { holding: BriefHolding }) {
+function HoldingView({ holding, commentaryEnabled }: { holding: BriefHolding; commentaryEnabled: boolean }) {
   const id = `holding-${holding.symbol}`;
   const figures = keyFiguresLine(holding.fundamentals);
   return (
@@ -104,7 +105,9 @@ function HoldingView({ holding }: { holding: BriefHolding }) {
                 {figures}
               </p>
             ) : null}
-            {items.length === 0 ? (
+            {key === "commentary" && !commentaryEnabled ? (
+              <p className="mt-1 text-sm text-stone-600">{COMMENTARY_COMING_SOON}</p>
+            ) : items.length === 0 ? (
               <p className="mt-1 text-sm text-stone-600">Nothing new</p>
             ) : (
               <ul className="mt-2 space-y-3">
@@ -121,12 +124,13 @@ function HoldingView({ holding }: { holding: BriefHolding }) {
 }
 
 /** PRD v0.5 layout (FR27, Story 4.11): holdings with news, then quiet holdings compactly, then unavailable ones. */
-function FourSectionHoldings({ holdings }: { holdings: BriefHolding[] }) {
+function FourSectionHoldings({ holdings, commentaryEnabled }: { holdings: BriefHolding[]; commentaryEnabled: boolean }) {
   const withNews = holdings.filter(hasNews);
   const quiet = holdings.filter((h) => !hasNews(h) && h.coverage !== "unavailable");
   const unavailable = holdings.filter((h) => h.coverage === "unavailable");
-  const shown = quiet[0] ? Object.keys(quiet[0].sections) : [];
-  const quietSections = shown.map((k) => SECTION_TITLES[k as keyof typeof SECTION_TITLES]).filter(Boolean);
+  const quietSections = [SECTION_TITLES.company, SECTION_TITLES.sector, SECTION_TITLES.macro].concat(
+    commentaryEnabled ? [SECTION_TITLES.commentary] : [],
+  );
   return (
     <section aria-labelledby="holdings-heading">
       <h2 id="holdings-heading" className="mb-3 text-sm font-semibold uppercase tracking-wide text-stone-500">
@@ -135,7 +139,7 @@ function FourSectionHoldings({ holdings }: { holdings: BriefHolding[] }) {
       {withNews.length > 0 ? (
         <ul className="space-y-4">
           {withNews.map((h) => (
-            <HoldingView key={h.symbol} holding={h} />
+            <HoldingView key={h.symbol} holding={h} commentaryEnabled={commentaryEnabled} />
           ))}
         </ul>
       ) : null}
@@ -143,9 +147,9 @@ function FourSectionHoldings({ holdings }: { holdings: BriefHolding[] }) {
         <div className="mt-4 text-sm text-stone-700">
           <p className="font-medium">Nothing new today</p>
           <p className="font-mono">{quiet.map((h) => h.symbol).join(", ")}</p>
-          {quietSections.length > 0 ? (
-            <p className="text-stone-600">Nothing new in {quietSections.join(", ")}.</p>
-          ) : null}
+          <p className="text-stone-600">
+            Nothing new in {quietSections.join(", ")}.{commentaryEnabled ? "" : ` Market commentary: ${COMMENTARY_COMING_SOON}`}
+          </p>
         </div>
       ) : null}
       {unavailable.length > 0 ? (
@@ -162,14 +166,14 @@ function FourSectionHoldings({ holdings }: { holdings: BriefHolding[] }) {
   );
 }
 
-export function BriefView({ brief }: { brief: BriefContent }) {
+export function BriefView({ brief, commentaryEnabled = false }: { brief: BriefContent; commentaryEnabled?: boolean }) {
   return (
     <article className="space-y-8">
       {/* Order per spec §4.5: intro, your holdings, market overview, coming up, learn a term. */}
       {brief.intro ? <p className="text-lg leading-relaxed text-stone-700">{brief.intro}</p> : null}
 
       {brief.holdings.length > 0 ? (
-        <FourSectionHoldings holdings={brief.holdings} />
+        <FourSectionHoldings holdings={brief.holdings} commentaryEnabled={commentaryEnabled} />
       ) : (
         <section aria-labelledby="holdings-heading">
           <h2 id="holdings-heading" className="mb-3 text-sm font-semibold uppercase tracking-wide text-stone-500">

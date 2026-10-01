@@ -200,9 +200,9 @@ def _four_section_checks(brief: Brief, ctx: ComposeContext) -> list[Violation]:
         found.append(Violation(rule=rule, field=where, excerpt=excerpt[:120], explanation=why))  # type: ignore[arg-type]
 
     for h in brief.holdings:
-        if "commentary" in h.sections and not ctx.commentary_visible:
+        if h.sections.get("commentary") and not ctx.commentary_visible:
             add("other", f"holdings[{h.symbol}].sections.commentary", h.symbol,
-                "Market commentary in the brief of a reader who may not see it (FR44)")  # fmt: skip
+                "Market commentary while COMMENTARY_SECTION_ENABLED is false (FR44)")  # fmt: skip
         for key, items in h.sections.items():
             for n, item in enumerate(items):
                 where = f"holdings[{h.symbol}].sections.{key}[{n}]"

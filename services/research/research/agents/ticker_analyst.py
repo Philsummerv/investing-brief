@@ -210,13 +210,15 @@ def needs_llm(
     quiet_move_pct: float = 1.0,
     event_window_days: int = 7,
     sector_codes: Collection[str] = frozenset(),
+    commentary_enabled: bool = False,
 ) -> bool:
-    """False only for the CONTRACTS quiet-ticker shortcut: no news, no filings, no commentary, no shared sector
-    item for the ticker's SIC industry, no earnings or dividend event in the window, and |change_pct| below the
-    threshold (or no quote). Shared macro items never wake a ticker (D19). Mutual funds always qualify."""
+    """False only for the CONTRACTS quiet-ticker shortcut: no news, no filings, no commentary (counted only while
+    COMMENTARY_SECTION_ENABLED is true), no shared sector item for the ticker's SIC industry, no earnings or dividend
+    event in the window, and |change_pct| below the threshold (or no quote). Shared macro items never wake a ticker
+    (D19). Mutual funds always qualify."""
     if raw.type == "mutual_fund":
         return False
-    if raw.news or raw.filings or raw.commentary:
+    if raw.news or raw.filings or (commentary_enabled and raw.commentary):
         return True
     if raw.industry is not None and raw.industry.sic_code in sector_codes:
         return True
@@ -377,9 +379,20 @@ def degraded_digest(
     return digest, degraded_tag(UNAVAILABLE_MODEL_TAG, cause)
 
 
+def without_commentary(raw: RawTickerData) -> RawTickerData:
+    return raw.model_copy(update={"commentary": []}) if raw.commentary else raw
+
+
 def raw_urls(raw: RawTickerData) -> set[str]:
     urls = {n.url for n in raw.news if n.url} | {f.url for f in raw.filings if f.url}
     return urls | {c.url for c in raw.commentary if c.url}
+
+
+def drop_commentary(output: AnalystOutput) -> AnalystOutput:
+    """COMMENTARY_SECTION_ENABLED=false: the digest carries an empty commentary list, whatever the model wrote."""
+    if not output.sections.commentary:
+        return output
+    return output.model_copy(update={"sections": output.sections.model_copy(update={"commentary": []})})
 
 
 def validate_sections(output: AnalystOutput) -> list[str]:
@@ -475,9 +488,16 @@ def _raw_for_prompt(raw: RawTickerData) -> dict[str, Any]:
     return raw.model_dump(mode="json")
 
 
+COMMENTARY_OFF_NOTE = (
+    'Market commentary is switched off: do not research it, and write "nothing new" for COMMENTARY.'
+)
+
+
 def research_request(
     raw: RawTickerData, run_date: date, settings: Settings, shared: SharedContext | None = None
 ) -> LLMRequest:
+    if not settings.commentary_section_enabled:
+        raw = without_commentary(raw)
     user = (
         f"Run date: {run_date.isoformat()}\n"
         f"Security: {raw.symbol} ({raw.name}, {raw.type})\n\n"
@@ -491,6 +511,8 @@ def research_request(
             "Shared sector items for this company's industry (attach only with a stated link):\n"
             f"{dumps(sector) if sector else 'none'}"
         )
+    if not settings.commentary_section_enabled:
+        user += "\n\n" + COMMENTARY_OFF_NOTE
     return LLMRequest(
         model=settings.model_ticker_analyst,
         system=RESEARCH_SYSTEM,
@@ -510,12 +532,16 @@ def structure_request(
     settings: Settings,
     problems: Sequence[str] = (),
 ) -> LLMRequest:
+    if not settings.commentary_section_enabled:
+        raw = without_commentary(raw)
     user = (
         f"Run date: {run_date.isoformat()}\nSymbol: {raw.symbol}\n\n"
         f"<raw_data>\n{dumps(_raw_for_prompt(raw))}\n</raw_data>\n\n"
         f"<research_notes>\n{notes}\n</research_notes>\n\n"
         f"<urls_seen_during_research>\n" + "\n".join(urls) + "\n</urls_seen_during_research>"
     )
+    if not settings.commentary_section_enabled:
+        user += "\n\nMarket commentary is switched off: return an empty `commentary` list."
     if problems:
         user += (
             "\n\nYour previous output was rejected for these problems. Fix every one:\n<problems>\n"
@@ -542,6 +568,7 @@ def takes_quiet_shortcut(
         quiet_move_pct=settings.quiet_move_pct,
         event_window_days=settings.quiet_event_window_days,
         sector_codes=sector_codes,
+        commentary_enabled=settings.commentary_section_enabled,
     )
 
 
@@ -549,8 +576,10 @@ class InvalidAnalystOutputError(ValueError):
     pass
 
 
-def _parse_output(result: LLMResult) -> AnalystOutput:
+def _parse_output(result: LLMResult, settings: Settings) -> AnalystOutput:
     output = result.parse(AnalystOutput)
+    if not settings.commentary_section_enabled:
+        output = drop_commentary(output)
     problems = validate_sections(output)
     if problems:
         raise InvalidAnalystOutputError("; ".join(problems))
@@ -586,7 +615,7 @@ async def analyze_symbol(
         )
         calls = [research, structured]
         try:
-            output = _parse_output(structured)
+            output = _parse_output(structured, settings)
         except (LLMError, ValidationError, InvalidAnalystOutputError) as first:
             # Story 3.4 AC2 / 3.10 AC1: one structure retry with the problems listed, then degrade.
             log.warning("analyst %s: invalid structured output, retrying once: %s", raw.symbol, first)
@@ -595,7 +624,7 @@ async def analyze_symbol(
                 tag=f"analyst:{raw.symbol}:structure-retry",
             )
             calls.append(structured)
-            output = _parse_output(structured)
+            output = _parse_output(structured, settings)
     except (LLMError, ValidationError, InvalidAnalystOutputError) as exc:
         log.error("analyst %s failed, using degraded digest: %s", raw.symbol, exc)
         digest, tag = degraded_digest(raw, raw.symbol, run_date, "error")
@@ -732,7 +761,7 @@ def dispatch_order(
     def key(raw: RawTickerData) -> tuple[bool, int, int, float, str]:
         return (
             not takes_quiet_shortcut(raw, run_date, settings, sector_codes),
-            -int(bool(raw.filings or raw.news or raw.commentary)),
+            -int(bool(raw.filings or raw.news or (settings.commentary_section_enabled and raw.commentary))),
             -len(holders.get(raw.symbol, ())),
             -(weight.get(raw.symbol, 0.0) if use_weights else 0.0),
             raw.symbol,
