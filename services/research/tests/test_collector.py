@@ -115,7 +115,9 @@ async def test_collector_news_filters_window_and_duplicates(respx_mock: respx.Mo
         return_value=httpx.Response(200, json=load_fixture("finnhub_dividends_aapl.json"))
     )
     async with httpx.AsyncClient() as http:
-        results = await collect(_storage(), make_settings(), RUN_DATE, ["AAPL"], http=http)
+        results = await collect(
+            _storage(), make_settings(commentary_section_enabled=True), RUN_DATE, ["AAPL"], http=http
+        )
 
     aapl = results["AAPL"]
     assert aapl.errors == []
@@ -160,7 +162,8 @@ async def test_v05_sources_fail_softly(respx_mock: respx.MockRouter) -> None:
         return_value=httpx.Response(403)
     )
     async with httpx.AsyncClient() as http:
-        aapl = (await collect(_storage(), make_settings(), RUN_DATE, ["AAPL"], http=http))["AAPL"]
+        settings = make_settings(commentary_section_enabled=True)
+        aapl = (await collect(_storage(), settings, RUN_DATE, ["AAPL"], http=http))["AAPL"]
 
     assert aapl.quote is not None
     assert aapl.industry is None and aapl.fundamentals is None and aapl.commentary == []
@@ -180,6 +183,23 @@ async def test_collector_without_api_key_is_not_fatal() -> None:
             )
     assert "quote: FINNHUB_API_KEY not set" in results["AAPL"].errors
     assert len(results["AAPL"].filings) == 2
+
+
+@pytest.mark.respx(assert_all_called=False)
+async def test_commentary_is_not_collected_while_the_flag_is_off(respx_mock: respx.MockRouter) -> None:
+    """Founder decision 2026-10-01: no commentary calls (and so no commentary tokens) with the flag off."""
+    _mock_sec(respx_mock)
+    _mock_v05(respx_mock)
+    for path in ("/api/v1/quote", "/api/v1/company-news", "/api/v1/stock/dividend"):
+        respx_mock.get(host=FINNHUB, path=path).mock(return_value=httpx.Response(200, json=[]))
+    respx_mock.get(host=FINNHUB, path="/api/v1/calendar/earnings").mock(
+        return_value=httpx.Response(200, json={"earningsCalendar": []})
+    )
+    async with httpx.AsyncClient() as http:
+        aapl = (await collect(_storage(), make_settings(), RUN_DATE, ["AAPL"], http=http))["AAPL"]
+    assert aapl.commentary == [] and not any(e.startswith("commentary:") for e in aapl.errors)
+    assert not [c for c in respx_mock.calls if c.request.url.path.endswith("/upgrade-downgrade")]
+    assert aapl.fundamentals is not None  # key figures are still collected
 
 
 class FakeVendor:

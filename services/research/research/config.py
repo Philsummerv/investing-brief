@@ -109,6 +109,10 @@ class Settings(BaseSettings):
     # docs/CONTRACTS.md#personalization-mode: stay impersonal until counsel approves goal framing.
     personalization_mode: PersonalizationMode = "format_only"
     sms_enabled: bool = False
+    # PRD FR44 as changed by the founder (2026-10-01): while false, Market commentary is not collected or analyzed
+    # (no LLM tokens), digests and briefs carry an empty commentary list, and every reader sees "This part of the
+    # brief is coming soon." Turn on only after the signed counsel item (Story 6.4 AC5).
+    commentary_section_enabled: bool = False
 
     anthropic_api_key: SecretStr | None = None
     model_ticker_analyst: str = DEFAULT_MODEL
