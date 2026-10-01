@@ -143,6 +143,17 @@ def brief_text_fields(brief: Brief) -> list[tuple[str, str]]:
             (f"items[{i}].body", item.body),
             (f"items[{i}].relevance_to_goals", item.relevance_to_goals),
         ]
+    fields.append(("email_teaser", brief.email_teaser))
+    for h in brief.holdings:
+        for key, items in h.sections.items():
+            for n, item in enumerate(items):
+                where = f"holdings[{h.symbol}].sections.{key}[{n}]"
+                fields += [
+                    (f"{where}.headline", item.headline),
+                    (f"{where}.summary", item.summary),
+                    (f"{where}.link_to_company", item.link_to_company),
+                    (f"{where}.attribution", item.attribution),
+                ]
     for i, up in enumerate(brief.upcoming):
         fields.append((f"upcoming[{i}].event", up.event))
     if brief.learning_note:

@@ -15,7 +15,7 @@ import httpx
 from pydantic import SecretStr
 
 from research.agents.claude_client import LazyClaudeClient, LLMClient
-from research.agents.composer import build_context, compose
+from research.agents.composer import compose, context_for
 from research.agents.digest_utils import is_degraded, is_limited, is_unavailable
 from research.agents.macro import run_macro
 from research.agents.reviewer import review
@@ -156,8 +156,10 @@ def write_dry_run_outputs(
         if record is None:
             log.info("dry-run: no brief for %s", profile.user_id)
             continue
-        ctx = build_context(storage, profile, run_date, mode=settings.personalization_mode)
-        rendered = render_brief(Brief.model_validate(record.items), profile, run_date, settings)
+        ctx = context_for(storage, profile, run_date, settings)
+        brief = Brief.model_validate(record.items)
+        # brief.html / brief.txt are the teaser email (FR45); the full four-section brief is under "brief" below.
+        rendered = render_brief(brief, profile, run_date, settings, brief_id=record.id)
         folder = out / profile.user_id
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "brief.html").write_text(rendered.html, encoding="utf-8")
@@ -175,6 +177,7 @@ def write_dry_run_outputs(
                 for s, d in storage.get_ticker_digests(run_date, symbols).items()
             },
             "market_digest": ctx.market.model_dump(mode="json") if ctx and ctx.market else None,
+            "brief": brief.model_dump(mode="json"),
         }
         (folder / "digests.json").write_text(json.dumps(digests, indent=2), encoding="utf-8")
         log.info("dry-run: wrote %s (review_status=%s)", folder, record.review_status)
