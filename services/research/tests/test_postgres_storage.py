@@ -282,7 +282,7 @@ def test_ticker_and_market_digests_upsert_and_get(env) -> None:
 
 
 def test_sector_digests_upsert_and_get(env) -> None:
-    """Story 3.9: shared sector items per SIC industry and day (migration 20260930000000_four_sections.sql)."""
+    """Story 3.9: shared sector items per SIC industry and day (migration 20261001010000_four_sections.sql)."""
     pg, mem = both(env)
     first = SectorDigest(sic_code="3674", sic_description="Semiconductors")
     second = SectorDigest(
