@@ -14,7 +14,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(12);
+select plan(14);
 
 -- ---------------------------------------------------------------------------
 -- Fixtures (as postgres, which bypasses RLS). Signup requires a valid invite (require_invite trigger).
@@ -133,6 +133,26 @@ select throws_ok(
 );
 
 reset role;
+
+-- Advisor fix (20261001000000): trigger functions are not executable by API roles.
+select ok(
+  not exists (
+    select 1 from pg_proc p
+     where p.pronamespace = 'public'::regnamespace
+       and p.prorettype = 'trigger'::regtype
+       and has_function_privilege('anon', p.oid, 'EXECUTE')
+  ),
+  'anon cannot execute any public trigger function'
+);
+select ok(
+  not exists (
+    select 1 from pg_proc p
+     where p.pronamespace = 'public'::regnamespace
+       and p.prorettype = 'trigger'::regtype
+       and has_function_privilege('authenticated', p.oid, 'EXECUTE')
+  ),
+  'authenticated cannot execute any public trigger function'
+);
 -- true: raise if any assertion failed, so plain psql with ON_ERROR_STOP exits non-zero too.
 select * from finish(true);
 rollback;
