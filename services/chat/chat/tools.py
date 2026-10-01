@@ -105,6 +105,8 @@ class ToolContext:
     corpus_version: str | None = None
     kb_limit: int = 5
     personalization_mode: PersonalizationMode = "format_only"
+    # FR44: whether this user may see the Market commentary section (ADMIN_EMAILS until counsel signs off).
+    commentary_visible: bool = False
 
 
 def _json(data: Any) -> str:
@@ -177,7 +179,12 @@ def get_ticker_digest(ctx: ToolContext, args: dict[str, Any]) -> str:
     digest = ctx.storage.get_ticker_digest(symbol, on_or_before)
     if digest is None:
         return _json({"available": False, "symbol": symbol, "message": f"No digest found for {symbol} yet."})
-    return _json({"available": True, "symbol": symbol, "date": digest.date, "digest": digest.digest})
+    content = digest.digest
+    sections = content.get("sections") if isinstance(content, dict) else None
+    if isinstance(sections, dict) and "commentary" in sections and not ctx.commentary_visible:
+        # FR44 / D20: the section is hidden entirely for users who may not see it yet.
+        content = {**content, "sections": {k: v for k, v in sections.items() if k != "commentary"}}
+    return _json({"available": True, "symbol": symbol, "date": digest.date, "digest": content})
 
 
 def _rrf_merge(result_lists: list[list[KbChunk]], k: int = 60) -> dict[str, tuple[float, KbChunk]]:

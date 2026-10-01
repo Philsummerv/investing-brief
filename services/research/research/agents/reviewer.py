@@ -58,6 +58,12 @@ softly ("it may be wise to trim", "consider adding").
 - guarantee: promised or risk-free outcomes.
 - missing_source: a factual claim about a security or the market that is not supported by the \
 provided digests, or an item with no source URL.
+- importance_framing: an importance rating, label, or surrounding text framed as price impact or as a \
+recommendation (for example "Importance 5/5: expect a big move" or "high importance, worth acting on"). \
+Importance means how significant the news is to the company, nothing more.
+- macro_prediction: a macro or policy item that predicts the effect on a stock.
+- commentary_endorsement: third-party commentary restated as our own view, or endorsed.
+- missing_attribution: commentary or an analyst view not credited to its named source.
 - other: anything else that reads as personalized investment advice.{personal_rule}
 
 Explaining risks, trade-offs, and concepts is allowed{allowed_extra}. \

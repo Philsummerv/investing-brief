@@ -8,7 +8,7 @@ from typing import Protocol
 import httpx
 
 from research.config import Settings
-from research.models import Dividend, Earnings, NewsItem, Quote
+from research.models import CommentaryItem, Dividend, Earnings, Fundamentals, NewsItem, Quote
 
 
 class MarketDataProvider(Protocol):
@@ -29,6 +29,13 @@ class MarketDataProvider(Protocol):
     async def next_earnings(self, symbol: str, start: date, end: date) -> Earnings | None: ...
 
     async def dividends(self, symbol: str, start: date, end: date) -> list[Dividend]: ...
+
+    # PRD v0.5 (F9, FR12): key figures and third-party commentary, when the vendor plan provides them.
+    async def fundamentals(self, symbol: str, as_of: date) -> Fundamentals | None: ...
+
+    async def commentary(
+        self, symbol: str, start: date, end: date, *, limit: int = 5
+    ) -> list[CommentaryItem]: ...
 
 
 def build_provider(settings: Settings, http: httpx.AsyncClient) -> MarketDataProvider:

@@ -1,0 +1,5 @@
+[
+  {"symbol": "AAPL", "gradeTime": 1789466400, "company": "Example Securities", "fromGrade": "Hold", "toGrade": "Buy", "action": "up"},
+  {"symbol": "AAPL", "gradeTime": 1789380000, "company": "Sample Capital", "fromGrade": "", "toGrade": "Neutral", "action": "init"},
+  {"symbol": "AAPL", "gradeTime": 1789300000, "company": "", "fromGrade": "Buy", "toGrade": "Buy", "action": "main"}
+]

@@ -25,6 +25,16 @@ class Settings(BaseSettings):
     personalization_mode: Literal["format_only", "goal_aware"] = "format_only"
     # Email-first beta: when false, SMS webhooks only handle STOP/START/HELP and point other texts to the web.
     sms_enabled: bool = False
+    # PRD FR44 / docs/CONTRACTS.md#four-sections: Market commentary is shown only to ADMIN_EMAILS until counsel
+    # signs off (Story 6.4 AC5). ADMIN_EMAILS is comma-separated and compared lower-cased.
+    commentary_section_enabled: bool = False
+    admin_emails: str = ""
+
+    def can_see_commentary(self, email: str | None) -> bool:
+        if self.commentary_section_enabled:
+            return True
+        admins = {e.strip().lower() for e in self.admin_emails.split(",") if e.strip()}
+        return bool(email) and email.strip().lower() in admins
 
     # Claude
     anthropic_api_key: str = ""

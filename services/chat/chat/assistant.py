@@ -335,6 +335,7 @@ class Assistant:
             embedder=self.embedder,
             corpus_version=self.settings.kb_corpus_version or None,
             personalization_mode=self.settings.personalization_mode,
+            commentary_visible=self.settings.can_see_commentary(user.email),
         )
 
         status: ReplyStatus = "ok"

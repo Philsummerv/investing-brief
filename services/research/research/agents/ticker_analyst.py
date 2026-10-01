@@ -1,20 +1,32 @@
-"""Stage 2: one analyst per ticker turns raw data into a shared, cited digest.
+"""Stage 2: one analyst per ticker turns raw data into a shared, cited, four-section digest.
 
 Two calls per ticker with news: a web-search research pass, then a structured-output pass. Web search
 results carry citations, and citations can't be combined with structured outputs in one request.
+
+PRD v0.5 (F9): the digest is organized in four sections (company, sector, macro, commentary) and every item
+carries an importance rating 1-5 (docs/CONTRACTS.md#four-sections). Code owns `materiality`, `developments`,
+`industry`, and `fundamentals`; the model never writes them.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import ValidationError
 
-from research.agents.claude_client import LLMClient, LLMError, LLMRequest, output_schema, web_search_tool
+from research.agents.claude_client import (
+    LLMClient,
+    LLMError,
+    LLMRequest,
+    LLMResult,
+    output_schema,
+    web_search_tool,
+)
 from research.agents.digest_utils import (
     LIMITED_MODEL_TAG,
     UNAVAILABLE_MODEL_TAG,
@@ -26,11 +38,27 @@ from research.agents.digest_utils import (
 )
 from research.config import Settings
 from research.db import Storage
-from research.models import Development, Holding, RawTickerData, Source, TickerDigest, UpcomingEvent
+from research.models import (
+    SECTION_KEYS,
+    AnalystOutput,
+    Development,
+    DevelopmentCategory,
+    Holding,
+    MarketDigest,
+    RawTickerData,
+    SectionItem,
+    Sections,
+    SectorDigest,
+    SharedItem,
+    Source,
+    TickerDigest,
+    UpcomingEvent,
+)
 from research.ops.budget import BudgetGate
 from research.policy import (
     ADVICE_POLICY_FORMAT_ONLY,
     COVERAGE_UNAVAILABLE_HEADLINE,
+    IMPORTANCE_RUBRIC,
     LIMITED_COVERAGE_PREFIX,
     WHY_UNAVAILABLE_FILING,
     WHY_UNAVAILABLE_NEWS,
@@ -41,66 +69,156 @@ log = logging.getLogger(__name__)
 DegradedCause = Literal["error", "budget", "deadline"]
 # Collector sources whose failure means we can't tell a quiet day from a missed one.
 COVERAGE_SOURCES = ("news:", "filings:", "collect:")
+MAX_DEVELOPMENTS = 5
+
+SECTION_DEFINITIONS = """\
+1. COMPANY: news specific to this company: press releases, CEO statements, government funding or contracts, \
+research breakthroughs, signed deals, mergers and acquisitions, and SEC filings. Usually the largest section. \
+(Key figures such as P/E and EPS are added by code; do not write numbers for them.)
+2. SECTOR: industry-wide developments, scientific discoveries, and supply-chain news that concern this \
+company's industry. Include a shared sector item only if you can state a reasonable link to this company.
+3. MACRO: the economy, the Fed, and federal or government policy, ONLY with a reasonable, stated link to this \
+company (why it relates to this company). Say what happened and why it is related; never predict the effect on \
+the stock.
+4. COMMENTARY: third-party summaries and commentary and analyst rating changes. Attribute, never endorse: \
+always name the source ("According to ..."), summarize in your own words and link, never republish, and never \
+restate the commentary as our own view. Repeating a price target is not allowed; reporting that a firm changed \
+its rating is."""
 
 RESEARCH_SYSTEM = f"""\
 You are an equity research analyst for Investing Brief, an educational news service for US retail \
 investors. Each request gives you one security and the raw data our collectors gathered since the \
-previous trading session: a quote, vendor news, SEC filings, the next earnings date, and dividends.
+previous trading session: a quote, vendor news, SEC filings, the next earnings date, dividends, the SEC \
+industry code, key figures, and provider commentary such as analyst rating changes. It may also give you \
+shared macro and policy items and shared sector items for the security's industry.
 
 Your job is to work out what actually changed for this security and why it may matter to a long-term \
-holder.
+holder, organized in four sections, always in this order:
+{SECTION_DEFINITIONS}
 
 How to work:
 - Start from the raw data. Use web search only to confirm, clarify, or add context to items in it \
-(for example, the substance of an 8-K, or why the stock moved), or to check for a major development \
-the vendor feed missed. Stop searching once the picture is clear.
+(for example, the substance of an 8-K, or why the stock moved), to find a citable source for a provider \
+commentary item, or to check for a major development the vendor feed missed. Stop searching once the \
+picture is clear.
+- Shared macro and sector items are optional inputs. Attach one only when you can state a reasonable link to \
+this company, and rate it for this company.
 - Prefer primary sources (SEC filings, company press releases) and established newswires.
 - Separate facts from interpretation. Never present a forecast as fact.
 - Ignore stale stories (older than the previous trading session) unless they explain today's news.
 - Do not speculate about price direction and do not give price targets or recommendations.
 
+Importance: rate every item with an integer from 1 to 5 for how significant the news is to the company. \
+It is never a likely price direction, a price impact, or a call to act. Use this rubric:
+{IMPORTANCE_RUBRIC}
+
 Output plain-text research notes, not JSON:
-1. PRICE: one line on the latest move and its likely cause if reported.
-2. DEVELOPMENTS: for each distinct development, the facts, why it may matter, a category \
-(earnings, filing, news, analyst, dividend, macro, other), and the exact source URL(s).
+1. PRICE: one line on the latest move and its reported cause, if any.
+2. COMPANY, SECTOR, MACRO, COMMENTARY: for each item, the facts, why it may matter, a category \
+(earnings, filing, news, analyst, dividend, macro, policy, sector, other), the importance 1-5 with a one-line \
+reason, and the exact source URL(s). MACRO items also give the link to this company; COMMENTARY items name \
+the source they are attributed to. Write "nothing new" for an empty section.
 3. UPCOMING: dated events (earnings, ex-dividend, shareholder votes) with dates as YYYY-MM-DD.
-4. MATERIALITY: a 0-5 score with a one-line justification, using this rubric:
-   0 nothing notable; 1 minor or routine (small insider sale, routine filing); 2 worth knowing \
-(modest news, move of 2-4% on reported news); 3 meaningful (earnings release, guidance update, \
-executive departure, notable analyst action); 4 major (guidance cut, large acquisition, regulatory \
-action, move over 8% on news); 5 thesis-level (merger agreement, fraud or restatement, bankruptcy risk).
 
 Content policy that applies to everything you write:
 {ADVICE_POLICY_FORMAT_ONLY}
 """
 
-STRUCTURE_SYSTEM = """\
+STRUCTURE_SYSTEM = f"""\
 You convert an analyst's research notes into Investing Brief's ticker digest JSON. The response \
 format is enforced by a schema; your job is to fill it faithfully.
 
 Rules:
 - Use only facts present in the research notes or raw data. Do not add new claims.
 - `headline`: one neutral line (under 110 characters) summarizing what changed.
-- `materiality`: integer 0-5 taken from the notes.
 - `price_context`: one sentence on the latest move; empty string if there is no quote.
-- `developments`: at most 5, most important first. `what_happened` is factual; `why_it_matters` \
-explains relevance for a long-term holder without recommending any action. Every development \
-must cite at least one source by id.
+- `sections`: the four lists `company`, `sector`, `macro`, `commentary`, as sorted in the notes. An empty \
+section is an empty list. At most 5 items per section.
+- Each item: `headline` (one neutral line), `summary` (1-3 factual sentences in your own words), \
+`why_it_matters` (relevance to a long-term holder, never an action or a price call; may be empty), \
+`importance` (integer 1-5 from the notes, per the rubric below), `category`, `published_at` (ISO 8601 or \
+null), and `source_ids` (at least one).
+- `macro` items: `link_to_company` must say why the item relates to this company; never predict the stock's move.
+- `commentary` items: `attribution` must name the source (for example "Example Securities"); never endorse it.
+- Other sections: `link_to_company` and `attribution` may be empty strings.
 - `sources`: every URL you cite, numbered from 0, with a short title and the publisher name. Only \
-use URLs that appear in the notes or raw data. Never invent or shorten a URL.
+use URLs that appear in the notes, the raw data, or the shared items. Never invent or shorten a URL.
 - `upcoming`: dated events only, dates as YYYY-MM-DD.
 - Never tell the reader to buy, sell, hold, trim, or add; no price targets; no guarantees.
+
+Importance rubric (significance to the company, never price direction):
+{IMPORTANCE_RUBRIC}
 """
+
+# Section -> category for the deprecated `developments` list (older readers only know these categories).
+_DEVELOPMENT_CATEGORY: dict[str, DevelopmentCategory] = {"policy": "macro", "sector": "other"}
+
+
+@dataclass
+class SharedContext:
+    """Shared macro items (macro stage) and sector items by SIC code (Story 3.9) for the ticker analysts."""
+
+    macro_items: list[dict[str, Any]] = field(default_factory=list)
+    sector_items: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+
+    @property
+    def sector_codes(self) -> frozenset[str]:
+        """SIC codes with at least one shared sector item today; such an item wakes a quiet ticker (FR14)."""
+        return frozenset(sic for sic, items in self.sector_items.items() if items)
+
+    def urls(self) -> set[str]:
+        items = self.macro_items + [i for items in self.sector_items.values() for i in items]
+        return {u for item in items for u in item["source_urls"]}
+
+
+def _shared_items(items: Sequence[SharedItem], sources: Sequence[Source]) -> list[dict[str, Any]]:
+    by_id = {s.id: s for s in sources}
+    out = []
+    for item in items:
+        cited = [by_id[i] for i in item.source_ids if i in by_id]
+        if cited:
+            out.append(
+                {
+                    "headline": item.headline,
+                    "summary": item.summary,
+                    "category": item.category,
+                    "published_at": item.published_at,
+                    "source_urls": [s.url for s in cited],
+                    "publishers": [s.publisher for s in cited],
+                }
+            )
+    return out
+
+
+def shared_context(market: MarketDigest | None, sectors: dict[str, SectorDigest]) -> SharedContext:
+    return SharedContext(
+        macro_items=_shared_items(market.macro_items, market.sources) if market else [],
+        sector_items={sic: _shared_items(d.items, d.sources) for sic, d in sectors.items()},
+    )
+
+
+def load_shared_context(storage: Storage, run_date: date) -> SharedContext:
+    market = storage.get_market_digest(run_date)
+    sectors = {sic: sd.digest for sic, sd in storage.get_sector_digests(run_date).items()}
+    return shared_context(market.digest if market else None, sectors)
 
 
 def needs_llm(
-    raw: RawTickerData, run_date: date, *, quiet_move_pct: float = 1.0, event_window_days: int = 7
+    raw: RawTickerData,
+    run_date: date,
+    *,
+    quiet_move_pct: float = 1.0,
+    event_window_days: int = 7,
+    sector_codes: Collection[str] = frozenset(),
 ) -> bool:
-    """False only for the CONTRACTS quiet-ticker shortcut: no news, no filings, no earnings or dividend
-    event in the window, and |change_pct| below the threshold (or no quote). Mutual funds always qualify."""
+    """False only for the CONTRACTS quiet-ticker shortcut: no news, no filings, no commentary, no shared sector
+    item for the ticker's SIC industry, no earnings or dividend event in the window, and |change_pct| below the
+    threshold (or no quote). Shared macro items never wake a ticker (D19). Mutual funds always qualify."""
     if raw.type == "mutual_fund":
         return False
-    if raw.news or raw.filings:
+    if raw.news or raw.filings or raw.commentary:
+        return True
+    if raw.industry is not None and raw.industry.sic_code in sector_codes:
         return True
     start, end = run_date.isoformat(), (run_date + timedelta(days=event_window_days)).isoformat()
     if raw.earnings and start <= raw.earnings.date <= end:
@@ -132,7 +250,16 @@ def data_upcoming(raw: RawTickerData, run_date: date) -> list[UpcomingEvent]:
     return sorted(events, key=lambda e: e.date)
 
 
+def _data_fields(raw: RawTickerData | None) -> dict[str, Any]:
+    """Code-owned fields copied from raw data (docs/CONTRACTS.md#ticker-digest)."""
+    return {
+        "industry": raw.industry if raw else None,
+        "fundamentals": raw.fundamentals if raw else None,
+    }
+
+
 def quiet_digest(raw: RawTickerData, run_date: date) -> TickerDigest:
+    """FR14: four empty sections ("Nothing new"), materiality 0, key figures still copied from data."""
     return TickerDigest(
         symbol=raw.symbol,
         headline="No notable news or filings since the last session",
@@ -141,6 +268,8 @@ def quiet_digest(raw: RawTickerData, run_date: date) -> TickerDigest:
         developments=[],
         upcoming=data_upcoming(raw, run_date),
         sources=[],
+        sections=Sections(),
+        **_data_fields(raw),
     )
 
 
@@ -161,9 +290,11 @@ def degraded_digest(
     raw: RawTickerData | None, symbol: str, run_date: date, cause: DegradedCause
 ) -> tuple[TickerDigest, str]:
     """docs/CONTRACTS.md#degraded-digests: "Limited coverage" from collected filings/news, else "Coverage
-    unavailable". Returns the digest and its `ticker_digests.model` tag."""
+    unavailable". Returns the digest and its `ticker_digests.model` tag. Limited-coverage items also go in
+    `sections.company` with `importance: null` (PRD D21: code never guesses a rating)."""
     sources: list[Source] = []
     developments: list[Development] = []
+    company: list[SectionItem] = []
     for filing in (raw.filings if raw else [])[:3]:
         if not filing.url:
             continue
@@ -176,6 +307,17 @@ def degraded_digest(
                 what_happened=f"{filing.description} filed {filing.filed_at}.",
                 why_it_matters=WHY_UNAVAILABLE_FILING,
                 category="filing",
+                source_ids=[len(sources) - 1],
+            )
+        )
+        company.append(
+            SectionItem(
+                headline=developments[-1].title,
+                summary=developments[-1].what_happened,
+                why_it_matters=WHY_UNAVAILABLE_FILING,
+                importance=None,
+                category="filing",
+                published_at=filing.filed_at or None,
                 source_ids=[len(sources) - 1],
             )
         )
@@ -194,6 +336,17 @@ def degraded_digest(
                 source_ids=[len(sources) - 1],
             )
         )
+        company.append(
+            SectionItem(
+                headline=item.headline,
+                summary=item.summary or item.headline,
+                why_it_matters=WHY_UNAVAILABLE_NEWS,
+                importance=None,
+                category="news",
+                published_at=item.published_at or None,
+                source_ids=[len(sources) - 1],
+            )
+        )
     context = price_context(raw) if raw else ""
     upcoming = data_upcoming(raw, run_date) if raw else []
     if developments:
@@ -206,6 +359,8 @@ def degraded_digest(
             developments=developments,
             upcoming=upcoming,
             sources=sources,
+            sections=Sections(company=company),
+            **_data_fields(raw),
         )
         return digest, degraded_tag(LIMITED_MODEL_TAG, cause)
     digest = TickerDigest(
@@ -216,52 +371,126 @@ def degraded_digest(
         developments=[],
         upcoming=upcoming,
         sources=[],
+        sections=Sections(),
+        **_data_fields(raw),
     )
     return digest, degraded_tag(UNAVAILABLE_MODEL_TAG, cause)
 
 
 def raw_urls(raw: RawTickerData) -> set[str]:
-    return {n.url for n in raw.news if n.url} | {f.url for f in raw.filings if f.url}
+    urls = {n.url for n in raw.news if n.url} | {f.url for f in raw.filings if f.url}
+    return urls | {c.url for c in raw.commentary if c.url}
+
+
+def validate_sections(output: AnalystOutput) -> list[str]:
+    """PRD Story 3.10 AC1: importance is an integer 1-5, every item cites a source, macro items state their link
+    to the company, and commentary items name their source. Any problem makes the output invalid."""
+    problems: list[str] = []
+    for key in SECTION_KEYS:
+        for i, item in enumerate(getattr(output.sections, key)):
+            where = f"sections.{key}[{i}]"
+            if item.importance is None or isinstance(item.importance, bool) or not 1 <= item.importance <= 5:
+                problems.append(
+                    f"{where}.importance must be an integer from 1 to 5 (got {item.importance!r})"
+                )
+            if not item.source_ids:
+                problems.append(f"{where}.source_ids must cite at least one source")
+            if not item.headline.strip():
+                problems.append(f"{where}.headline is empty")
+            if key == "macro" and not item.link_to_company.strip():
+                problems.append(f"{where}.link_to_company must state why the item relates to this company")
+            if key == "commentary" and not item.attribution.strip():
+                problems.append(f"{where}.attribution must name the source")
+    return problems
+
+
+def _sorted_items(items: list[SectionItem]) -> list[SectionItem]:
+    """Importance desc (null last), then newest first (docs/CONTRACTS.md#brief)."""
+    by_date = sorted(items, key=lambda it: it.published_at or "", reverse=True)
+    return sorted(by_date, key=lambda it: -(it.importance or 0))
+
+
+def derive_developments(sections: Sections) -> list[Development]:
+    """DEPRECATED field, filled by code for older readers: headline -> title, summary -> what_happened, highest
+    importance first (docs/CONTRACTS.md#ticker-digest)."""
+    ranked = sorted(sections.items(), key=lambda pair: -(pair[1].importance or 0))
+    return [
+        Development(
+            title=item.headline,
+            what_happened=item.summary,
+            why_it_matters=item.why_it_matters,
+            category=_DEVELOPMENT_CATEGORY.get(item.category, item.category),  # type: ignore[arg-type]
+            source_ids=item.source_ids,
+        )
+        for _key, item in ranked[:MAX_DEVELOPMENTS]
+    ]
 
 
 def finalize_digest(
-    digest: TickerDigest,
+    output: AnalystOutput,
     raw: RawTickerData,
     run_date: date,
     *,
     known_urls: set[str],
     allowed_domains: Sequence[str],
 ) -> TickerDigest:
-    sources, remap = clean_sources(digest.sources, known_urls=known_urls, allowed_domains=allowed_domains)
-    developments = []
-    for dev in digest.developments:
-        ids = remap_ids(dev.source_ids, remap)
-        if ids:
-            developments.append(dev.model_copy(update={"source_ids": ids}))
-        else:
-            log.info("%s: dropping uncited development %r", raw.symbol, dev.title)
-    upcoming = {(u.date, u.event): u for u in digest.upcoming if u.date >= run_date.isoformat()}
+    """Everything code owns: source hygiene, item order, materiality, developments, upcoming, key figures."""
+    sources, remap = clean_sources(output.sources, known_urls=known_urls, allowed_domains=allowed_domains)
+    cleaned: dict[str, list[SectionItem]] = {}
+    for key in SECTION_KEYS:
+        kept = []
+        for item in getattr(output.sections, key):
+            ids = remap_ids(item.source_ids, remap)
+            if not ids:
+                log.info("%s: dropping uncited %s item %r", raw.symbol, key, item.headline)
+                continue
+            update: dict[str, Any] = {"source_ids": ids}
+            if key not in ("macro", "sector"):
+                update["link_to_company"] = ""
+            if key != "commentary":
+                update["attribution"] = ""
+            kept.append(item.model_copy(update=update))
+        cleaned[key] = _sorted_items(kept)
+    sections = Sections(**cleaned)
+    upcoming = {(u.date, u.event): u for u in output.upcoming if u.date >= run_date.isoformat()}
     for event in data_upcoming(raw, run_date):
         if not any(u.date == event.date for u in upcoming.values()):
             upcoming[(event.date, event.event)] = event
-    return digest.model_copy(
-        update={
-            "symbol": raw.symbol,
-            "sources": sources,
-            "developments": developments,
-            "upcoming": sorted(upcoming.values(), key=lambda e: e.date),
-            "price_context": digest.price_context or price_context(raw),
-            "materiality": digest.materiality if developments or digest.materiality <= 1 else 1,
-        }
+    importances = [item.importance or 0 for _key, item in sections.items()]
+    return TickerDigest(
+        symbol=raw.symbol,
+        headline=output.headline,
+        materiality=max(importances, default=0),
+        price_context=output.price_context or price_context(raw),
+        developments=derive_developments(sections),
+        upcoming=sorted(upcoming.values(), key=lambda e: e.date),
+        sources=sources,
+        sections=sections,
+        **_data_fields(raw),
     )
 
 
-def research_request(raw: RawTickerData, run_date: date, settings: Settings) -> LLMRequest:
+def _raw_for_prompt(raw: RawTickerData) -> dict[str, Any]:
+    """Raw data as the model sees it. Key figures are shown for context only; code copies them into the digest."""
+    return raw.model_dump(mode="json")
+
+
+def research_request(
+    raw: RawTickerData, run_date: date, settings: Settings, shared: SharedContext | None = None
+) -> LLMRequest:
     user = (
         f"Run date: {run_date.isoformat()}\n"
         f"Security: {raw.symbol} ({raw.name}, {raw.type})\n\n"
-        f"Raw data:\n{dumps(raw.model_dump(mode='json'))}"
+        f"Raw data:\n{dumps(_raw_for_prompt(raw))}"
     )
+    if shared is not None:
+        sector = shared.sector_items.get(raw.industry.sic_code, []) if raw.industry else []
+        user += (
+            "\n\nShared macro and policy items (attach only with a stated link to this company):\n"
+            f"{dumps(shared.macro_items) if shared.macro_items else 'none'}\n\n"
+            "Shared sector items for this company's industry (attach only with a stated link):\n"
+            f"{dumps(sector) if sector else 'none'}"
+        )
     return LLMRequest(
         model=settings.model_ticker_analyst,
         system=RESEARCH_SYSTEM,
@@ -274,39 +503,70 @@ def research_request(raw: RawTickerData, run_date: date, settings: Settings) -> 
 
 
 def structure_request(
-    raw: RawTickerData, notes: str, urls: Sequence[str], run_date: date, settings: Settings
+    raw: RawTickerData,
+    notes: str,
+    urls: Sequence[str],
+    run_date: date,
+    settings: Settings,
+    problems: Sequence[str] = (),
 ) -> LLMRequest:
     user = (
         f"Run date: {run_date.isoformat()}\nSymbol: {raw.symbol}\n\n"
-        f"<raw_data>\n{dumps(raw.model_dump(mode='json'))}\n</raw_data>\n\n"
+        f"<raw_data>\n{dumps(_raw_for_prompt(raw))}\n</raw_data>\n\n"
         f"<research_notes>\n{notes}\n</research_notes>\n\n"
         f"<urls_seen_during_research>\n" + "\n".join(urls) + "\n</urls_seen_during_research>"
     )
+    if problems:
+        user += (
+            "\n\nYour previous output was rejected for these problems. Fix every one:\n<problems>\n"
+            + "\n".join(f"- {p}" for p in problems)
+            + "\n</problems>"
+        )
     return LLMRequest(
         model=settings.model_ticker_analyst,
         system=STRUCTURE_SYSTEM,
         user=user,
         max_tokens=settings.max_tokens_structure,
         effort=settings.effort_structure,
-        output_schema=output_schema(TickerDigest),
+        output_schema=output_schema(AnalystOutput),
         symbol=raw.symbol,
     )
 
 
-def takes_quiet_shortcut(raw: RawTickerData, run_date: date, settings: Settings) -> bool:
+def takes_quiet_shortcut(
+    raw: RawTickerData, run_date: date, settings: Settings, sector_codes: Collection[str] = frozenset()
+) -> bool:
     return not needs_llm(
         raw,
         run_date,
         quiet_move_pct=settings.quiet_move_pct,
         event_window_days=settings.quiet_event_window_days,
+        sector_codes=sector_codes,
     )
 
 
+class InvalidAnalystOutputError(ValueError):
+    pass
+
+
+def _parse_output(result: LLMResult) -> AnalystOutput:
+    output = result.parse(AnalystOutput)
+    problems = validate_sections(output)
+    if problems:
+        raise InvalidAnalystOutputError("; ".join(problems))
+    return output
+
+
 async def analyze_symbol(
-    raw: RawTickerData, run_date: date, llm: LLMClient, settings: Settings
+    raw: RawTickerData,
+    run_date: date,
+    llm: LLMClient,
+    settings: Settings,
+    shared: SharedContext | None = None,
 ) -> tuple[TickerDigest, str | None, int | None, int | None]:
     """Returns (digest, model, input_tokens, output_tokens)."""
-    if takes_quiet_shortcut(raw, run_date, settings):
+    sector_codes = shared.sector_codes if shared else frozenset()
+    if takes_quiet_shortcut(raw, run_date, settings, sector_codes):
         cause = coverage_failure(raw)
         if cause is None:
             return quiet_digest(raw, run_date), None, None, None
@@ -318,29 +578,40 @@ async def analyze_symbol(
         return digest, tag, None, None
     try:
         research = await llm.complete(
-            research_request(raw, run_date, settings), tag=f"analyst:{raw.symbol}:research"
+            research_request(raw, run_date, settings, shared), tag=f"analyst:{raw.symbol}:research"
         )
         structured = await llm.complete(
             structure_request(raw, research.text, research.source_urls, run_date, settings),
             tag=f"analyst:{raw.symbol}:structure",
         )
-        digest = structured.parse(TickerDigest)
-    except (LLMError, ValidationError) as exc:
+        calls = [research, structured]
+        try:
+            output = _parse_output(structured)
+        except (LLMError, ValidationError, InvalidAnalystOutputError) as first:
+            # Story 3.4 AC2 / 3.10 AC1: one structure retry with the problems listed, then degrade.
+            log.warning("analyst %s: invalid structured output, retrying once: %s", raw.symbol, first)
+            structured = await llm.complete(
+                structure_request(raw, research.text, research.source_urls, run_date, settings, [str(first)]),
+                tag=f"analyst:{raw.symbol}:structure-retry",
+            )
+            calls.append(structured)
+            output = _parse_output(structured)
+    except (LLMError, ValidationError, InvalidAnalystOutputError) as exc:
         log.error("analyst %s failed, using degraded digest: %s", raw.symbol, exc)
         digest, tag = degraded_digest(raw, raw.symbol, run_date, "error")
         return digest, tag, None, None
     digest = finalize_digest(
-        digest,
+        output,
         raw,
         run_date,
-        known_urls=raw_urls(raw) | set(research.source_urls),
+        known_urls=raw_urls(raw) | set(research.source_urls) | (shared.urls() if shared else set()),
         allowed_domains=settings.reputable_domains,
     )
     return (
         digest,
         structured.model,
-        research.input_tokens + structured.input_tokens,
-        research.output_tokens + structured.output_tokens,
+        sum(c.input_tokens for c in calls),
+        sum(c.output_tokens for c in calls),
     )
 
 
@@ -356,17 +627,22 @@ async def analyze(
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     budget: BudgetGate | None = None,
     holdings: Sequence[Holding] | None = None,
+    shared: SharedContext | None = None,
 ) -> dict[str, TickerDigest]:
     """With a deadline: no new analyst calls after deadline - BATCH_FALLBACK_MARGIN_MINUTES, and calls still
     running at the deadline are canceled. Those tickers get a degraded digest with cause "deadline".
 
     With a budget gate: it is checked right before each analyst dispatch, in `dispatch_order`. Once today's
     spend reaches LLM_DAILY_BUDGET_USD, the remaining tickers get a degraded digest with cause "budget".
-    `holdings` (for the priority order) defaults to every onboarded user's holdings."""
+    `holdings` (for the priority order) defaults to every onboarded user's holdings. `shared` (macro and sector
+    items) defaults to what the macro and sector steps stored for `run_date`."""
     dispatch_cutoff = (
         deadline - timedelta(minutes=settings.batch_fallback_margin_minutes) if deadline is not None else None
     )
     raw_by_symbol = storage.get_raw_ticker_data(run_date, symbols)
+    if shared is None:
+        shared = load_shared_context(storage, run_date)
+    sector_codes = shared.sector_codes
     existing = storage.get_ticker_digests(run_date, symbols)
     out: dict[str, TickerDigest] = {}
 
@@ -394,9 +670,8 @@ async def analyze(
         tokens_in: int | None = None
         tokens_out: int | None = None
         async with sem:
-            quiet = takes_quiet_shortcut(
-                raw, run_date, settings
-            )  # no LLM call, so no deadline or budget check
+            # No LLM call for a quiet ticker, so no deadline or budget check.
+            quiet = takes_quiet_shortcut(raw, run_date, settings, sector_codes)
             if not quiet and dispatch_cutoff is not None and clock() >= dispatch_cutoff:
                 log.warning("analyst %s not dispatched: past cutoff %s", raw.symbol, dispatch_cutoff)
                 digest, model = degraded_digest(raw, raw.symbol, run_date, "deadline")
@@ -404,12 +679,14 @@ async def analyze(
                 log.warning("analyst %s not dispatched: daily LLM budget reached", raw.symbol)
                 digest, model = degraded_digest(raw, raw.symbol, run_date, "budget")
             elif deadline is None or quiet:
-                digest, model, tokens_in, tokens_out = await analyze_symbol(raw, run_date, llm, settings)
+                digest, model, tokens_in, tokens_out = await analyze_symbol(
+                    raw, run_date, llm, settings, shared
+                )
             else:
                 remaining = max(0.0, (deadline - clock()).total_seconds())
                 try:
                     digest, model, tokens_in, tokens_out = await asyncio.wait_for(
-                        analyze_symbol(raw, run_date, llm, settings), timeout=remaining
+                        analyze_symbol(raw, run_date, llm, settings, shared), timeout=remaining
                     )
                 except TimeoutError:
                     log.warning("analyst %s canceled at deadline %s", raw.symbol, deadline)
@@ -426,6 +703,7 @@ async def analyze(
         holdings,
         run_date,
         settings,
+        sector_codes,
     )
     # Tasks start in this order and asyncio.Semaphore wakes waiters first-in first-out, so analyst calls are
     # dispatched in priority order and the budget cap cuts the lowest-priority tickers (D5).
@@ -434,7 +712,11 @@ async def analyze(
 
 
 def dispatch_order(
-    raws: Sequence[RawTickerData], holdings: Sequence[Holding], run_date: date, settings: Settings
+    raws: Sequence[RawTickerData],
+    holdings: Sequence[Holding],
+    run_date: date,
+    settings: Settings,
+    sector_codes: Collection[str] = frozenset(),
 ) -> list[RawTickerData]:
     """docs/CONTRACTS.md#llm-usage (D5). Quiet tickers first (they make no LLM call), then the rest by
     (a) has filings or news, (b) number of holders, (c) summed position weight, then symbol. Weights are
@@ -449,8 +731,8 @@ def dispatch_order(
 
     def key(raw: RawTickerData) -> tuple[bool, int, int, float, str]:
         return (
-            not takes_quiet_shortcut(raw, run_date, settings),
-            -int(bool(raw.filings or raw.news)),
+            not takes_quiet_shortcut(raw, run_date, settings, sector_codes),
+            -int(bool(raw.filings or raw.news or raw.commentary)),
             -len(holders.get(raw.symbol, ())),
             -(weight.get(raw.symbol, 0.0) if use_weights else 0.0),
             raw.symbol,

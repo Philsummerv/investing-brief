@@ -47,6 +47,7 @@ async def collect_symbol(
     market: MarketDataProvider,
     edgar: EdgarClient,
     max_news: int = 8,
+    max_commentary: int = 5,
 ) -> RawTickerData:
     errors: list[str] = []
     since = collection_window_start(run_date)
@@ -61,7 +62,19 @@ async def collect_symbol(
             raise CollectorError("CIK not found")
         return await edgar.recent_filings(cik, since)
 
-    quote, news, filing_list, earnings, dividends = await asyncio.gather(
+    async def industry():
+        cik = await edgar.cik_for(symbol, security.cik if security else None)
+        if cik is None:
+            return (
+                None  # ETFs and funds usually have no CIK; a missing stock CIK is already a `filings:` error
+            )
+        return await edgar.industry(cik)
+
+    async def nothing(value):
+        return value
+
+    is_fund = sec_type == "mutual_fund"  # funds get no key figures or commentary (D9: price line only)
+    quote, news, filing_list, earnings, dividends, sic, figures, comments = await asyncio.gather(
         _capture("quote", errors, market.quote(symbol), None),
         _capture(
             "news",
@@ -79,6 +92,16 @@ async def collect_symbol(
             market.dividends(symbol, run_date - timedelta(days=7), run_date + timedelta(days=30)),
             [],
         ),
+        _capture("industry", errors, industry(), None),
+        _capture(
+            "fundamentals", errors, nothing(None) if is_fund else market.fundamentals(symbol, run_date), None
+        ),
+        _capture(
+            "commentary",
+            errors,
+            nothing([]) if is_fund else market.commentary(symbol, news_start, run_date, limit=max_commentary),
+            [],
+        ),
     )
     return RawTickerData(
         symbol=symbol,
@@ -89,6 +112,9 @@ async def collect_symbol(
         filings=filing_list,
         earnings=earnings,
         dividends=dividends,
+        industry=sic,
+        fundamentals=figures,
+        commentary=comments,
         errors=errors,
     )
 
@@ -129,6 +155,7 @@ async def collect(
                     market=market,
                     edgar=edgar,
                     max_news=settings.max_news_per_symbol,
+                    max_commentary=settings.max_commentary_per_symbol,
                 )
             storage.upsert_raw_ticker_data(run_date, data)
             if data.errors:

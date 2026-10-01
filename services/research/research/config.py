@@ -152,6 +152,9 @@ class Settings(BaseSettings):
     quiet_move_pct: float = 1.0
     quiet_event_window_days: int = 7
     max_news_per_symbol: int = 8
+    # PRD v0.5 (Story 3.9): provider commentary items kept per symbol, and web searches per shared sector call.
+    max_commentary_per_symbol: int = 5
+    sector_web_search_max_uses: int = 3
 
     finnhub_api_key: SecretStr | None = None
     sec_user_agent: str = "InvestingBrief/0.1 you@example.com"

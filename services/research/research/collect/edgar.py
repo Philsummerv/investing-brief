@@ -1,4 +1,4 @@
-"""SEC EDGAR: ticker -> CIK map and recent filings from the submissions API."""
+"""SEC EDGAR: ticker -> CIK map, plus recent filings and the SIC industry from the submissions API."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import httpx
 from research.calendar_utils import MARKET_TZ
 from research.collect.http import CollectorError, RateLimiter, get_json
 from research.config import MATERIAL_FORMS, Settings
-from research.models import Filing
+from research.models import Filing, Industry
 
 COMPANY_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik}.json"
@@ -125,6 +125,14 @@ def filter_filings(
     return [f for _, f in out[:limit]]
 
 
+def industry_from_submissions(submissions: dict[str, Any]) -> Industry | None:
+    """SEC SIC code and description (free; never licensed GICS). None when EDGAR has no SIC (most ETFs, funds)."""
+    code = str(submissions.get("sic") or "").strip()
+    if not code:
+        return None
+    return Industry(sic_code=code, sic_description=str(submissions.get("sicDescription") or "").strip())
+
+
 def sec_fixtures_dir(settings: Settings) -> Path | None:
     if settings.sec_fixtures_dir is None:
         return None
@@ -154,6 +162,8 @@ class EdgarClient:
         self._attempts = attempts
         self._ticker_map: dict[str, str] | None = None
         self._map_lock = asyncio.Lock()
+        # One submissions fetch per CIK per run (the client lives for one run), shared by filings and industry.
+        self._submissions: dict[str, asyncio.Task[Any]] = {}
 
     async def _get(self, url: str) -> Any:
         if self._fixtures_dir is not None:
@@ -189,10 +199,21 @@ class EdgarClient:
             return normalize_cik(known_cik)
         return (await self.ticker_map()).get(_normalize_ticker(symbol))
 
+    async def submissions(self, cik: str) -> dict[str, Any]:
+        key = normalize_cik(cik)
+        task = self._submissions.get(key)
+        if task is None or (task.done() and (task.cancelled() or task.exception() is not None)):
+            task = asyncio.ensure_future(self._get(SUBMISSIONS_URL.format(cik=key)))
+            self._submissions[key] = task
+        data = await asyncio.shield(task)
+        if not isinstance(data, dict):
+            raise CollectorError("unexpected submissions payload")
+        return data
+
     async def recent_filings(
         self, cik: str, since: datetime, forms: Collection[str] = MATERIAL_FORMS
     ) -> list[Filing]:
-        data = await self._get(SUBMISSIONS_URL.format(cik=normalize_cik(cik)))
-        if not isinstance(data, dict):
-            raise CollectorError("unexpected submissions payload")
-        return filter_filings(data, since, forms)
+        return filter_filings(await self.submissions(cik), since, forms)
+
+    async def industry(self, cik: str) -> Industry | None:
+        return industry_from_submissions(await self.submissions(cik))

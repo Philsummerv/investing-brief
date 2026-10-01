@@ -23,7 +23,16 @@ from research.ops.budget import BudgetGate
 from research.ops.usage import UsageRow
 from research.policy import COVERAGE_UNAVAILABLE_HEADLINE, LIMITED_COVERAGE_PREFIX
 from research.run import _analyze_counts
-from tests.helpers import REUTERS_URL, RUN_DATE, FakeLLM, good_brief, make_settings, profile, seeded_storage
+from tests.helpers import (
+    REUTERS_URL,
+    RUN_DATE,
+    FakeLLM,
+    analyst_output,
+    good_brief,
+    make_settings,
+    profile,
+    seeded_storage,
+)
 
 ET = ZoneInfo("America/New_York")
 NOW = datetime(2026, 9, 16, 5, 0, tzinfo=ET)
@@ -199,13 +208,7 @@ async def test_over_budget_degrades_the_remaining_tickers_in_priority_order() ->
         if req.system == RESEARCH_SYSTEM:
             return "notes " + REUTERS_URL
         assert req.system == STRUCTURE_SYSTEM
-        return {
-            "symbol": symbol, "headline": f"{symbol} news", "materiality": 2, "price_context": "",
-            "developments": [{"title": "t", "what_happened": "w", "why_it_matters": "m", "category": "news",
-                              "source_ids": [0]}],
-            "upcoming": [],
-            "sources": [{"id": 0, "title": "s", "url": REUTERS_URL, "publisher": "Reuters"}],
-        }  # fmt: skip
+        return analyst_output(symbol, importance=2)
 
     llm = FakeLLM(handler)
     settings = make_settings(llm_daily_budget_usd=1.0, analyst_concurrency=1)
@@ -233,8 +236,9 @@ async def test_over_budget_degrades_the_remaining_tickers_in_priority_order() ->
 async def test_analysis_is_not_gated_without_a_budget_gate_or_under_budget() -> None:
     storage = InMemoryStorage()
     storage.upsert_raw_ticker_data(RUN_DATE, raw("AAA"))
-    llm = FakeLLM(lambda req, tag: "notes" if req.system == RESEARCH_SYSTEM else {"symbol": "AAA", "headline": "h",
-                  "materiality": 1, "price_context": "", "developments": [], "upcoming": [], "sources": []})  # fmt: skip
+    llm = FakeLLM(
+        lambda req, tag: "notes" if req.system == RESEARCH_SYSTEM else analyst_output("AAA", importance=1)
+    )
     settings = make_settings(llm_daily_budget_usd=1.0)
     spend(storage, "0.10")
     await analyze(

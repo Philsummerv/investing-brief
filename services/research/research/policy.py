@@ -31,6 +31,23 @@ LIMITED_COVERAGE_NOTE = (
 )
 COVERAGE_UNAVAILABLE_QUIET = "{symbol} (coverage unavailable today; we'll try again next trading day)"
 
+# PRD FR43 / docs/CONTRACTS.md#four-sections, word for word. Importance is significance to the company, never a
+# likely price direction, a price impact, or a call to act.
+IMPORTANCE_RUBRIC = """\
+- 5 = major: merger or acquisition, CEO change, earnings report, major lawsuit or regulatory action.
+- 4 = significant: large contract, guidance change, major product launch.
+- 3 = notable: new product, mid-size deal.
+- 2 = minor.
+- 1 = routine mention or filing."""
+
+# PRD FR42 display names, in the fixed order.
+SECTION_TITLES = {
+    "company": "Company",
+    "sector": "Sector & industry",
+    "macro": "Macro & policy",
+    "commentary": "Market commentary",
+}
+
 # GSM 03.38 basic set plus the extension table (extension characters cost two septets).
 GSM7_BASIC = frozenset(
     "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?"

@@ -12,11 +12,23 @@ from typing import Any
 import httpx
 
 from research.collect.http import CollectorError, RateLimiter, get_json
-from research.models import Dividend, Earnings, NewsItem, Quote
+from research.models import CommentaryItem, Dividend, Earnings, Fundamentals, NewsItem, Quote
 
 FINNHUB_BASE = "https://finnhub.io/api/v1"
 
 _EARNINGS_TIME = {"bmo": "bmo", "amc": "amc"}
+
+
+_ACTION_WORDS = {"up": "upgraded", "down": "downgraded", "init": "started coverage of", "main": "maintained",
+                 "reit": "reiterated"}  # fmt: skip
+
+
+def _number(metric: dict[str, Any], *keys: str) -> float | None:
+    for key in keys:
+        value = metric.get(key)
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            return float(value)
+    return None
 
 
 def _iso_from_unix(ts: Any) -> str:
@@ -47,6 +59,15 @@ class FinnhubClient:
     async def _get(self, path: str, params: dict[str, Any]) -> Any:
         if not self._api_key:
             raise CollectorError("FINNHUB_API_KEY not set")
+        try:
+            return await self._fetch(path, params)
+        except CollectorError as exc:
+            if str(exc) in ("HTTP 401", "HTTP 403"):
+                raise CollectorError(f"{exc}: not available on this plan") from exc
+            raise
+
+    async def _fetch(self, path: str, params: dict[str, Any]) -> Any:
+        assert self._api_key
         return await get_json(
             self._http,
             f"{FINNHUB_BASE}{path}",
@@ -134,3 +155,60 @@ class FinnhubClient:
             if row.get("date")
         ]
         return sorted(out, key=lambda d: d.ex_date)
+
+    async def fundamentals(self, symbol: str, as_of: date) -> Fundamentals | None:
+        """Key figures from /stock/metric. Market cap is reported in millions of USD."""
+        data = await self._get("/stock/metric", {"symbol": symbol, "metric": "all"})
+        metric = (data or {}).get("metric") if isinstance(data, dict) else None
+        if not isinstance(metric, dict) or not metric:
+            return None
+        cap = _number(metric, "marketCapitalization")
+        figures = Fundamentals(
+            pe_ratio=_number(metric, "peTTM", "peBasicExclExtraTTM", "peNormalizedAnnual"),
+            eps_ttm=_number(metric, "epsTTM", "epsBasicExclExtraItemsTTM", "epsInclExtraItemsTTM"),
+            revenue_ttm=_number(metric, "revenueTTM"),
+            market_cap=cap * 1_000_000 if cap is not None else None,
+            currency="USD",
+            as_of=as_of.isoformat(),
+            source="finnhub",
+            url="",
+        )
+        if all(
+            v is None for v in (figures.pe_ratio, figures.eps_ttm, figures.revenue_ttm, figures.market_cap)
+        ):
+            return None
+        return figures
+
+    async def commentary(
+        self, symbol: str, start: date, end: date, *, limit: int = 5
+    ) -> list[CommentaryItem]:
+        """Analyst rating changes from /stock/upgrade-downgrade (may need a paid plan). Finnhub gives no article
+        URL, so `url` is empty: the analyst must find a citable source or drop the item."""
+        data = await self._get(
+            "/stock/upgrade-downgrade", {"symbol": symbol, "from": start.isoformat(), "to": end.isoformat()}
+        )
+        if not isinstance(data, list):
+            raise CollectorError("unexpected upgrade-downgrade payload")
+        out: list[CommentaryItem] = []
+        for row in sorted(data, key=lambda r: r.get("gradeTime") or 0, reverse=True):
+            firm = (row.get("company") or "").strip()
+            to_grade = (row.get("toGrade") or "").strip()
+            if not firm or not to_grade:
+                continue
+            action = _ACTION_WORDS.get((row.get("action") or "").lower(), "rated")
+            from_grade = (row.get("fromGrade") or "").strip()
+            summary = f"{firm} {action} {symbol} with a rating of {to_grade}"
+            summary += f" (previously {from_grade})." if from_grade and from_grade != to_grade else "."
+            out.append(
+                CommentaryItem(
+                    kind="analyst_rating",
+                    headline=f"{firm} {action} {symbol}: {to_grade}",
+                    summary=summary,
+                    source=firm,
+                    url="",
+                    published_at=_iso_from_unix(row.get("gradeTime")),
+                )
+            )
+            if len(out) >= limit:
+                break
+        return out

@@ -8,11 +8,11 @@ import httpx
 import pytest
 import respx
 
-from research.agents import composer, macro, reviewer, ticker_analyst
+from research.agents import composer, macro, reviewer, sector, ticker_analyst
 from research.db import InMemoryStorage
 from research.policy import DISCLAIMER_LONG, SMS_FOOTER
 from research.run import parse_args, run_pipeline
-from tests.helpers import REUTERS_URL, RUN_DATE, FakeLLM, load_fixture, make_settings
+from tests.helpers import REUTERS_URL, RUN_DATE, FakeLLM, analyst_output, load_fixture, make_settings
 
 DEMO = Path(__file__).resolve().parents[1] / "fixtures" / "demo.json"
 DEMO_USER = "11111111-1111-4111-8111-111111111111"
@@ -42,18 +42,11 @@ def llm_handler(req, tag):
         return "DEVELOPMENTS: buyback expanded. " + REUTERS_URL
     if req.system == ticker_analyst.STRUCTURE_SYSTEM:
         symbol = re.search(r"Symbol: (\w+)", req.user).group(1)
-        return {
-            "symbol": symbol,
-            "headline": "Apple expands buyback",
-            "materiality": 3,
-            "price_context": "",
-            "developments": [
-                {"title": "Buyback", "what_happened": "Board authorized more.", "why_it_matters": "Capital return.",
-                 "category": "news", "source_ids": [0]}
-            ],
-            "upcoming": [],
-            "sources": [{"id": 0, "title": "Apple shares rise", "url": REUTERS_URL, "publisher": "Reuters"}],
-        }  # fmt: skip
+        return analyst_output(symbol) | {"headline": "Apple expands buyback"}
+    if req.system == sector.RESEARCH_SYSTEM:
+        return "Nothing new and industry-wide."
+    if req.system == sector.STRUCTURE_SYSTEM:
+        return {"items": [], "sources": []}
     if req.system == macro.RESEARCH_SYSTEM:
         return "HEADLINE: Stocks steady."
     if req.system == macro.STRUCTURE_SYSTEM:
@@ -134,7 +127,7 @@ async def test_demo_dry_run_writes_outputs(respx_mock: respx.MockRouter, tmp_pat
     assert digests["weights"]["VTI"] == 35.0
     assert storage.deliveries == []
     runs = {r.stage: r for r in storage.list_pipeline_runs(RUN_DATE)}
-    assert list(runs) == ["collect", "analyze", "macro", "compose", "review", "deliver"]
+    assert list(runs) == ["collect", "macro", "analyze", "compose", "review", "deliver"]
     assert {r.status for r in runs.values()} == {"succeeded"}
     assert runs["collect"].counts == {"symbols": 5, "collected": 5, "failed": 0}
     assert runs["analyze"].counts == {

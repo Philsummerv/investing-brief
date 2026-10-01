@@ -49,6 +49,16 @@ def _mock_sec(router: respx.MockRouter) -> None:
     )
 
 
+def _mock_v05(router: respx.MockRouter) -> None:
+    """Key figures and analyst rating changes (PRD v0.5, Story 3.9)."""
+    router.get(host=FINNHUB, path="/api/v1/stock/metric").mock(
+        return_value=httpx.Response(200, json=load_fixture("finnhub_metric_aapl.json"))
+    )
+    router.get(host=FINNHUB, path="/api/v1/stock/upgrade-downgrade").mock(
+        return_value=httpx.Response(200, json=load_fixture("finnhub_upgrade_downgrade_aapl.json"))
+    )
+
+
 def test_unique_symbols_across_holdings_and_watchlist() -> None:
     assert unique_symbols(_storage(), [USER_ID]) == ["AAPL", "VTI"]
 
@@ -56,6 +66,7 @@ def test_unique_symbols_across_holdings_and_watchlist() -> None:
 @pytest.mark.respx(assert_all_called=False)
 async def test_collector_records_partial_failures(respx_mock: respx.MockRouter) -> None:
     _mock_sec(respx_mock)
+    _mock_v05(respx_mock)
     respx_mock.get(host=FINNHUB, path="/api/v1/quote", params={"symbol": "AAPL"}).mock(
         return_value=httpx.Response(200, json=load_fixture("finnhub_quote_aapl.json"))
     )
@@ -90,6 +101,7 @@ async def test_collector_records_partial_failures(respx_mock: respx.MockRouter) 
 @pytest.mark.respx(assert_all_called=False)
 async def test_collector_news_filters_window_and_duplicates(respx_mock: respx.MockRouter) -> None:
     _mock_sec(respx_mock)
+    _mock_v05(respx_mock)
     respx_mock.get(host=FINNHUB, path="/api/v1/quote").mock(
         return_value=httpx.Response(200, json=load_fixture("finnhub_quote_aapl.json"))
     )
@@ -110,6 +122,53 @@ async def test_collector_news_filters_window_and_duplicates(respx_mock: respx.Mo
     assert [n.source for n in aapl.news] == ["Business Wire", "Reuters"]
     assert aapl.earnings is None
     assert aapl.dividends[0].amount == 0.26
+    # v0.5: SEC SIC industry from the same submissions call, key figures, and attributed rating changes.
+    assert aapl.industry is not None and aapl.industry.sic_code == "3571"
+    assert aapl.industry.sic_description == "Electronic Computers"
+    figures = aapl.fundamentals
+    assert figures is not None and figures.pe_ratio == 35.1 and figures.eps_ttm == 6.59
+    assert figures.revenue_ttm is None and figures.market_cap == 3420000.5 * 1_000_000
+    assert figures.as_of == RUN_DATE.isoformat() and figures.source == "finnhub"
+    assert [c.source for c in aapl.commentary] == ["Example Securities", "Sample Capital"]
+    first = aapl.commentary[0]
+    assert first.kind == "analyst_rating" and first.headline == "Example Securities upgraded AAPL: Buy"
+    assert first.summary == "Example Securities upgraded AAPL with a rating of Buy (previously Hold)."
+    assert first.url == ""  # Finnhub gives no article URL
+
+
+@pytest.mark.respx(assert_all_called=False)
+async def test_v05_sources_fail_softly(respx_mock: respx.MockRouter) -> None:
+    """`industry:`, `fundamentals:`, `commentary:` failures are recorded, never fatal (FR12)."""
+    respx_mock.get("https://www.sec.gov/files/company_tickers.json").mock(
+        return_value=httpx.Response(200, json=load_fixture("edgar_company_tickers.json"))
+    )
+    respx_mock.get("https://data.sec.gov/submissions/CIK0000320193.json").mock(
+        return_value=httpx.Response(404)
+    )
+    respx_mock.get(host=FINNHUB, path="/api/v1/quote").mock(
+        return_value=httpx.Response(200, json=load_fixture("finnhub_quote_aapl.json"))
+    )
+    respx_mock.get(host=FINNHUB, path="/api/v1/company-news").mock(return_value=httpx.Response(200, json=[]))
+    respx_mock.get(host=FINNHUB, path="/api/v1/calendar/earnings").mock(
+        return_value=httpx.Response(200, json={"earningsCalendar": []})
+    )
+    respx_mock.get(host=FINNHUB, path="/api/v1/stock/dividend").mock(
+        return_value=httpx.Response(200, json=[])
+    )
+    respx_mock.get(host=FINNHUB, path="/api/v1/stock/metric").mock(return_value=httpx.Response(200, json={}))
+    respx_mock.get(host=FINNHUB, path="/api/v1/stock/upgrade-downgrade").mock(
+        return_value=httpx.Response(403)
+    )
+    async with httpx.AsyncClient() as http:
+        aapl = (await collect(_storage(), make_settings(), RUN_DATE, ["AAPL"], http=http))["AAPL"]
+
+    assert aapl.quote is not None
+    assert aapl.industry is None and aapl.fundamentals is None and aapl.commentary == []
+    assert sorted(aapl.errors) == [
+        "commentary: HTTP 403: not available on this plan",
+        "filings: HTTP 404",
+        "industry: HTTP 404",
+    ]
 
 
 async def test_collector_without_api_key_is_not_fatal() -> None:
@@ -139,6 +198,12 @@ class FakeVendor:
 
     async def dividends(self, symbol, start, end):
         return [Dividend(ex_date="2026-09-20", amount=0.5)]
+
+    async def fundamentals(self, symbol, as_of):
+        return None
+
+    async def commentary(self, symbol, start, end, *, limit=5):
+        return []
 
 
 async def test_collector_is_vendor_neutral() -> None:

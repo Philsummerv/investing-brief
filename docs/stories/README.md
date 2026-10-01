@@ -37,8 +37,8 @@
 | [3.5](3.5.story.md) | Macro agent | research-service | Review | [CONCERNS](../qa/gates/3.5-macro-agent.yml) | none | S |
 | [3.6](3.6.story.md) | LLM usage ledger & daily budget cap | research-service | Draft | not reviewed | none (A3 default applies) | M |
 | [3.7](3.7.story.md) | Postgres integration & founder-loop dry run *(SM-added, approved)* | research-service (+ chat-service) | Approved | not reviewed | none for CI; live run needs founder keys | M |
-| [3.9](3.9.story.md) | Four-section research inputs: industry codes, key figures, commentary, shared sector items *(v0.5, F9)* | research-service | Approved | not reviewed | none for code; analyst-rating data needs a vendor plan with display rights [Founder] | M |
-| [3.10](3.10.story.md) | Four-section ticker analyst with importance ratings *(v0.5, F9)* | research-service (+ chat-service) | Approved | not reviewed | 3.9; D19/D21 defaults apply | L |
+| [3.9](3.9.story.md) | Four-section research inputs: industry codes, key figures, commentary, shared sector items *(v0.5, F9)* | research-service | Review | not reviewed | none for code; analyst-rating data needs a vendor plan with display rights [Founder] | M |
+| [3.10](3.10.story.md) | Four-section ticker analyst with importance ratings *(v0.5, F9)* | research-service (+ chat-service) | Review | not reviewed | 3.9; D19/D21 defaults apply | L |
 | [4.1](4.1.story.md) | Composer agent (mode-aware) | research-service | Review | [CONCERNS](../qa/gates/4.1-composer-agent.yml) | none (A2 default applies) | M |
 | [4.2](4.2.story.md) | Reviewer agent, rewrite & flag | research-service | Draft | not reviewed | none | M |
 | [4.3](4.3.story.md) | Email & SMS rendering | research-service | Draft | not reviewed | Tracked links need 4.6 deployed; AC4 [Founder] Resend domain | L |
@@ -62,7 +62,7 @@
 | [6.6](6.6.story.md) | Engagement metrics & feedback | web-app (+ research-service) | Draft | not reviewed | 4.6, 4.7; soak data | L |
 | [6.7](6.7.story.md) | Staging soak & go-live gate | founder (+ research-service, web-app) | Draft | not reviewed | G1; founder accounts §6 steps 1–10; A6; 1.5, 2.1, 3.6, 4.2–4.4, 4.6, 6.1; 6.4 sign-offs | M |
 
-**Counts:** 44 story files (the PRD v0.5 stories that have files, plus 2 SM-added; 5.5 is removed and kept for its removal tasks). **Review: 10** (all gate CONCERNS after the 2026-09-29 re-review). **InProgress: 0.** **Approved: 5** (2.8, 3.7, 3.9, 3.10, 4.11). **Draft: 28.** **Removed: 1** (5.5). Done: 0. The v0.4 story files 3.8, 4.8, 4.9, and 4.10 are still to be written (PRD §8.3).
+**Counts:** 44 story files (the PRD v0.5 stories that have files, plus 2 SM-added; 5.5 is removed and kept for its removal tasks). **Review: 12** (10 gated CONCERNS after the 2026-09-29 re-review, plus 3.9 and 3.10 not yet gated). **InProgress: 0.** **Approved: 3** (2.8, 3.7, 4.11). **Draft: 28.** **Removed: 1** (5.5). Done: 0. The v0.4 story files 3.8, 4.8, 4.9, and 4.10 are still to be written (PRD §8.3).
 
 ## QA gate results (2026-09-16)
 QA reviewed all 10 Review-status stories. Gate files are in `docs/qa/gates/`.

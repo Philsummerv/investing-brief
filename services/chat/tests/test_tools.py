@@ -43,6 +43,26 @@ def test_digest_allowed_for_holding_and_watchlist(storage):
     assert not is_error and json.loads(content)["available"] is False
 
 
+def test_digest_hides_commentary_unless_allowed(storage):
+    """FR44: the four sections come back, but Market commentary only for allowed users (D20: key omitted)."""
+    sections = {"company": [{"headline": "C"}], "sector": [], "macro": [], "commentary": [{"headline": "View"}]}
+    storage.digests[("AAPL", TODAY)] = {"symbol": "AAPL", "headline": "New", "sections": sections}
+
+    hidden = json.loads(execute_tool(ctx(storage), "get_ticker_digest", {"symbol": "AAPL"})[0])["digest"]
+    assert list(hidden["sections"]) == ["company", "sector", "macro"] and "View" not in json.dumps(hidden)
+
+    shown = json.loads(execute_tool(ctx(storage, commentary_visible=True), "get_ticker_digest", {"symbol": "AAPL"})[0])
+    assert shown["digest"]["sections"]["commentary"] == [{"headline": "View"}]
+
+
+def test_commentary_visibility_follows_the_flag_and_admin_list(settings):
+    settings.admin_emails = "Founder@Example.com, other@example.com"
+    assert settings.can_see_commentary("founder@example.com")
+    assert not settings.can_see_commentary("user@example.com") and not settings.can_see_commentary(None)
+    settings.commentary_section_enabled = True
+    assert settings.can_see_commentary("user@example.com")
+
+
 def test_digest_rejects_bad_input(storage):
     assert execute_tool(ctx(storage), "get_ticker_digest", {"symbol": "DROP TABLE"})[1]
     assert execute_tool(ctx(storage), "get_ticker_digest", {"symbol": "AAPL", "date": "yesterday"})[1]
