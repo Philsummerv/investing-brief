@@ -35,6 +35,7 @@
 | 2026-09-16 | 0.1 | Initial spec: IA, 9 flows, wireframes, design system, compliance copy, gap analysis vs `apps/web` | Sally (UX) |
 | 2026-09-16 | 0.2 | PO alignment with adopted decisions: delay notice + "delayed" states (O1); invite link tokens in 3.1/3.9/11.6 (O2); shares/weight only in `goal_aware` (O3); email-reply opt-out confirmation copy (O4); email order decided, holdings first (O5); SMS 8:00 AM–9:00 PM (O6); report/survey routes aligned to CONTRACTS (`/briefs/[date]/report`, `/feedback/weekly`); §13.1 decisions marked resolved; gaps G33–G36 added | Sarah (PO) |
 | 2026-09-16 | 0.2.1 | F15: §3.3 flow F3 SMS delivery window is 8:00 AM-8:45 PM (TCPA margin, matches CONTRACTS). One-line fix by the Architect at the lead's request. | Winston (Architect) |
+| 2026-10-02 | 0.3 | §14 Visual design v2 (founder-approved "modern finance app" look): dark-first tokens, Geist type, stock-card separation hierarchy, category colours, price-move colours. Supersedes the web parts of §5.1 and §6 where they conflict. Email (§4.10) is unchanged. | Sally (UX) |
 
 ---
 
@@ -625,6 +626,9 @@ aria-describedby → the note above. No phone input, no SMS consent box.
 ## 5. Component Library / Design System
 
 ### 5.1 Tokens
+
+> **Web superseded by §14 (2026-10-02).** The web app now uses the v2 tokens and Geist type in §14. This table still describes the email.
+
 | Token | Light | Dark (email + future web) | Use |
 |---|---|---|---|
 | `canvas` | `#F7F7F5` | `#15171A` | Page background |
@@ -685,6 +689,9 @@ Spacing on a 4px base: `4 8 12 16 24 32 48`. Radius: `4` inputs/chips, `8` cards
 ---
 
 ## 6. Branding & Style
+
+> **Web superseded by §14 (2026-10-02).** For the web app, §14 replaces the palette, the "no red/green, no arrows" rule (price moves now use green/red **with** ▲/▼ and a +/− sign), and the wordmark. Importance stays neutral. The email keeps the rules below.
+
 - **Personality:** a knowledgeable, unhurried librarian, not a trading floor. Calm neutrals, one ink-blue accent, generous whitespace, left-aligned text.
 - **Don't use:**
   - Confetti, streaks, badges, points, or progress "wins"
@@ -912,3 +919,77 @@ Review against §3 edge cases, §7 table (automated axe + manual SR passes), §1
 
 ### 13.4 For the Architect
 Atomic signup + consent rows (3.1). The `/unsubscribe` GET page needs a read-only token → masked-email lookup. Admin release-deadline computation in the user's timezone. Chat remaining-count exposed by `/api/chat`. `email_resubscribe` consent type (C4, done in migration). Invite-link tokens (done: C15). Storage for the delay-notice send (O1, open).
+
+---
+
+## 14. Visual design v2 (2026-10-02)
+
+The founder reviewed mockups of a "modern finance app" look, asked for stronger separation on the brief page, and approved the result. This section is the source of truth for the **web app**. The email (§4.10) is unchanged. Code: tokens in `apps/web/src/app/globals.css`, shared pieces in `apps/web/src/components/ui.tsx`.
+
+### 14.1 Colour tokens
+Dark is the main design. The light set only shows when the reader's device is set to light mode, and it keeps the same contrast.
+
+| Token (Tailwind name) | Dark | Light | Use |
+|---|---|---|---|
+| `page` | `#0A0C0F` | `#F5F6F8` | Page background |
+| `card` | `#12151A` | `#FFFFFF` | Cards, panels |
+| `raised` | `#151920` | `#F1F3F6` | Stock-card header band, info notes |
+| `sunken` | `#0F1216` | `#F7F8FA` | Key-figures band, form fields, inset panels |
+| `hover` | `#161A20` | `#ECEFF3` | Hover and "current page" background |
+| `line` / `line-2` / `line-3` | `#1F242C` / `#262C35` / `#2E3540` | `#E1E5EA` / `#D5DAE1` / `#B9C1CC` | Borders, weakest to strongest. `line-3` outlines stock cards and fields |
+| `line-dot` | `#39414C` | `#AAB3BF` | Dotted line between items |
+| `fg` | `#EDEFF2` | `#12161C` | Main text |
+| `fg-2` | `#C2C9D3` | `#3A424D` | Body text in briefs |
+| `fg-3` | `#A3ACB9` | `#4D5764` | Secondary text, labels |
+| `fg-4` | `#8B95A3` | `#5C6673` | Muted text ("Nothing new", meta). Still at least 4.5:1 |
+| `accent` | `#7AA2FF` | `#3461D6` | The one accent: logo, primary buttons, stock-card top band, focus ring |
+| `link` | `#9DB8FF` | `#2C56C4` | Text links |
+| `up` / `down` | `#3FCF8E` / `#FF7A6B` | `#13804F` / `#C8372A` | **Price moves only** |
+| `pill-bg` / `pill-line` / `pill-fg` | `#1C2129` / `#2C333D` / `#C9D0DA` | `#F0F2F5` / `#D0D6DE` / `#2F3640` | Importance pill |
+| `cat-company` | `#8FB0FF` | `#3461D6` | Company category |
+| `cat-sector` | `#5EE0C8` | `#0B7A68` | Sector & industry category |
+| `cat-macro` | `#F2B45A` | `#96590A` | Macro & policy category |
+| `cat-commentary` | `#6E7886` | `#8A939F` | Market commentary (muted: its label stays `fg-3` for contrast) |
+| `danger`, `warn` (+ `-bg`, `-line`) | salmon / amber | dark red / brown | Form and system messages only |
+
+Success messages use the accent, not green, because green means "price went up".
+
+### 14.2 Type
+- **Geist** for all text, **Geist Mono** for every number and ticker (prices, changes, key figures, importance, step numbers). Loaded with `next/font/google`. No Inter, Roboto or Arial.
+- Scale: page title 34px bold (28px on phones), brief title 40px bold (30px on phones), card ticker 22px bold mono, section title 17-20px semibold, item headline 16px semibold, body 15px, labels and meta 13px, category labels 12px uppercase with wide letter spacing.
+
+### 14.3 Components
+| Component | Look |
+|---|---|
+| **Nav** | Logo mark + "[Name]" wordmark on the left, then Dashboard, Briefs, Chat, Settings. The current page has a soft background and `aria-current="page"`. Sign out sits on the right. Every link is at least 44px tall |
+| **Stock card** | 18px corners, 6px accent top border, 1px `line-3` outline, soft shadow. A lighter header band holds a two-letter monogram and the ticker. Below it, a darker key-figures band lists P/E, EPS, revenue, market cap (mono values) with the as-of date and source on the right |
+| **Section block** | A 2px rule in the category colour, then a small colour square and the uppercase category name. Always the fixed order Company, Sector & industry, Macro & policy, Market commentary |
+| **Item** | Headline, summary, "Link to the company:" line (macro only), then a row with the importance pill and source links (publisher name + ↗) |
+| **Importance pill** | Grey pill, mono text: "Importance 3/5", or "Unable to determine accurate importance rating". Same style at every level |
+| **Price change** | Mono, green or red, always with ▲/▼ and a +/− sign (for example "▲ +1.20%"), plus screen-reader text "up 1.20 percent". Built but not shown yet: the brief data has no quotes today |
+| **Market tile** | Small card: name, value (mono), change (price-change style). In the spec for when market data arrives; not built yet |
+| **Quiet holdings** | Small tiles in a grid: ticker + "Nothing new" |
+| **Buttons and fields** | 44px tall, 10px corners. Primary button is accent with dark text; secondary is outlined |
+
+### 14.4 Separation on the brief page
+Three levels, strongest to weakest, so a reader never confuses one stock's news with another's:
+1. **Between stocks:** separate cards with the accent top band, outline, shadow and lighter header, 56px apart.
+2. **Between the four categories:** a 2px coloured rule and a colour square next to the label.
+3. **Between items in a category:** a 1px dotted line.
+
+All existing copy stays word for word: "Nothing new", "This part of the brief is coming soon.", "Unable to determine accurate importance rating", "Link to the company:", "According to …:", source links.
+
+### 14.5 Do / don't
+- **Do** keep importance grey at every level. **Don't** colour, arrow or icon it (compliance).
+- **Do** use green/red only for price moves, always with an arrow and a sign. **Don't** use green or red for anything else (success uses the accent).
+- **Do** use one accent. **Don't** add more brand colours.
+- **Don't** add confetti, streaks, "trending" or "top movers" lists, flashing numbers, or anything that feels like a trading app. This is education, not advice.
+- **Don't** invent a brand. The header shows the placeholder "[Name]"; page titles, legal pages and consent text keep "Investing Brief" until the brand is decided.
+
+### 14.6 Layout and accessibility
+- Content is at most 1200px wide; reading pages (brief, settings, onboarding, archive) are narrower. 16-24px side padding.
+- Cards have 18px corners. Rows wrap on phones and tables scroll inside their own box.
+- Touch targets are at least 44px for buttons, fields, nav and option cards.
+- Every interactive element shows a 2px accent focus ring.
+- Text meets WCAG AA contrast in both colour sets. Colour never carries meaning on its own (category names are written out; price moves have arrows and signs).
+- Transitions switch off when the reader asks for reduced motion.
