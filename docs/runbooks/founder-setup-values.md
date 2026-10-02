@@ -53,37 +53,66 @@ Supabase's own screen calls the public key `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
 
 ## 3. Google Cloud (research jobs and chat service)
 
-This is done after the Workload Identity code change is merged. In Cloud Shell you'll create a private file named `.env.production` (never committed) with these lines:
+In Cloud Shell, the settings live in a private file, `~/investing-brief/.env.production`. It is never committed (`git check-ignore` confirms it).
+
+**Never put a comment at the end of a line.** `deploy.sh` reads everything after `=` as the value, so `KEY=   # note` would upload "# note" as the value. Comments must be on their own lines.
+
+**How it was filled in (2026-10-02).** Pasting long blocks into Cloud Shell can drop lines, so use these instead:
+
+1. **Non-secret settings, one line.** Run `printf '%s
+' 'APP_BASE_URL=…' 'EMAIL_FROM="Daily Brief <onboarding@resend.dev>"' … > .env.production` with the values below.
+2. **Secrets, asked for one at a time, hidden as you paste:**
+   `for k in FINNHUB_API_KEY FRED_API_KEY RESEND_API_KEY UNSUBSCRIBE_SIGNING_SECRET CHAT_SERVICE_SHARED_SECRET; do read -rsp "Paste $k and press Enter: " v; echo; printf '%s=%s
+' "$k" "$v" >> .env.production; done`
+3. **Database string, built for you.** You paste only the database password:
+   `read -rsp "DB password: " P; echo; printf 'DATABASE_URL=postgresql://postgres.bbkogtkpcmkqgdvbyqme:%s@aws-0-us-east-1.pooler.supabase.com:5432/postgres
+' "$P" >> .env.production; unset P`
+   Supabase shows the password only once, when you generate it; the `[YOUR-PASSWORD]` in its sample string is a placeholder, not your password. After a password reset, the pooler can take a minute to accept the new one.
+4. **Check without revealing anything:**
+   - lengths: `awk -F= '/^[A-Z_]+=/{print $1, length(substr($0,index($0,"=")+1))}' .env.production`
+   - Finnhub key: `curl -s -o /dev/null -w '%{http_code}' "https://finnhub.io/api/v1/quote?symbol=AAPL&token=…"` should return 200
+   - database: `psql "$(grep '^DATABASE_URL=' .env.production | cut -d= -f2-)" -tAc "select 1"` should print 1
+
+The keys the file holds:
 
 ```bash
-# 🔒 secrets (deploy.sh moves these into Secret Manager)
-DATABASE_URL=            # #4 Session pooler string
-FINNHUB_API_KEY=         # #1
-FRED_API_KEY=            # #2
-RESEND_API_KEY=          # #3
-UNSUBSCRIBE_SIGNING_SECRET=   # #6 (same as Vercel)
-LINK_SIGNING_SECRET=          # #7
-CHAT_SERVICE_SHARED_SECRET=   # #8 (same as Vercel)
-
-# 🌐 settings
-APP_BASE_URL=            # #9
-EMAIL_FROM="Daily Brief <onboarding@resend.dev>"   # Resend's test sender: only emails your Resend sign-up address
-EMAIL_PHYSICAL_ADDRESS=  # mailing address shown in the email footer; a PO box is required before emailing anyone else (D14)
-SEC_USER_AGENT="Personal research tool psommerville3@gmail.com"   # the SEC requires a contact
+# secrets (deploy.sh moves these into Secret Manager)
+DATABASE_URL=
+FINNHUB_API_KEY=
+FRED_API_KEY=
+RESEND_API_KEY=
+UNSUBSCRIBE_SIGNING_SECRET=
+CHAT_SERVICE_SHARED_SECRET=
+# settings
+APP_BASE_URL=https://investing-brief.vercel.app
+EMAIL_FROM="Daily Brief <onboarding@resend.dev>"
+EMAIL_PHYSICAL_ADDRESS=
+SEC_USER_AGENT="Personal research tool psommerville3@gmail.com"
 ADMIN_ALERT_EMAIL=psommerville3@gmail.com
 LLM_DAILY_BUDGET_USD=10
 PIPELINE_ENABLED=true
 PERSONALIZATION_MODE=format_only
 SMS_ENABLED=false
-
-# 🌐 Workload Identity Federation (Claude login without an API key)
+LINK_TRACKING_ENABLED=false
+# Workload Identity Federation (Claude login without an API key)
 ANTHROPIC_FEDERATION_RULE_ID=fdrl_01XkLK5bY1VDs8knda8tXR7E
 ANTHROPIC_ORGANIZATION_ID=c5fba9eb-bd6f-4398-8a71-47b7382ff21f
 ANTHROPIC_SERVICE_ACCOUNT_ID=svac_01TL9YuDizXcJqX5jqtjpcZ3
 ANTHROPIC_WORKSPACE_ID=wrkspc_01L6pjSM2VeN3PasDhs56E5Z
 ```
 
-Leave out `ANTHROPIC_API_KEY` entirely. A key would override Workload Identity, so `deploy.sh` never uploads it anyway. After the deploy, each service's log should say `claude auth: workload identity`. If Claude sign-in fails later, the morning run doesn't crash: affected tickers get reduced-coverage summaries, and the error shows in the job logs.
+**Left out on purpose:**
+- `ANTHROPIC_API_KEY`: a key would override Workload Identity, so `deploy.sh` never uploads it anyway.
+- `LINK_SIGNING_SECRET`: not needed while `LINK_TRACKING_ENABLED=false`, until Story 4.6.
+
+**Run the deploy:**
+
+```bash
+export PROJECT_ID=project-ea119fba-1990-47ed-84c REGION=us-east1 ALERT_EMAIL=psommerville3@gmail.com
+ENV_FILE=.env.production bash infra/deploy.sh
+```
+
+After the deploy, each service's log should say `claude auth: workload identity`. If Claude sign-in fails later, the morning run doesn't crash: affected tickers get reduced-coverage summaries, and the error shows in the job logs.
 
 ## 4. Already done
 
@@ -101,8 +130,11 @@ Leave out `ANTHROPIC_API_KEY` entirely. A key would override Workload Identity, 
 
 ## 6. Still to do
 
-1. **Merge the dev PRs:** #6–#8 (one-way email, four sections, brief page), after review.
-2. ✅ **Workload Identity code change:** done in PR #11 (checks green 2026-10-02). The research and chat services log in to Claude without a key. Merge it before the Google Cloud deploy.
-3. **Google Cloud deploy:** from Cloud Shell, with section 3's `.env.production`. Then add `CHAT_SERVICE_URL` to Vercel and redeploy.
+1. ✅ **Dev PRs merged:** #6–#8 and #11 are in `main` (2026-10-02). The live database has every migration through `20261001020000`.
+2. ✅ **Workload Identity:** code merged (PR #11) and the Console rule tested.
+3. **Google Cloud deploy (in progress):**
+   - Done: Cloud Shell has the repo, and `.env.production` is filled in and verified.
+   - First attempt (2026-10-02): failed at the build step with a 403, because new projects give the Cloud Build account no roles. Fixed by granting that account three roles; `deploy.sh` now grants them itself.
+   - Next: rerun the deploy (section 3). Then add `CHAT_SERVICE_URL` to Vercel and redeploy.
 4. **Full ticker list:** load it (`scripts/seed_securities.py`).
 5. **First brief:** run the research jobs once by hand.
