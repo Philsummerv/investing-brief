@@ -16,7 +16,8 @@ from datetime import UTC, date, datetime
 from typing import Any, Literal, Protocol
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-Channel = Literal["web", "sms", "email"]
+# Chat channels. Email chat was removed by PRD F8 (brief emails are no-reply); old rows may still say "email".
+Channel = Literal["web", "sms"]
 Role = Literal["user", "assistant"]
 
 

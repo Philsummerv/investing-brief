@@ -47,15 +47,9 @@ class Settings(BaseSettings):
     # sending the reply through the REST API instead (Twilio gives up after 15s).
     sms_sync_reply_seconds: float = 10.0
 
-    # Email
+    # Email is outbound only: brief emails are no-reply (PRD F8), so the chat service reads no inbound mail.
     resend_api_key: str = ""
-    email_from: str = "Investing Brief <brief@example.com>"
-    email_reply_to: str = ""
-    email_physical_address: str = ""
-    inbound_email_webhook_secret: str = ""
-    # Signs the /unsubscribe?token= link in email chat replies (same secret as the web app and research).
-    unsubscribe_signing_secret: str = ""
-    email_reply_unknown_senders: bool = False
+    email_from: str = "Investing Brief <no-reply@example.com>"
 
     # SMS
     twilio_account_sid: str = ""

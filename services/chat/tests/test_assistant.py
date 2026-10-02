@@ -33,35 +33,30 @@ def profile(storage):
 # --- disclaimer --------------------------------------------------------------
 
 
-def test_disclaimer_only_on_first_reply_of_day_per_channel(storage, settings):
-    client = FakeClaude(
-        [response(text_block("First answer.")), response(text_block("Second answer.")), response(text_block("Email."))]
-    )
+def test_web_replies_carry_the_disclaimer_only_in_the_field(storage, settings):
+    client = FakeClaude([response(text_block("First answer.")), response(text_block("Second answer."))])
     assistant = make_assistant(storage, settings, client)
 
-    first = assistant.respond(profile(storage), "email", "What is a dividend?")
-    second = assistant.respond(profile(storage), "email", "And a yield?")
-    web = assistant.respond(profile(storage), "web", "What is P/E?")
+    first = assistant.respond(profile(storage), "web", "What is a dividend?")
+    second = assistant.respond(profile(storage), "web", "And a yield?")
 
-    assert first.text == f"{DISCLAIMER_SHORT}\n\nFirst answer."
-    assert second.text == "Second answer."
     # The web UI shows DISCLAIMER_SHORT permanently, so web replies carry it only in the `disclaimer` field.
-    assert web.text == "Email." and web.disclaimer == DISCLAIMER_SHORT
-    assert first.disclaimer == DISCLAIMER_SHORT
+    assert first.text == "First answer." and second.text == "Second answer."
+    assert first.disclaimer == second.disclaimer == DISCLAIMER_SHORT
 
 
 def test_messages_stored_with_usage_and_history_is_replayed_without_disclaimer(storage, settings):
     client = FakeClaude([response(text_block("One.")), response(text_block("Two."))])
     assistant = make_assistant(storage, settings, client)
-    assistant.respond(profile(storage), "email", "q1")
-    assistant.respond(profile(storage), "email", "q2")
+    assistant.respond(profile(storage), "sms", "q1")
+    assistant.respond(profile(storage), "sms", "q2")
 
     roles = [(m.role, m.content) for m in storage.messages]
     assert roles == [
         ("user", "q1"),
-        ("assistant", f"{DISCLAIMER_SHORT}\n\nOne."),
+        ("assistant", format_reply("One.", "sms", first_of_day=True)),
         ("user", "q2"),
-        ("assistant", "Two."),
+        ("assistant", format_reply("Two.", "sms", first_of_day=False)),
     ]
     stored = storage.messages[1]
     assert stored.model == "claude-opus-5" and stored.input_tokens == 150 and stored.output_tokens == 20
@@ -131,9 +126,9 @@ def test_to_sms_body_strips_markdown():
     assert to_sms_body(text) == "Heading\nBold item\nsee the filing (https://sec.gov/x)\ncode"
 
 
-def test_format_reply_web_and_email_have_no_footer():
+def test_format_reply_web_has_no_footer():
     assert format_reply("x", "web", first_of_day=False) == "x"
-    assert format_reply("x", "email", first_of_day=True) == f"{DISCLAIMER_SHORT}\n\nx"
+    assert format_reply("x", "web", first_of_day=True) == "x"
 
 
 # --- output guard ---------------------------------------------------------------
@@ -293,12 +288,12 @@ def test_sms_sub_cap_blocks_sms_but_not_other_channels(storage, settings):
 
     blocked = assistant.respond(user, "sms", "q3")
     assert blocked.status == "rate_limited"
-    assert "limit of 2 text messages" in blocked.text and "email or on the web" in blocked.text
+    assert "limit of 2 text messages" in blocked.text and "on the web" in blocked.text
     assert blocked.text.startswith(DISCLAIMER_SMS) and blocked.text.endswith(SMS_FOOTER)
     assert len(client.calls) == 2
 
-    # Email and web still work, and still count toward the 30/day cross-channel cap.
-    assert assistant.respond(user, "email", "q4").status == "ok"
+    # Web still works, and still counts toward the 30/day cross-channel cap.
+    assert assistant.respond(user, "web", "q4").status == "ok"
     assert assistant.respond(user, "web", "q5").status == "ok"
     assert check_daily_limit(storage, USER_ID, TODAY, 30).used == 5
-    assert check_daily_limit(storage, USER_ID, TODAY, 5, channel="email", sms_cap=2).scope == "all"
+    assert check_daily_limit(storage, USER_ID, TODAY, 5, channel="web", sms_cap=2).scope == "all"

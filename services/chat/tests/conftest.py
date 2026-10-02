@@ -75,14 +75,6 @@ class FakeSmsSender:
         self.sent.append((to, body))
 
 
-class FakeEmailSender:
-    def __init__(self) -> None:
-        self.sent: list[dict[str, Any]] = []
-
-    def send(self, *, to: str, subject: str, text: str, headers: dict[str, str]) -> None:
-        self.sent.append({"to": to, "subject": subject, "text": text, "headers": headers})
-
-
 @pytest.fixture
 def settings() -> Settings:
     return Settings(
@@ -93,10 +85,7 @@ def settings() -> Settings:
         twilio_auth_token="twilio-token",
         twilio_account_sid="AC123",
         twilio_from_number="+18005550100",
-        inbound_email_webhook_secret="email-secret",
-        unsubscribe_signing_secret="unsub-secret",
-        email_from="Investing Brief <brief@example.com>",
-        email_reply_to="reply@inbound.example.com",
+        email_from="Investing Brief <no-reply@example.com>",
         support_email="help@example.com",
         # Pinned so the Opus-only paths (fallbacks, mid-conversation system) stay covered.
         model_chat="claude-opus-5",
@@ -141,15 +130,12 @@ def make_assistant(storage: InMemoryStorage, settings: Settings, client: FakeCla
     return Assistant(storage, client, settings, now=lambda: NOW)
 
 
-def make_app(
-    storage: InMemoryStorage, settings: Settings, client: FakeClaude
-) -> tuple[Any, FakeSmsSender, FakeEmailSender]:
-    sms, email = FakeSmsSender(), FakeEmailSender()
+def make_app(storage: InMemoryStorage, settings: Settings, client: FakeClaude) -> tuple[Any, FakeSmsSender]:
+    sms = FakeSmsSender()
     services = Services(
         settings=settings,
         storage=storage,
         assistant=make_assistant(storage, settings, client),
         sms_sender=sms,
-        email_sender=email,
     )
-    return create_app(services), sms, email
+    return create_app(services), sms

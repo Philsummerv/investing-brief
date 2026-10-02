@@ -1,11 +1,10 @@
 # Investing Brief chat service
 
-FastAPI service behind the reply-to-chat assistant. Users reach it by replying to their brief by SMS or email, or through the web chat, which the Next.js app proxies. The assistant is **educational only**: see `chat/policy.py` and the advice policy in [`docs/CONTRACTS.md`](../../docs/CONTRACTS.md).
+FastAPI service behind the educational chat assistant. Users reach it through the web chat, which the Next.js app proxies, and later by texting (once `SMS_ENABLED=true`). Brief emails are no-reply (PRD F8), so there is no email chat and no inbound email endpoint. The assistant is **educational only**: see `chat/policy.py` and the advice policy in [`docs/CONTRACTS.md`](../../docs/CONTRACTS.md).
 
 | Endpoint | Caller | Auth |
 |---|---|---|
 | `POST /webhooks/sms` | Twilio "A message comes in" webhook (form-encoded) | `X-Twilio-Signature` (HMAC-SHA1 over the public URL + sorted params) |
-| `POST /webhooks/email` | Inbound-email provider (JSON) | `X-Webhook-Secret: $INBOUND_EMAIL_WEBHOOK_SECRET`, or HTTP Basic auth with that secret as the password |
 | `POST /chat` | `apps/web` `/api/chat` route | `X-Service-Secret: $CHAT_SERVICE_SHARED_SECRET` |
 | `GET /healthz` | Cloud Run / compose | none |
 
@@ -17,12 +16,12 @@ FastAPI service behind the reply-to-chat assistant. Users reach it by replying t
    - Either kind sets `profiles.sms_opted_out` and inserts an `sms_opt_out` consent row.
    - START and UNSTOP opt the user back in and insert an `sms_opt_in` row. A bare YES does too, but only when the number is currently opted out; otherwise it's treated as a chat message.
    - HELP and INFO return contact info.
-   - **Email** uses its own narrow list (CONTRACTS "Inbound email"), not the SMS one. The stripped reply must be at most 60 characters, contain no `?`, not be negated, and be exactly STOP/UNSUBSCRIBE/STOPALL/OPT OUT/OPTOUT or an explicit phrase such as "unsubscribe me", "stop emailing me", "no more emails", or "take me off your mailing list". A match sets `email_unsubscribed`, inserts `email_unsubscribe` (with `channel_address` set to the sender), and sends one confirmation with the "Turn emails back on" link. Anything else, like "cancel", "remove me", or "stop sending me news about TSLA", goes to chat.
-2. **`SMS_ENABLED=false`** (the email-first beta default): any other inbound text gets a short GSM-7 "SMS chat isn't available yet - reply by email or on the web" note, with no model call. Numbers that opted out get nothing.
-3. **Sender match.** SMS matches a verified `phone_e164`, and email matches a verified `email`. An unknown number gets a generic reply. Unknown email senders are ignored unless `EMAIL_REPLY_UNKNOWN_SENDERS=true`, and auto-replies and bounces are always ignored.
+   - Email opt-out is the unsubscribe link and the one-click `List-Unsubscribe` headers in every brief email (web app `POST /api/unsubscribe`); nothing reads email replies.
+2. **`SMS_ENABLED=false`** (the email-first beta default): any other inbound text gets a short GSM-7 "SMS chat isn't available yet - ask on the web" note, with no model call. Numbers that opted out get nothing.
+3. **Sender match.** SMS matches a verified `phone_e164`. An unknown number gets a generic reply.
 4. **Daily caps** (PRD D11). The service counts user messages on the user's local day:
    - `CHAT_DAILY_MESSAGE_CAP` (30) applies across all channels.
-   - `CHAT_SMS_DAILY_MESSAGE_CAP` (10) applies to SMS only. Over the SMS cap, the reply points the user to email or the web, with no model call.
+   - `CHAT_SMS_DAILY_MESSAGE_CAP` (10) applies to SMS only. Over the SMS cap, the reply points the user to the web chat, with no model call.
 5. **Personalization mode** (`PERSONALIZATION_MODE`, see `docs/CONTRACTS.md#personalization-mode`):
    - **`format_only` (default):** the system prompt contains only experience level and chat style/glossary/focus. `get_holdings` returns only symbol and account type, in alphabetical order, with no shares or weights. The policy tells the model it doesn't know the user's goals.
    - **`goal_aware`:** also includes goals, target, horizon, risk score, drawdown reaction, accounts, interests, and exclusions, plus position sizes.
@@ -36,20 +35,11 @@ FastAPI service behind the reply-to-chat assistant. Users reach it by replying t
 7. **Output guard.** A regex check looks for directive language ("you should sell", "price target", "allocate 20%", "is a buy", and similar). On a hit, the reply is regenerated once with a `role: "system"` policy reminder. If it still fails, the service sends a canned educational reframe.
 8. **Code-inserted text** (CONTRACTS disclaimer table):
    - **SMS:** every chat reply is `DISCLAIMER_SMS` + the model's text + the SMS footer, all plain GSM-7 text. The model's text is cut so the whole message is at most 459 septets (3 segments), with extension characters counted as 2. The canned reframe has a short SMS version. Service notices (SMS disabled, unknown number) carry only the footer.
-   - **Email:** the first reply of the day starts with `DISCLAIMER_SHORT`. Every reply is threaded (`In-Reply-To`/`References`) and ends with `DISCLAIMER_LONG`. Chat replies also carry the signed `/unsubscribe?token=` confirm-page link, which needs `UNSUBSCRIBE_SIGNING_SECRET`.
    - **Web:** replies are not prefixed. `/chat` returns `disclaimer`, and the UI shows it permanently.
    - **GSM-7:** every outbound SMS, whether a TwiML reply or sent through the REST API, goes through `policy.to_gsm7`. It replaces dashes, curly quotes, ellipses, and non-breaking spaces and drops other non-GSM-7 characters, so one emoji can't double the segment count.
 9. **Audit.** User and assistant messages are stored in `messages`, with model, token usage, the guard outcome, and the full tool transcript in `content_blocks`.
 
 **Twilio's 15-second limit.** The SMS webhook waits up to `SMS_SYNC_REPLY_SECONDS` (10) for the reply. If the answer isn't ready, it returns empty TwiML and sends the answer later through the Twilio REST API. On Cloud Run, the service must be deployed with `--no-cpu-throttling`; `infra/deploy.sh` does this.
-
-## Inbound email payload
-
-The service accepts any JSON with these fields, at the top level or under `data`, with keys matched case-insensitively:
-- `from`, `subject`, and `text` or `html`
-- `message_id`, `references`, and `headers` (an object, or a list of `{name, value}`)
-
-Postmark inbound payloads (`FromFull`, `TextBody`, `Headers[{Name, Value}]`) work as-is. Point Postmark at `https://anything:<secret>@<chat-url>/webhooks/email`. Quoted history (`>` lines, "On … wrote:", Outlook header blocks, signatures) is stripped before the model sees the text.
 
 ## Local development
 
@@ -83,9 +73,7 @@ curl -s localhost:8080/chat -H "X-Service-Secret: $CHAT_SERVICE_SHARED_SECRET" \
 | `CHAT_MAX_TOKENS` / `CHAT_MAX_ITERATIONS` / `CHAT_HISTORY_MESSAGES` | 8000 / 6 / 20 | loop limits |
 | `SMS_SYNC_REPLY_SECONDS` | 10 | how long to wait before switching to a REST-API reply |
 | `CHAT_PUBLIC_BASE_URL` | unset | public URL used for the Twilio signature check (otherwise X-Forwarded-Proto/Host) |
-| `UNSUBSCRIBE_SIGNING_SECRET` | unset | signs the unsubscribe link in email chat replies (same value as web and research) |
 | `SUPPORT_EMAIL` | `support@example.com` | contact info in the HELP reply |
-| `EMAIL_REPLY_UNKNOWN_SENDERS` | false | send a generic reply to unrecognized email senders |
 | `KB_CORPUS_VERSION` | newest | pin the knowledge-base corpus version |
 | `VOYAGE_MODEL` | `voyage-3.5` | embedding model (1024 dims) |
 

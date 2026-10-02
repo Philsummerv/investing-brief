@@ -37,6 +37,8 @@
 | [3.5](3.5.story.md) | Macro agent | research-service | Review | [CONCERNS](../qa/gates/3.5-macro-agent.yml) | none | S |
 | [3.6](3.6.story.md) | LLM usage ledger & daily budget cap | research-service | Draft | not reviewed | none (A3 default applies) | M |
 | [3.7](3.7.story.md) | Postgres integration & founder-loop dry run *(SM-added, approved)* | research-service (+ chat-service) | Approved | not reviewed | none for CI; live run needs founder keys | M |
+| [3.9](3.9.story.md) | Four-section research inputs: industry codes, key figures, commentary, shared sector items *(v0.5, F9)* | research-service | Approved | not reviewed | none for code; analyst-rating data needs a vendor plan with display rights [Founder] | M |
+| [3.10](3.10.story.md) | Four-section ticker analyst with importance ratings *(v0.5, F9)* | research-service (+ chat-service) | Approved | not reviewed | 3.9; D19/D21 defaults apply | L |
 | [4.1](4.1.story.md) | Composer agent (mode-aware) | research-service | Review | [CONCERNS](../qa/gates/4.1-composer-agent.yml) | none (A2 default applies) | M |
 | [4.2](4.2.story.md) | Reviewer agent, rewrite & flag | research-service | Draft | not reviewed | none | M |
 | [4.3](4.3.story.md) | Email & SMS rendering | research-service | Draft | not reviewed | Tracked links need 4.6 deployed; AC4 [Founder] Resend domain | L |
@@ -44,6 +46,7 @@
 | [4.5](4.5.story.md) | Unsubscribe flow (GET confirm / POST act / one-click) | web-app | Review | [CONCERNS](../qa/gates/4.5-unsubscribe-flow.yml) | none | S |
 | [4.6](4.6.story.md) | Brief archive & email events webhook | web-app + chat-service | Draft | not reviewed | none for code; live webhook needs Resend setup [Founder] | L |
 | [4.7](4.7.story.md) | Admin console: flagged queue, invites, runs & spend | web-app | Draft | not reviewed | none for code (spend view needs 3.6, reports need 4.6) | L |
+| [4.11](4.11.story.md) | Four-section brief page, teaser email, and commentary gate *(v0.5, F8/F9)* | research-service + web-app | Approved | not reviewed | 3.10; `/r/` links need 4.6 deployed; D20/D21 defaults apply | L |
 | [5.1](5.1.story.md) | Chat service core, policy & storage | chat-service | Draft | not reviewed | none | S |
 | [5.2](5.2.story.md) | Chat tools | chat-service | Review | [CONCERNS](../qa/gates/5.2-chat-tools.yml) | none | S |
 | [5.3](5.3.story.md) | Curated knowledge base & ingestion | chat-service | Review | [CONCERNS](../qa/gates/5.3-knowledge-base-ingestion.yml) | none | S |
@@ -59,7 +62,7 @@
 | [6.6](6.6.story.md) | Engagement metrics & feedback | web-app (+ research-service) | Draft | not reviewed | 4.6, 4.7; soak data | L |
 | [6.7](6.7.story.md) | Staging soak & go-live gate | founder (+ research-service, web-app) | Draft | not reviewed | G1; founder accounts §6 steps 1–10; A6; 1.5, 2.1, 3.6, 4.2–4.4, 4.6, 6.1; 6.4 sign-offs | M |
 
-**Counts:** 41 stories (the 39 PRD stories plus 2 SM-added). **Review: 10** (all gate CONCERNS after the 2026-09-29 re-review). **InProgress: 0.** **Approved: 2** (2.8, 3.7). **Draft: 29.** Done: 0.
+**Counts:** 44 story files (the PRD v0.5 stories that have files, plus 2 SM-added; 5.5 is removed and kept for its removal tasks). **Review: 10** (all gate CONCERNS after the 2026-09-29 re-review). **InProgress: 0.** **Approved: 5** (2.8, 3.7, 3.9, 3.10, 4.11). **Draft: 28.** **Removed: 1** (5.5). Done: 0. The v0.4 story files 3.8, 4.8, 4.9, and 4.10 are still to be written (PRD §8.3).
 
 ## QA gate results (2026-09-16)
 QA reviewed all 10 Review-status stories. Gate files are in `docs/qa/gates/`.

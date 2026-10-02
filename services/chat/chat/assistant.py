@@ -229,13 +229,10 @@ def format_reply(body: str, channel: Channel, *, first_of_day: bool) -> str:
     """Code-inserted disclaimers (CONTRACTS disclaimer table).
 
     - sms: every reply is DISCLAIMER_SMS + body + SMS_FOOTER, GSM-7, at most SMS_MAX_SEPTETS (3 segments)
-    - email: DISCLAIMER_SHORT prefixes the first reply of the user's day
     - web: never prefixed; the UI shows the disclaimer permanently
     """
     if channel == "sms":
         return to_gsm7(f"{DISCLAIMER_SMS}\n\n{to_sms_body(body)}\n\n{SMS_FOOTER}")
-    if channel == "email" and first_of_day:
-        return f"{DISCLAIMER_SHORT}\n\n{body}"
     return body
 
 

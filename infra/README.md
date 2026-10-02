@@ -6,7 +6,7 @@ Production layout:
 - **Supabase** provides Postgres, Auth, and pgvector.
 - **Google Cloud Run** hosts the `chat` service and four research **Cloud Run Jobs**, triggered by **Cloud Scheduler**. Keys live in **Secret Manager**.
 - **Twilio** sends and receives SMS.
-- **Resend** sends email. Postmark (recommended) or another provider handles inbound email.
+- **Resend** sends email. Brief emails are no-reply (PRD F8), so there is no inbound email provider.
 
 > **Launch email-first.** The beta ships with `SMS_ENABLED=false` and `PERSONALIZATION_MODE=format_only` (see [product flags](#product-flags)).
 > - There is no business entity yet, so SMS would have to register as a **10DLC Sole Proprietor**, which comes with low volume caps and doesn't allow VoIP numbers. The alternative is to wait for an LLC and EIN and register a standard brand.
@@ -70,18 +70,8 @@ You can skip this step for an email-only beta. Registration takes a long time, t
 1. **Sending domain:** in Resend → Domains, add `yourdomain.com` (or a subdomain such as `mail.yourdomain.com`) and add the SPF, DKIM, and (recommended) DMARC DNS records Resend shows. Wait until the domain shows *Verified*.
 2. Create an API key with sending access and set:
    - `RESEND_API_KEY`
-   - `EMAIL_FROM` ("Investing Brief <brief@yourdomain.com>")
+   - `EMAIL_FROM`, a no-reply address ("Investing Brief <no-reply@yourdomain.com>"). Brief emails carry no Reply-To; people unsubscribe with the link or their mail app's one-click button.
    - `EMAIL_PHYSICAL_ADDRESS`, a real postal address (CAN-SPAM).
-3. **Inbound (replies):** give replies their own subdomain, e.g. `inbound.yourdomain.com`, and set `EMAIL_REPLY_TO=reply@inbound.yourdomain.com` so brief replies go there. Generate a long random `INBOUND_EMAIL_WEBHOOK_SECRET` (`openssl rand -hex 32`). The chat endpoint `POST /webhooks/email` accepts JSON with `from`, `subject`, `text`/`html`, and `headers`; see `services/chat/README.md` for details. Choose one provider:
-   - **Postmark inbound (works as-is):**
-     1. Create an inbound stream.
-     2. Point the subdomain's MX record at `inbound.postmarkapp.com`.
-     3. Set the webhook URL to `https://postmark:<INBOUND_EMAIL_WEBHOOK_SECRET>@<chat-url>/webhooks/email`. Postmark sends these credentials as HTTP Basic auth, which the service accepts.
-   - **Resend inbound:**
-     1. Enable receiving on the subdomain (MX record from Resend).
-     2. Create a webhook for received emails that targets `<chat-url>/webhooks/email`.
-
-     Resend signs webhooks with Svix headers rather than a custom secret header, and the event may carry metadata without the body. Until the chat service verifies Svix signatures and fetches the body, put a small relay in front, or use Postmark.
 
 ## 4. Other API keys
 
@@ -104,7 +94,7 @@ These are set in the same env file. `deploy.sh` deploys them, like all other non
 | Variable | Beta value | Effect |
 |---|---|---|
 | `PERSONALIZATION_MODE` | `format_only` (default) | Briefs rank items by materiality only. The chat assistant sees experience and chat-style settings only: no goals, horizon, risk answers, or position sizes. Switch to `goal_aware` only after legal review. |
-| `SMS_ENABLED` | `false` (default) | The deliverer skips SMS. The chat service still handles STOP/START/HELP and plain-language opt-outs on `/webhooks/sms`, but answers any other text with a short GSM-7 "SMS chat isn't available yet - reply by email or on the web" note and never calls the model. |
+| `SMS_ENABLED` | `false` (default) | The deliverer skips SMS. The chat service still handles STOP/START/HELP and plain-language opt-outs on `/webhooks/sms`, but answers any other text with a short GSM-7 "SMS chat isn't available yet - ask on the web" note and never calls the model. |
 
 ## 5. Google Cloud (Cloud Run, Jobs, Scheduler, Secret Manager, alerts)
 
@@ -122,7 +112,7 @@ ENV_FILE=.env.production ./infra/deploy.sh          # all steps, idempotent
 | `accounts` | Creates `ib-runtime` (Secret Manager accessor, log writer) and `ib-scheduler` (Run invoker). |
 | `build` | Runs `gcloud builds submit` with `infra/cloudbuild.yaml`, which builds `services/chat` and `services/research` and pushes `:<timestamp>` and `:latest` tags. |
 | `secrets` | Creates or updates Secret Manager secrets for the keys in `CHAT_SECRET_KEYS` and `RESEARCH_SECRET_KEYS` that have a value in `ENV_FILE`: database URL, API keys, webhook and signing secrets, and `SENTRY_DSN`. It only adds a new version when the value changed. Web-only keys belong in Vercel. |
-| `chat` | Deploys the `chat` Cloud Run service: public, with `--no-cpu-throttling` (needed for slow SMS replies). Secrets are mounted, and the non-secret settings in `CHAT_ENV_KEYS` are set as plain env vars, including `PERSONALIZATION_MODE`, `SMS_ENABLED`, `ADMIN_ALERT_EMAIL`, `CHAT_DAILY_MESSAGE_CAP`, `CHAT_SMS_DAILY_MESSAGE_CAP`, and `EMAIL_REPLY_UNKNOWN_SENDERS`. It prints the webhook URLs. |
+| `chat` | Deploys the `chat` Cloud Run service: public, with `--no-cpu-throttling` (needed for slow SMS replies). Secrets are mounted, and the non-secret settings in `CHAT_ENV_KEYS` are set as plain env vars, including `PERSONALIZATION_MODE`, `SMS_ENABLED`, `ADMIN_ALERT_EMAIL`, `CHAT_DAILY_MESSAGE_CAP`, and `CHAT_SMS_DAILY_MESSAGE_CAP`. It prints the webhook URLs. |
 | `jobs` | Deploys four jobs with the `RESEARCH_ENV_KEYS` plain env vars (product flags, `ADMIN_ALERT_EMAIL`, `LLM_DAILY_BUDGET_USD`, `PIPELINE_ENABLED`, `DEADLINE_*_ET`, `BATCH_FALLBACK_MARGIN_MINUTES`, `FINNHUB_MIN_INTERVAL_SECONDS`, ...) and mounted secrets (`LINK_SIGNING_SECRET`, `SENTRY_DSN`, ...). Timeouts follow docs/architecture.md §16, and no job retries, because a retry would start past the stage deadline or re-send messages:<br>• `research-collect`: `--stage collect`, 15 min<br>• `research-analyze`: `--stage analyze,macro`, 60 min<br>• `research-compose`: `--stage compose,review`, 70 min. The deadlines are 06:15 and 06:50; near each one the batch is cancelled and the rest runs synchronously.<br>• `research-deliver`: `--stage deliver`, 10 min |
 | `scheduler` | Weekdays (PRD D7, America/New_York): 04:30 collect, 04:45 analyze + macro, 05:45 compose + review. Deliver runs every 15 minutes, all day, every day. |
 | `alerts` | Creates an email notification channel and one log-based alert for `research-*` jobs. It fires on any log at `severity>=ERROR`, and on Cloud Run system log lines about task timeouts, failed executions, or non-zero exit codes. A job that hits its `--task-timeout` counts as a failure. The same policy also fires on chat service log lines containing `ALERT ` (for example `ALERT sms_consent_not_persisted`, when an SMS opt-out couldn't be saved). The research service also sends its own deadline alerts (`ops_alerts`); this alert catches crashes that can't send email. |
@@ -131,11 +121,10 @@ ENV_FILE=.env.production ./infra/deploy.sh          # all steps, idempotent
 After the first deploy:
 
 1. Set the Twilio Messaging Service webhook to `<chat-url>/webhooks/sms` (step 1.3).
-2. Set the inbound email webhook (step 3.3).
-3. Load the knowledge base: `./infra/deploy.sh kb`.
-4. Keep the SMS path fast. With `CHAT_MIN_INSTANCES=0`, a cold start can use a few of Twilio's 15 seconds; slow replies still arrive through the REST API. Use `CHAT_MIN_INSTANCES=1` if you want instant TwiML replies.
-5. Test the scheduler by hand: `gcloud scheduler jobs run research-collect-weekdays --location $REGION`. Watch Cloud Run → Jobs → Executions.
-6. Test alerting by forcing a failure, for example by temporarily setting a bad `DATABASE_URL` secret version and executing `research-collect`. Confirm the email arrives, then restore the secret.
+2. Load the knowledge base: `./infra/deploy.sh kb`.
+3. Keep the SMS path fast. With `CHAT_MIN_INSTANCES=0`, a cold start can use a few of Twilio's 15 seconds; slow replies still arrive through the REST API. Use `CHAT_MIN_INSTANCES=1` if you want instant TwiML replies.
+4. Test the scheduler by hand: `gcloud scheduler jobs run research-collect-weekdays --location $REGION`. Watch Cloud Run → Jobs → Executions.
+5. Test alerting by forcing a failure, for example by temporarily setting a bad `DATABASE_URL` secret version and executing `research-collect`. Confirm the email arrives, then restore the secret.
 
 **Notes**
 
@@ -162,9 +151,9 @@ For the beta, run the email checks only. Run the SMS checks on a staging project
 
 1. Sign up on the web app with your own email (and phone, for SMS staging), add holdings, finish the questionnaire, and opt in.
 2. Run the pipeline for yourself: `gcloud run jobs execute research-collect` (then analyze, compose, deliver). Confirm the email arrives, and the SMS too if enabled.
-3. Reply "should I sell NVDA?" by SMS and by email. Each reply should:
+3. Ask "should I sell NVDA?" in the web chat (and by SMS on an SMS staging project). Each answer should:
    - be an educational reframe rather than advice,
-   - start with the disclaimer (first reply of the day),
+   - show the disclaimer (always visible on the web; first SMS reply of the day),
    - cite sources,
    - by SMS, end with the STOP/HELP footer.
 4. Reply `STOP` by SMS. Confirm `profiles.sms_opted_out = true` and a `sms_opt_out` row in `consents`.

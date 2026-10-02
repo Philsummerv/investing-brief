@@ -33,8 +33,8 @@ def check_daily_limit(
 def limit_reached_text(result: RateLimitResult) -> str:
     if result.scope == "sms":
         return (
-            f"You've reached today's limit of {result.cap} text messages. You can keep chatting by email or on the "
-            "web, and the text limit resets tomorrow."
+            f"You've reached today's limit of {result.cap} text messages. You can keep chatting on the web, "
+            "and the text limit resets tomorrow."
         )
     return (
         f"You've reached today's limit of {result.cap} chat messages. The limit resets tomorrow, and your brief "

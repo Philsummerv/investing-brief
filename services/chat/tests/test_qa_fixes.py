@@ -58,7 +58,7 @@ class FlakyStorage(InMemoryStorage):
 
 def test_stop_succeeds_after_one_storage_failure(storage, settings, caplog):
     flaky = FlakyStorage(storage, {"set_sms_opted_out": 1})
-    app, sms, _ = make_app(flaky, settings, FakeClaude())
+    app, sms = make_app(flaky, settings, FakeClaude())
     r = signed_sms(TestClient(app), settings, "STOP")
     assert r.status_code == 200 and "unsubscribed" in r.text
     assert flaky.profiles[USER_ID].sms_opted_out is True
@@ -70,7 +70,7 @@ def test_stop_succeeds_after_one_storage_failure(storage, settings, caplog):
 def test_stop_storage_failure_returns_500_without_confirmation(storage, settings, caplog, failing):
     flaky = FlakyStorage(storage, {failing: 99})
     claude = FakeClaude()
-    app, sms, _ = make_app(flaky, settings, claude)
+    app, sms = make_app(flaky, settings, claude)
     with caplog.at_level(logging.ERROR):
         r = signed_sms(TestClient(app), settings, "stop texting me")
     assert r.status_code == 500
@@ -83,7 +83,7 @@ def test_stop_storage_failure_returns_500_without_confirmation(storage, settings
 def test_start_storage_failure_returns_500(storage, settings):
     storage.profiles[USER_ID].sms_opted_out = True
     flaky = FlakyStorage(storage, {"insert_consent": 99})
-    app, _, _ = make_app(flaky, settings, FakeClaude())
+    app, _ = make_app(flaky, settings, FakeClaude())
     r = signed_sms(TestClient(app), settings, "START")
     assert r.status_code == 500 and "resubscribed" not in r.text
 
@@ -91,7 +91,7 @@ def test_start_storage_failure_returns_500(storage, settings):
 def test_keyword_timeout_returns_500_and_never_confirms_later(storage, settings, caplog):
     settings.sms_sync_reply_seconds = 0.05
     flaky = FlakyStorage(storage, {}, delay=0.3)
-    app, sms, _ = make_app(flaky, settings, FakeClaude())
+    app, sms = make_app(flaky, settings, FakeClaude())
     with caplog.at_level(logging.ERROR):
         r = signed_sms(TestClient(app), settings, "STOP")
     assert r.status_code == 500
@@ -103,7 +103,7 @@ def test_keyword_timeout_returns_500_and_never_confirms_later(storage, settings,
 
 def test_help_needs_no_storage(storage, settings):
     flaky = FlakyStorage(storage, {"get_profile_by_phone": 99})
-    app, _, _ = make_app(flaky, settings, FakeClaude())
+    app, _ = make_app(flaky, settings, FakeClaude())
     r = signed_sms(TestClient(app), settings, "HELP")
     assert r.status_code == 200 and "help@example.com" in r.text
 
@@ -255,7 +255,7 @@ UNKNOWN = "+19999999999"
 
 
 def test_sms_001_stop_from_unknown_number_records_consent_via_webhook(storage, settings):
-    app, sms, _ = make_app(storage, settings, FakeClaude())
+    app, sms = make_app(storage, settings, FakeClaude())
     r = signed_sms(TestClient(app), settings, "STOP", from_phone=UNKNOWN)
     assert r.status_code == 200 and "unsubscribed" in r.text
     [consent] = storage.consents
@@ -276,7 +276,7 @@ def test_sms_001_start_from_unknown_number_records_opt_in(storage, settings):
 
 def test_sms_001_unknown_number_opt_out_is_never_dropped_silently(storage, settings, caplog):
     flaky = FlakyStorage(storage, {"insert_consent": 99})
-    app, sms, _ = make_app(flaky, settings, FakeClaude())
+    app, sms = make_app(flaky, settings, FakeClaude())
     with caplog.at_level(logging.ERROR):
         r = signed_sms(TestClient(app), settings, "STOP", from_phone=UNKNOWN)
     assert r.status_code == 500 and "unsubscribed" not in r.text
@@ -286,7 +286,7 @@ def test_sms_001_unknown_number_opt_out_is_never_dropped_silently(storage, setti
 
 def test_sms_001_unknown_number_opt_out_retries_once(storage, settings):
     flaky = FlakyStorage(storage, {"insert_consent": 1})
-    app, _, _ = make_app(flaky, settings, FakeClaude())
+    app, _ = make_app(flaky, settings, FakeClaude())
     r = signed_sms(TestClient(app), settings, "STOP", from_phone=UNKNOWN)
     assert r.status_code == 200 and [c["user_id"] for c in flaky.consents] == [None]
 

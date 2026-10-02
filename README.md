@@ -5,7 +5,7 @@ A daily AI research brief for US retail investors.
 1. Users sign up, add their holdings, and answer a short questionnaire about their goals, risk tolerance, experience, and preferences.
 2. Every morning, AI agents in the cloud research news, SEC filings, and price moves for each held ticker. They research each ticker **once** and share the result across all users who hold it.
 3. Each user then gets a personalized brief by **email or SMS**.
-4. Users can **reply** by SMS or email, or chat on the web, with an **educational-only** assistant. It answers from their brief, their holdings, the day's research digests, and a curated knowledge base, never from the open web.
+4. Brief emails are one-way (no-reply). Users ask questions in the **web chat** (and later by SMS), with an **educational-only** assistant. It answers from their brief, their holdings, the day's research digests, and a curated knowledge base, never from the open web.
 
 > ## ⚠️ Compliance: educational information only
 > Investing Brief is designed as an **educational publisher, not an investment adviser or broker-dealer**. Neither the brief nor the chat assistant tells anyone to buy, sell, or hold a security, gives price targets or allocations, or makes tax or legal determinations. Disclaimers are inserted by code (see [`docs/CONTRACTS.md`](docs/CONTRACTS.md)). SMS follows TCPA/CTIA opt-in and STOP/HELP rules, and email includes CAN-SPAM unsubscribe and address.
@@ -32,7 +32,7 @@ A daily AI research brief for US retail investors.
             │   1 collect → 2 ticker analysts → 3 macro → 4 composer → 5 review │
             │   → deliver (Resend email / Twilio SMS)                           │
             │ services/chat  (FastAPI Cloud Run service)                        │
-            │   inbound webhooks: Twilio SMS, Resend/Postmark inbound email     │
+            │   web chat (/chat) and the Twilio SMS webhook                     │
             └───────────────────────────────────────────────────────────────────┘
  External data: SEC EDGAR (free), Finnhub or FMP (prices, news, earnings calendar,
                 symbol list), FRED (macro), Claude API (claude-sonnet-5 for founder testing + web_search)
@@ -49,7 +49,7 @@ investing-brief/
   apps/web/                 Next.js + Tailwind: signup, onboarding, dashboard, briefs, chat, settings, legal
   services/research/        Python pipeline: research/collect, research/agents, research/deliver, research/run.py
     fixtures/demo.json      demo data for dry runs (maintained with the research service)
-  services/chat/            FastAPI: /webhooks/sms, /webhooks/email, /chat, /healthz
+  services/chat/            FastAPI: /webhooks/sms, /chat, /healthz
     chat/policy.py          disclaimers, system prompt, output guard
     chat/tools.py           get_todays_brief, get_holdings, get_ticker_digest, search_knowledge_base
     chat/kb/                knowledge-base ingest + curated markdown corpus
@@ -119,7 +119,7 @@ cd apps/web && npm run lint
 
 See [`infra/README.md`](infra/README.md) for the step-by-step guide:
 - Twilio A2P 10DLC or toll-free verification (**start on day 1**)
-- Supabase, Resend domain and inbound email
+- Supabase and the Resend sending domain
 - GCP Cloud Run, Jobs, Scheduler, Secret Manager, and alerts via `infra/deploy.sh`
 - Vercel
 

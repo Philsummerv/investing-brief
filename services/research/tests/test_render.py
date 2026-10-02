@@ -1,3 +1,5 @@
+import html
+
 from research.deliver.render import (
     GSM_MULTI_SEGMENT,
     SMS_MAX_SEGMENTS,
@@ -7,7 +9,14 @@ from research.deliver.render import (
     unsubscribe_token,
 )
 from research.models import BriefUpcoming
-from research.policy import DISCLAIMER_LONG, DISCLAIMER_SHORT, GSM7_BASIC, GSM7_EXTENDED, SMS_FOOTER
+from research.policy import (
+    DISCLAIMER_LONG,
+    DISCLAIMER_SHORT,
+    GSM7_BASIC,
+    GSM7_EXTENDED,
+    MAILBOX_NOTICE,
+    SMS_FOOTER,
+)
 from tests.helpers import REUTERS_URL, RUN_DATE, USER_ID, good_brief, make_settings, profile
 
 BRIEF_URL = "https://app.example.com/briefs/2026-09-16"
@@ -33,6 +42,15 @@ def test_email_includes_disclaimer_unsubscribe_page_and_address() -> None:
         assert REUTERS_URL in body
     assert "<table" in rendered.html and 'style="' in rendered.html
     assert "Good morning, Pat." in rendered.text
+
+
+def test_email_is_no_reply_and_points_to_web_chat() -> None:
+    # PRD F8: no "reply to this email" wording; questions go to the web chat.
+    rendered = render_brief(good_brief(), profile(), RUN_DATE, make_settings())
+    for body in (rendered.html, rendered.text):
+        assert "reply to this email" not in body.lower()
+        assert "https://app.example.com/chat" in body
+        assert MAILBOX_NOTICE in html.unescape(body)
 
 
 def test_html_escapes_model_text() -> None:

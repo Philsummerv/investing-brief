@@ -193,16 +193,16 @@ def test_conversations_messages_and_counts(env) -> None:
     for store in (pg, mem):
         web = store.get_or_create_conversation(a, "web", DAY)
         assert store.get_or_create_conversation(a, "web", DAY) == web
-        email = store.get_or_create_conversation(a, "email", DAY)
+        sms = store.get_or_create_conversation(a, "sms", DAY)
         later = store.get_or_create_conversation(a, "web", DAY + timedelta(days=1))
-        assert len({web, email, later}) == 3
+        assert len({web, sms, later}) == 3
         for i in range(3):
             store.append_message(web, a, "user", f"question {i}")
             store.append_message(
                 web, a, "assistant", f"answer {i}", content_blocks={"status": "ok", "turns": [{"n": i}]},
                 model="claude-opus-5", input_tokens=10, output_tokens=5,
             )  # fmt: skip
-        store.append_message(email, a, "user", "by email")
+        store.append_message(sms, a, "user", "by text")
         store.append_message(later, a, "user", "next day")
 
         recent = store.recent_messages(web, 4)
@@ -210,10 +210,10 @@ def test_conversations_messages_and_counts(env) -> None:
             ("user", "question 1"), ("assistant", "answer 1"), ("user", "question 2"), ("assistant", "answer 2"),
         ]  # fmt: skip
         assert store.count_messages(web, "user") == 3 and store.count_messages(web, "assistant") == 3
-        assert store.count_messages(email, "assistant") == 0
+        assert store.count_messages(sms, "assistant") == 0
         assert store.count_user_messages_on(a, DAY) == 4
         assert store.count_user_messages_on(a, DAY, channel="web") == 3
-        assert store.count_user_messages_on(a, DAY, channel="sms") == 0
+        assert store.count_user_messages_on(a, DAY, channel="sms") == 1
         assert store.count_user_messages_on(a, DAY + timedelta(days=1)) == 1
     row = _sql(
         env["conn"],
