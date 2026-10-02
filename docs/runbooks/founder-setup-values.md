@@ -102,7 +102,7 @@ Leave out `ANTHROPIC_API_KEY` entirely. A key would override Workload Identity, 
 ## 6. Still to do
 
 1. **Merge the dev PRs:** #6–#8 (one-way email, four sections, brief page), after review.
-2. **Workload Identity code change:** the research and chat services log in to Claude without a key.
+2. ✅ **Workload Identity code change:** done in PR #11 (checks green 2026-10-02). The research and chat services log in to Claude without a key. Merge it before the Google Cloud deploy.
 3. **Google Cloud deploy:** from Cloud Shell, with section 3's `.env.production`. Then add `CHAT_SERVICE_URL` to Vercel and redeploy.
 4. **Full ticker list:** load it (`scripts/seed_securities.py`).
 5. **First brief:** run the research jobs once by hand.
