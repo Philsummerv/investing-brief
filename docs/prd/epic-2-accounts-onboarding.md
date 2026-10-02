@@ -1,7 +1,7 @@
 # Epic 2: Accounts, holdings & onboarding
 
-> Re-sharded by the PO ("Sarah") on 2026-09-30 from `docs/prd.md` v0.5 (first sharded 2026-09-16 from v0.3). **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
-> Precedence: product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F9) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > architecture > plan.
+> Re-sharded by the PO ("Sarah") on 2026-10-02 from `docs/prd.md` v0.6 (first sharded 2026-09-16 from v0.3). **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
+> Precedence: product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F20) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > architecture > plan.
 
 ## Sharding notes (PO)
 - **Covers:** FR1–FR10, NFR1, NFR3, NFR6, NFR12, NFR23, NFR24.
@@ -16,6 +16,7 @@
   - `docs/architecture.md` §5.1 and §16 rows 6, 8, 9, 16.
 - **Open founder or counsel items:** A1 (first invite via SQL); A4/A5 (retention on deletion; Story 2.5 AC3 uses the defaults).
 - **v0.4 (2026-09-29):** D6 is changed by F2. The "Sunday week-ahead email" switch in Settings (FR7, FR41) and the dashboard's Sunday next-delivery are built in **Story 4.10**, not by reopening 2.5 or 2.7. D9, D10, D15 were accepted by the founder (F4).
+- **v0.6 (2026-10-02):** **new Story 2.9** (visual redesign, F20: dark-first, Geist and Geist Mono, one accent, green/red only for factual price moves, neutral importance pills, colour-coded section rules). It supersedes Story 2.8 AC4 (font part) and AC5 (PRD §7.1 C19); the rest of 2.8 stands. Being built now; the SM writes `docs/stories/2.9.story.md`. Story 2.6 gains AC5 (F14: "Investing Brief" is a working description, not the brand).
 
 ### E2: Accounts, holdings & onboarding
 **Goal:** an invited user can create an account, accept terms, enter holdings, and set format preferences in ≤ 5 minutes, and can manage or delete everything later.
@@ -60,6 +61,7 @@ As a user or regulator, I want clear terms, privacy, disclaimer, and SMS terms s
 2. The SMS terms include the program description, frequency, "Msg & data rates may apply", STOP/HELP, and sample messages.
 3. The footer on all pages links to the legal pages, and there are no "advisor" or performance claims (NFR1).
 4. Pages are marked "draft pending counsel review" until the Launch Checklist item is signed.
+5. *(v0.6, F14)* The pages don't present "Investing Brief" as the brand name; the product name is written so it is easy to replace once the brand is chosen.
 
 **Story 2.7: Dashboard**
 As a user, I want a home page showing my status so that I know what to expect tomorrow.
@@ -72,9 +74,19 @@ As a keyboard or screen-reader user on a phone, I want every web page to meet WC
 1. axe (`@axe-core/playwright`) runs on every route visited by the E2E suite with zero serious or critical findings, and the CI e2e job fails otherwise (front-end-spec §7 "Testing").
 2. Forms show an error summary that receives focus and lists every error with links to fields, plus inline messages with `aria-invalid` and `aria-describedby`. Questionnaire Next and Back move focus to the step heading (G22).
 3. The ticker combobox follows APG 1.2 exactly as in spec §7 (roles, keys, separate `role=status` region, no non-option children in the listbox, no lost selection on blur, lookup-error state) (G19).
-4. Site chrome has a skip link, `aria-current="page"`, a labelled "Menu" disclosure below 640px, a Holdings nav item, and an Admin item only for admins. Global CSS honors `prefers-reduced-motion`, uses the system font stack (no Geist), and placeholders have at least 4.5:1 contrast (G26, G28).
-5. The primary color uses the `accent` token (`#2F5D8A`), replacing `emerald-800` everywhere, and the tokens in spec §5.1 are defined as CSS variables. No green is left in the palette (G31).
+4. Site chrome has a skip link, `aria-current="page"`, a labelled "Menu" disclosure below 640px, a Holdings nav item, and an Admin item only for admins. Global CSS honors `prefers-reduced-motion`, uses the system font stack (no Geist), and placeholders have at least 4.5:1 contrast (G26, G28). *(v0.6: the font part is superseded by Story 2.9, F20, which uses Geist and Geist Mono; the rest stands.)*
+5. The primary color uses the `accent` token (`#2F5D8A`), replacing `emerald-800` everywhere, and the tokens in spec §5.1 are defined as CSS variables. No green is left in the palette (G31). *(v0.6: superseded by Story 2.9, F20, which sets its own accent and tokens and allows green and red for factual price moves only.)*
 6. Web chat uses `role="log"` for messages, a separate `role="status"` for pending ("Working on an answer…", then "Still working. Answers can take up to a minute." after 15 s), and `role="alert"` for errors. It shows the remaining count when 5 or fewer are left, keeps a draft in `sessionStorage` on 401, doesn't auto-scroll when the user has scrolled up, and doesn't smooth-scroll under reduced motion (G25, spec §3.5/§11.5).
 7. Onboarding shows a 3-step outer stepper (Account ✓ · Holdings · Preferences) with inner "Step n of 3". `account_types` in the questionnaire is pre-filled from holdings (G23, G24).
 8. The holdings editor uses a disclosure ("Import from a broker file") instead of `role="tab"` buttons, remove offers Undo, and every icon button's hit area is at least 24×24 px (G20 a11y parts).
 9. Settings has in-page section navigation, and the sticky save bar never hides focused fields (`scroll-padding`) (G27).
+
+**Story 2.9: Visual redesign: "modern finance app" look** *(added in v0.6, F20; after 2.8 where they overlap; being built now; full tasks in `docs/stories/2.9.story.md` when the SM writes it)*
+As a user, I want the site to look like a modern finance app so that briefs are quick to scan and feel trustworthy.
+1. The web app is dark-first, with a light theme as well (how it is chosen, by system setting or a switch, is for UX to specify). Colours are defined as design tokens (CSS variables) in one place, and every page uses them.
+2. Type uses Geist for text and Geist Mono for numbers (prices, figures, importance labels, times), loaded without layout shift.
+3. One accent colour is used for links, buttons, and focus. **Green and red are used only for factual price moves**, always next to the +/− number, never for importance, news, or any other meaning (§3, NFR1).
+4. Importance labels ("Importance n/5" and "Unable to determine accurate importance rating") use **one neutral pill style for every value** (FR43, F12).
+5. On the brief page, holdings are clearly separated from each other, and each of the four sections (FR42) is marked by a colour-coded rule (divider line) in a fixed colour per category, never a good/bad colour.
+6. WCAG 2.2 AA still holds in both themes (NFR23): text and control contrast, visible focus, reduced motion, and the axe check from Story 2.8 AC1 with zero serious or critical findings. Mobile-first at 375px (NFR24).
+7. No copy changes that present "Investing Brief" as a brand name (F14), and no directive or "advisor" wording (NFR1). `docs/front-end-spec.md` is updated by UX to match.

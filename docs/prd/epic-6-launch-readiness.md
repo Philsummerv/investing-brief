@@ -1,7 +1,7 @@
 # Epic 6: Launch readiness
 
-> Re-sharded by the PO ("Sarah") on 2026-09-30 from `docs/prd.md` v0.5 (first sharded 2026-09-16 from v0.3). **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
-> Precedence: product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F9) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > architecture > plan.
+> Re-sharded by the PO ("Sarah") on 2026-10-02 from `docs/prd.md` v0.6 (first sharded 2026-09-16 from v0.3). **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
+> Precedence: product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F20) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > architecture > plan.
 
 ## Sharding notes (PO)
 - **Covers:** FR37, FR38, NFR3, NFR7, NFR13, NFR20–NFR22, and the launch gates: data license (D3), counsel, postal address (D14), 10DLC, soak.
@@ -25,6 +25,7 @@
   - **6.6 AC3 (F8):** "reply rate" becomes web chat usage; click-through includes teaser → full brief opens.
   - **6.7 AC3 (F8):** the E2E script uses the teaser email, the four-section brief page, and a question in web chat. Story 5.5 is no longer a go-live blocker.
   - **Data vendor (6.3):** the commercial vendor should also provide key figures and, ideally, analyst rating changes with display rights (F9).
+- **v0.6 (2026-10-02):** new **Story 6.4 AC6** lists every pre-invite gate in one place (data license, counsel, PO box, production models, `ticker_digests` access lock "L1", Supabase leaked-password protection, Google Cloud trial-end decision before 2026-12-30). 6.4 AC5: commentary stays off for everyone until counsel signs (F11). 6.5 AC3: the 10DLC packet uses the chosen brand (F14). 6.6 AC3: click-through counts start with Story 4.6 (F15).
 
 ### E6: Launch readiness
 **Goal:** the founder can operate the beta reliably, and no user beyond the founder is invited until the data license, legal review, and on-time soak gates pass.
@@ -50,7 +51,8 @@ As the founder, I want the license rule enforced in code so that I can't acciden
 As the founder, I want a ready-to-send review packet so that lawyer review is fast and cheap.
 1. `docs/launch-checklist.md` has sign-off items: securities counsel (publisher exclusion, both personalization modes), telecom/privacy counsel (TCPA, CAN-SPAM, CCPA), legal pages final, postal address (D14), data license (6.3), 10DLC approved (6.5), soak passed (6.7). *(v0.4)* Also: securities counsel has reviewed the compliance corpus and the adjudicator's labeled eval set (FR39, Story 4.8), and the founder has chosen the production models (`claude-opus-5` again, or a model per agent via `MODEL_*`), replacing the founder-testing default `claude-sonnet-5` (F7).
 4. *(v0.4)* The packet also includes the compliance corpus with its `corpus_version`, the adjudicator eval results (NFR26), and 3 sample week-ahead briefs.
-5. *(v0.5, F9)* **Pre-invite gate for Market commentary:** the checklist has a securities-counsel sign-off item for the commentary section (attributed third-party summaries and analyst rating changes, FR42 section 4) and for the importance ratings (FR43). Until it is signed, `COMMENTARY_SECTION_ENABLED` stays `false`, so only the founder sees commentary (FR44); the ratings ship with the MVP but are part of the same review. The packet includes 5 sample four-section briefs (with commentary and importance labels) and the NFR4 cases for ratings and commentary. Counsel should review it together with E9 (bull/bear cards) and E10 (sentiment), which raise similar questions. The flip procedure is documented like `goal_aware` (NFR3).
+5. *(v0.5, F9)* **Pre-invite gate for Market commentary:** the checklist has a securities-counsel sign-off item for the commentary section (attributed third-party summaries and analyst rating changes, FR42 section 4) and for the importance ratings (FR43). Until it is signed, `COMMENTARY_SECTION_ENABLED` stays `false`, so nobody sees commentary, the founder included (FR44, F11); the ratings ship with the MVP but are part of the same review. The packet includes 5 sample four-section briefs (with commentary and importance labels) and the NFR4 cases for ratings and commentary. Counsel should review it together with E9 (bull/bear cards) and E10 (sentiment), which raise similar questions. The flip procedure is documented like `goal_aware` (NFR3).
+6. *(v0.6)* **Pre-invite gates.** No invite goes to anyone but the founder until every one of these is signed on the checklist: (a) a commercial market-data license with display rights, including key figures (D3, Story 6.3; F19: the derived free-plan revenue is a testing workaround only); (b) securities counsel review (AC1, AC5); (c) the postal address, a PO box or virtual mailbox (D14); (d) the production models chosen (F7, Story 6.7 AC5); (e) `ticker_digests` read access locked down, so a signed-in user can read only the digests for tickers they hold, not the whole table (QA follow-up "L1" from Stories 3.9 and 4.11, being fixed now); (f) leaked-password protection turned on in Supabase Auth (it refuses passwords known from public breaches); (g) the Google Cloud decision made before the free trial ends on 2026-12-30 (upgrade the billing account or move), so the pipeline doesn't stop (§7 risk 11).
 2. The packet includes 10 sample briefs (both modes), 20 chat transcripts including directive questions, eval results, questionnaire screenshots, and the disclaimers.
 3. The procedure for flipping `goal_aware` is documented and gated on the signed item (NFR3).
 
@@ -58,14 +60,14 @@ As the founder, I want a ready-to-send review packet so that lawyer review is fa
 As a user who prefers text, I want to receive my brief by SMS once it's approved so that I don't need to open email.
 1. With `SMS_ENABLED=true`: phone entry → OTP verification → SMS consent (exact text) → double opt-in confirmation text (FR37). If the number has opted out before (from any account, or before signup), consent is required again and nothing is texted until it is given (CONTRACTS, "A prior opt-out follows the number").
 2. The deliverer sends brief SMS via Twilio at ≥ 08:00 local, applying skip rules, `to_gsm7`, and a segment count log.
-3. The 10DLC registration packet (brand type, campaign description, sample messages, opt-in flow screenshots, privacy/terms URLs) is in `docs/`. The message frequency and sample messages include the Sunday week-ahead text (FR40–FR41).
+3. The 10DLC registration packet (brand type, campaign description, sample messages, opt-in flow screenshots, privacy/terms URLs) is in `docs/`. The message frequency and sample messages include the Sunday week-ahead text (FR40–FR41). *(v0.6, F14)* The brand name in the packet is the one the founder has chosen by then, not the working description "Investing Brief".
 4. With the flag false, nothing SMS-outbound runs (tested). The E2E test covers both flag states.
 
 **Story 6.6: Engagement metrics & feedback**
 As the founder, I want the success metrics computed so that I can judge the beta.
 1. Click-through is computed from the `link_clicks` rows written by the `/r/{token}` redirect (built in Story 4.6).
 2. The weekly 1-question survey (GET shows, POST writes) stores responses; together with the Report-issue form from Story 4.6 they are viewable in `/admin` (FR38).
-3. An admin metrics view covers on-time %, pipeline success %, click-through (including teaser → full brief opens), web chat usage (share of active users who ask at least one chat question per week; replaces "reply rate", F8), retention, flag rate, citation coverage, and cost per user-day (brief §5).
+3. An admin metrics view covers on-time %, pipeline success %, click-through (including teaser → full brief opens; *v0.6, F15:* counted only once Story 4.6's tracked links are switched on), web chat usage (share of active users who ask at least one chat question per week; replaces "reply rate", F8), retention, flag rate, citation coverage, and cost per user-day (brief §5).
 4. The citation link-checker job (HTTP status + allowed domain) runs daily on delivered briefs.
 
 **Story 6.7: Staging soak & go-live gate**

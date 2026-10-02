@@ -1,18 +1,18 @@
 # Investing Brief PRD: Sharded Epics
 
-> Re-sharded by the PO ("Sarah") on 2026-09-30 from `docs/prd.md` v0.5 for the Scrum Master (first sharded 2026-09-16 from v0.3).
+> Re-sharded by the PO ("Sarah") on 2026-10-02 from `docs/prd.md` v0.6 for the Scrum Master (first sharded 2026-09-16 from v0.3).
 > **`docs/prd.md` stays the source of truth.** Goals, settled decisions, FR/NFR text, UI goals, technical assumptions, and the PM checklist live only there. Edit the PRD, then re-shard.
 > PO validation, follow-ups, and pending founder decisions: `docs/po-validation.md`.
 
 ## Precedence
-Product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F9) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > `docs/architecture.md` > the plan.
+Product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F20) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > `docs/architecture.md` > the plan.
 
 ## Epics
 
 | Epic | File | Stories | Covers | Depends on |
 |---|---|---|---|---|
 | E1 Foundation & CI | [epic-1-foundation-ci.md](epic-1-foundation-ci.md) | 1.1–1.5 | NFR9, NFR10, NFR25 | Founder accounts |
-| E2 Accounts, holdings & onboarding | [epic-2-accounts-onboarding.md](epic-2-accounts-onboarding.md) | 2.1–2.8 | FR1–FR10, NFR23–24 | E1; first invite via SQL (A1) |
+| E2 Accounts, holdings & onboarding | [epic-2-accounts-onboarding.md](epic-2-accounts-onboarding.md) | 2.1–2.9 | FR1–FR10, NFR23–24 | E1; first invite via SQL (A1) |
 | E3 Morning research pipeline | [epic-3-research-pipeline.md](epic-3-research-pipeline.md) | 3.1–3.10 | FR11–FR17, FR40, FR42–FR43 | E1; Anthropic, Finnhub, SEC UA |
 | E4 Brief composition, review & delivery | [epic-4-brief-delivery.md](epic-4-brief-delivery.md) | 4.1–4.11 | FR18–FR28, FR39–FR45, NFR26 | E2, E3; Resend domain (delay-notice migration landed) |
 | E5 Educational chat | [epic-5-educational-chat.md](epic-5-educational-chat.md) | 5.1–5.7 (5.5 removed by F8) | FR29–FR32, FR34–FR36 (FR33 removed) | E1 |
@@ -22,7 +22,7 @@ Product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F9) > adopted overr
 | E9 Bull/bear cards (post-MVP, counsel required) | [epic-9-bull-bear-cards.md](epic-9-bull-bear-cards.md) | 9.1–9.3 | — | 4.8–4.9, counsel (6.4) |
 | E10 Sentiment & trends (post-MVP) | [epic-10-sentiment-trends.md](epic-10-sentiment-trends.md) | 10.1–10.3 | — | E3, go-live |
 
-47 MVP stories (39 from the PM, plus 2.8 and 3.7 added by the SM and approved by the team lead, plus 3.8, 4.8, 4.9, and 4.10 added in PRD v0.4 from the founder decisions of 2026-09-29, plus 3.9, 3.10, and 4.11 added in PRD v0.5 from the founder decisions of 2026-09-30, minus 5.5, removed by F8). E8–E10 are post-MVP. Every epic leaves production deployable (PRD §5).
+48 MVP stories (39 from the PM, plus 2.8 and 3.7 added by the SM and approved by the team lead, plus 3.8, 4.8, 4.9, and 4.10 added in PRD v0.4 from the founder decisions of 2026-09-29, plus 3.9, 3.10, and 4.11 added in PRD v0.5 from the founder decisions of 2026-09-30, plus 2.9 added in PRD v0.6 from the founder decision of 2026-10-02 (F20), minus 5.5, removed by F8). E8–E10 are post-MVP. Every epic leaves production deployable (PRD §5).
 
 ## Cross-cutting rules every story must respect
 - **Adopted overrides (PRD §1.3.1):**
@@ -44,7 +44,20 @@ Product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F9) > adopted overr
 - **Founder decisions of 2026-09-30 (PRD §1.3.2):**
   - **F8, one-way email:** every brief email comes from a no-reply address with no Reply-To and is a short teaser with a link to the full brief on the web (FR45). No inbound email, no email chat (FR33 and Story 5.5 removed). Questions go to the web chat. SMS replies (STOP, HELP, chat by text) stay as specified.
   - **F9, four sections:** every holding is researched and shown in four sections in a fixed order: Company (with key figures), Sector & industry (SEC SIC codes), Macro & policy (stated link, never a predicted stock effect), Market commentary (attributed, summarized and linked; founder-only until counsel signs off, `COMMENTARY_SECTION_ENABLED=false`). Empty sections say "Nothing new". Every item has an importance rating 1–5 meaning significance to the company, never price direction, shown in neutral style (FR42–FR44; CONTRACTS §four-sections).
-  - **New PM defaults D19–D21 (founder to confirm):** macro news alone doesn't wake a quiet ticker; gated commentary is hidden, not "Nothing new"; degraded items are "not rated".
+  - **PM defaults D19–D21:** decided by the founder on 2026-10-01 (F10–F12, below).
+- **Founder decisions of 2026-10-01 (PRD §1.3.2):**
+  - **F10:** D19 confirmed: macro news alone never wakes a quiet ticker.
+  - **F11 (replaces D20):** while `COMMENTARY_SECTION_ENABLED=false`, every reader, admins included, sees Market commentary as "This part of the brief is coming soon."; nothing is collected or researched for it, and it never wakes a quiet ticker.
+  - **F12:** D21 confirmed; unrated (code-built) items read "Unable to determine accurate importance rating".
+  - **F13:** production signs in to Claude with Anthropic Workload Identity Federation from Cloud Run; no Anthropic API key is stored anywhere (API key for local development only). Vertex AI was rejected.
+  - **F14:** "Investing Brief" is a working description, not the brand; outward-facing text must not present it as the brand.
+- **Founder decisions of 2026-10-02 (PRD §1.3.2):**
+  - **F15/F16:** until Story 4.6 ships, email links go straight to the site (`LINK_TRACKING_ENABLED=false`) and emails have no "Report an issue" link.
+  - **F17:** only sector items rated importance ≥ `SECTOR_WAKE_MIN_IMPORTANCE` (default 3) wake a quiet ticker.
+  - **F18:** macro runs first (soft deadline 05:05 ET, `DEADLINE_MACRO_ET`), then the sector step (soft deadline 05:15 ET, `DEADLINE_SECTOR_ET`), then the analysts.
+  - **F19:** on the free Finnhub plan, revenue (TTM) = market cap ÷ price-to-sales, shown as approximate or "not available"; a commercial data vendor is still required before invites.
+  - **F20:** visual redesign ("modern finance app" look) in new Story 2.9; it supersedes Story 2.8 AC4 (fonts) and AC5.
+- **Pre-invite gates (Story 6.4 AC6):** data license, securities counsel, PO box (D14), production models (F7), `ticker_digests` access lock (QA "L1"), Supabase leaked-password protection, Google Cloud decision before the trial ends 2026-12-30.
 
 ## Suggested cross-epic sequence
 1. E1 (1.1, 1.2, 1.4), then the E2 compliance hotfix + 2.1 (invite tokens; unblocks E2E).
