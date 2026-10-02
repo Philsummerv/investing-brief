@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { signOut } from "@/app/(auth)/actions";
-import { APP_NAME, DISCLAIMER_SHORT } from "@/lib/constants";
+import { NavLinks } from "@/components/nav-links";
+import { APP_NAME, BRAND_WORDMARK, DISCLAIMER_SHORT } from "@/lib/constants";
 import { createClient } from "@/lib/supabase/server";
-import { buttonClass } from "@/components/ui";
+import { LogoMark, buttonClass } from "@/components/ui";
 
 async function isSignedIn(): Promise<boolean> {
   try {
@@ -14,47 +15,41 @@ async function isSignedIn(): Promise<boolean> {
   }
 }
 
+const navLink =
+  "inline-flex min-h-11 items-center rounded-lg px-3 text-sm text-fg-3 transition-colors hover:bg-hover hover:text-fg";
+
 export async function SiteHeader() {
   const signedIn = await isSignedIn();
-  const navLink = "rounded-md px-3 py-2 text-sm text-stone-700 hover:bg-stone-100 hover:text-stone-900";
 
   return (
-    <header className="border-b border-stone-200 bg-white">
-      <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-3">
-        <Link href={signedIn ? "/dashboard" : "/"} className="flex items-center gap-2 font-semibold text-stone-900">
-          <span aria-hidden className="inline-block h-5 w-5 rounded-sm bg-emerald-800" />
-          {APP_NAME}
+    <header className="border-b border-line bg-page">
+      <div className="mx-auto flex max-w-[1200px] flex-wrap items-center gap-x-7 gap-y-2 px-4 py-3 sm:px-6">
+        <Link
+          href={signedIn ? "/dashboard" : "/"}
+          className="flex min-h-11 items-center gap-2.5 text-[17px] font-bold tracking-[-0.01em] text-fg"
+        >
+          <LogoMark />
+          {BRAND_WORDMARK}
         </Link>
-        <nav className="flex flex-wrap items-center gap-1">
+        <nav aria-label="Main" className="flex flex-1 flex-wrap items-center gap-1">
           {signedIn ? (
             <>
-              <Link href="/dashboard" className={navLink}>
-                Dashboard
-              </Link>
-              <Link href="/briefs" className={navLink}>
-                Briefs
-              </Link>
-              <Link href="/chat" className={navLink}>
-                Chat
-              </Link>
-              <Link href="/settings" className={navLink}>
-                Settings
-              </Link>
-              <form action={signOut}>
+              <NavLinks />
+              <form action={signOut} className="ml-auto">
                 <button type="submit" className={navLink}>
                   Sign out
                 </button>
               </form>
             </>
           ) : (
-            <>
+            <span className="ml-auto flex items-center gap-2">
               <Link href="/login" className={navLink}>
                 Log in
               </Link>
-              <Link href="/signup" className={buttonClass("primary", "ml-1")}>
+              <Link href="/signup" className={buttonClass("primary")}>
                 Sign up
               </Link>
-            </>
+            </span>
           )}
         </nav>
       </div>
@@ -64,23 +59,23 @@ export async function SiteHeader() {
 
 export function SiteFooter() {
   return (
-    <footer className="mt-16 border-t border-stone-200 bg-white">
-      <div className="mx-auto max-w-5xl space-y-3 px-4 py-6 text-xs text-stone-500">
-        <p className="text-stone-700">
-          <strong className="font-semibold">{DISCLAIMER_SHORT}</strong> {APP_NAME} is not a registered investment
-          adviser or broker-dealer.{" "}
-          <Link href="/legal/disclaimer" className="underline underline-offset-2">
+    <footer className="mt-16 border-t border-line">
+      <div className="mx-auto max-w-[1200px] space-y-3 px-4 py-6 text-[13px] text-fg-4 sm:px-6">
+        <p className="max-w-[680px] text-fg-3">
+          <strong className="font-semibold text-fg-2">{DISCLAIMER_SHORT}</strong> {APP_NAME} is not a registered
+          investment adviser or broker-dealer.{" "}
+          <Link href="/legal/disclaimer" className="text-link underline underline-offset-2 hover:text-link-hover">
             Full disclaimer
           </Link>
         </p>
-        <nav className="flex flex-wrap gap-4">
-          <Link href="/legal/terms" className="hover:text-stone-800">
+        <nav aria-label="Legal" className="flex flex-wrap gap-x-4">
+          <Link href="/legal/terms" className="inline-flex min-h-11 items-center hover:text-fg">
             Terms
           </Link>
-          <Link href="/legal/privacy" className="hover:text-stone-800">
+          <Link href="/legal/privacy" className="inline-flex min-h-11 items-center hover:text-fg">
             Privacy
           </Link>
-          <Link href="/legal/disclaimer" className="hover:text-stone-800">
+          <Link href="/legal/disclaimer" className="inline-flex min-h-11 items-center hover:text-fg">
             Disclaimer
           </Link>
         </nav>
