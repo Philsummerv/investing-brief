@@ -131,3 +131,17 @@ def test_google_token_requested_for_anthropic_audience(monkeypatch: pytest.Monke
     monkeypatch.setattr(google.oauth2.id_token, "fetch_id_token", lambda _req, audience: calls.append(audience) or "t")
     assert fetch_google_identity_token() == "t"
     assert calls == [GOOGLE_ID_TOKEN_AUDIENCE] == ["https://api.anthropic.com"]
+
+
+def test_google_failure_is_raised_as_workload_identity_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    import google.auth.exceptions
+    import google.oauth2.id_token
+
+    from chat.claude_auth import fetch_google_identity_token
+
+    def fail(_request, _audience):
+        raise google.auth.exceptions.RefreshError("metadata server unreachable")
+
+    monkeypatch.setattr(google.oauth2.id_token, "fetch_id_token", fail)
+    with pytest.raises(anthropic.WorkloadIdentityError, match="metadata server unreachable"):
+        fetch_google_identity_token()

@@ -8,7 +8,7 @@ import anthropic
 import httpx2
 import pytest
 
-from research.agents.claude_client import ClaudeClient, LazyClaudeClient, LLMError
+from research.agents.claude_client import ClaudeClient, LazyClaudeClient, LLMError, LLMRequest
 from research.claude_auth import GOOGLE_ID_TOKEN_AUDIENCE, ClaudeAuth, ClaudeAuthConfigError
 from tests.helpers import make_settings
 
@@ -166,3 +166,64 @@ def test_google_token_requested_for_anthropic_audience(monkeypatch: pytest.Monke
     assert fetch_google_identity_token() == "t"
     assert fetch_google_identity_token() == "t"
     assert calls == [GOOGLE_ID_TOKEN_AUDIENCE, GOOGLE_ID_TOKEN_AUDIENCE] == ["https://api.anthropic.com"] * 2
+
+
+@pytest.fixture
+def google_down(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The metadata server can't be reached, so no Google identity token can be minted."""
+    import google.auth.exceptions
+    import google.oauth2.id_token
+
+    def fail(_request, _audience):
+        raise google.auth.exceptions.TransportError("metadata server unreachable")
+
+    monkeypatch.setattr(google.oauth2.id_token, "fetch_id_token", fail)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+
+@pytest.mark.usefixtures("google_down")
+def test_google_failure_is_raised_as_workload_identity_error() -> None:
+    from research.claude_auth import fetch_google_identity_token
+
+    with pytest.raises(anthropic.WorkloadIdentityError, match="metadata server unreachable"):
+        fetch_google_identity_token()
+
+
+@pytest.mark.usefixtures("google_down")
+async def test_failed_sign_in_is_an_llm_error_for_sync_and_batch_calls() -> None:
+    client = ClaudeClient(make_settings(anthropic_api_key=None, **WIF))
+    req = LLMRequest(model="claude-sonnet-5", system="s", user="u", max_tokens=10)
+
+    with pytest.raises(LLMError, match="WorkloadIdentityError"):
+        await client.complete(req, tag="t")
+
+    # The batch can't be submitted; every request falls back to sync and comes back as an LLMError.
+    out = await client.run_batch({"a": req, "b": req}, tag="batch")
+    assert all(isinstance(r, LLMError) for r in out.values())
+    assert "WorkloadIdentityError" in (client.reports[-1].batch_error or "")
+
+
+@pytest.mark.usefixtures("google_down")
+async def test_failed_sign_in_degrades_the_analyze_stage() -> None:
+    from research.agents.digest_utils import DEGRADED_PREFIXES
+    from research.agents.ticker_analyst import analyze
+    from research.db import InMemoryStorage
+    from research.models import NewsItem, Quote, RawTickerData
+    from tests.helpers import REUTERS_URL, RUN_DATE
+
+    storage = InMemoryStorage()
+    storage.upsert_raw_ticker_data(
+        RUN_DATE,
+        RawTickerData(
+            symbol="AAPL",
+            name="Apple Inc.",
+            quote=Quote(price=231.5, prev_close=226.4, change_pct=2.25, as_of=""),
+            news=[NewsItem(headline="Apple shares rise", source="Reuters", url=REUTERS_URL)],
+        ),
+    )
+    settings = make_settings(anthropic_api_key=None, **WIF)
+
+    out = await analyze(storage, LazyClaudeClient(settings), settings, RUN_DATE, ["AAPL"])
+
+    assert [i.headline for i in out["AAPL"].sections.company] == ["Apple shares rise"]
+    assert storage.get_ticker_digests(RUN_DATE)["AAPL"].model.startswith(DEGRADED_PREFIXES)

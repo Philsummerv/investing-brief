@@ -129,7 +129,7 @@ After the first deploy:
 
 **Notes**
 
-- **Claude sign-in.** Each service logs `claude auth: workload identity (...)` at startup. If it says `api key`, an `ANTHROPIC_API_KEY` reached Cloud Run; remove it. A token-exchange failure (`WorkloadIdentityError`, usually HTTP 401) means the federation rule doesn't match `ib-runtime`; check Claude Console → Workload identity → authentication events.
+- **Claude sign-in.** Each service logs `claude auth: workload identity (...)` at startup. If it says `api key`, an `ANTHROPIC_API_KEY` reached Cloud Run; remove it. A token-exchange failure (`WorkloadIdentityError`, usually HTTP 401) means the federation rule doesn't match `ib-runtime`; check Claude Console → Workload identity → authentication events. `Could not get a Google identity token` means the metadata server didn't answer. Either way the pipeline keeps going with degraded digests (and failed briefs), and the errors are in the job logs.
 
 - Cloud Build's service account needs `roles/artifactregistry.writer`. It has this by default in most projects; if the build step fails with a permission error, grant it.
 - **Delivery schedule.** Deliver runs every 15 minutes around the clock. Users can pick local delivery times up to 21:00 (PRD D8: email 07:00–21:00, SMS 08:00–21:00 local; SMS defaults to 08:00 local), which is past midnight ET for Pacific and Hawaii. A run with nothing due is a cheap no-op, and each run also acts as the missed-stage watchdog.

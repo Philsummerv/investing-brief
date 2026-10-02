@@ -250,7 +250,7 @@ class ClaudeClient:
                 bigger = min(req.max_tokens * 2, self._settings.max_tokens_ceiling)
                 log.warning("llm tag=%s hit max_tokens=%d; retrying with %d", tag, req.max_tokens, bigger)
                 return await self._complete(_with_max_tokens(req, bigger), tag=tag)
-        except anthropic.APIError as exc:
+        except anthropic.AnthropicError as exc:
             raise LLMError(f"{tag}: {exc.__class__.__name__}: {exc}") from exc
 
     async def _complete(self, req: LLMRequest, *, tag: str) -> LLMResult:
@@ -366,9 +366,9 @@ class ClaudeClient:
         else:
             try:
                 await self._run_batch_lifecycle(reqs, stop_waiting, results, retry, tag=tag, report=report)
-            except anthropic.APIError as exc:
-                # COMP-003: a Batches API failure (create, retrieve, cancel, or results) must not sink the
-                # stage. Keep what already came back and finish everything else synchronously.
+            except anthropic.AnthropicError as exc:
+                # COMP-003: a Batches API failure (create, retrieve, cancel, or results), or a failed Workload
+                # Identity sign-in, must not sink the stage. Keep what already came back and finish everything else synchronously.
                 report.batch_error = f"{exc.__class__.__name__}: {exc}"
                 log.error("batch tag=%s id=%s failed (%s); falling back to sync calls",
                           tag, report.batch_id, report.batch_error)  # fmt: skip
@@ -415,7 +415,7 @@ class ClaudeClient:
             return
         try:
             await self._client.messages.batches.cancel(batch_id)
-        except anthropic.APIError as exc:
+        except anthropic.AnthropicError as exc:
             log.warning("batch tag=%s id=%s cancel after failure also failed: %s", tag, batch_id, exc)
 
     async def _wait_for_batch(

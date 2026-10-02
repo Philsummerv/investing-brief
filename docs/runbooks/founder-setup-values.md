@@ -83,7 +83,7 @@ ANTHROPIC_SERVICE_ACCOUNT_ID=svac_01TL9YuDizXcJqX5jqtjpcZ3
 ANTHROPIC_WORKSPACE_ID=wrkspc_01L6pjSM2VeN3PasDhs56E5Z
 ```
 
-Leave out `ANTHROPIC_API_KEY` entirely. A key would override Workload Identity, so `deploy.sh` never uploads it anyway. After the deploy, each service's log should say `claude auth: workload identity`.
+Leave out `ANTHROPIC_API_KEY` entirely. A key would override Workload Identity, so `deploy.sh` never uploads it anyway. After the deploy, each service's log should say `claude auth: workload identity`. If Claude sign-in fails later, the morning run doesn't crash: affected tickers get reduced-coverage summaries, and the error shows in the job logs.
 
 ## 4. Already done
 

@@ -767,9 +767,12 @@ signing secrets. Staging data never touches production.
 - **Failure behavior:** each service logs its sign-in mode at startup (IDs only, never a key or token).
   Setting only some of the three required IDs (or only the workspace) is a configuration error: the
   research job exits and the chat revision fails to start. With no key and no IDs, research model stages
-  fail with "no Claude credentials" (failed brief rows, as before). A failed token exchange (for example a
-  rule mismatch) raises `WorkloadIdentityError` on the model call, which is handled like any other API
-  error; the Console's Workload identity page shows the matching auth events.
+  fail with "no Claude credentials" (failed brief rows, as before). A failed sign-in on a model call, either
+  the token exchange (for example a rule mismatch) or the Google identity token (wrapped into the same
+  error), raises `WorkloadIdentityError`. The research client catches every `anthropic.AnthropicError`, not
+  only API errors, so this degrades like any other API error: failed batches fall back to sync calls, and
+  failed calls become degraded digests or failed brief rows, never a crashed stage. Chat answers with its
+  usual error reply. The Console's Workload identity page shows the matching auth events.
 - Code: `services/research/research/claude_auth.py` and `services/chat/chat/claude_auth.py` (one copy per
   service; services share no imports).
 

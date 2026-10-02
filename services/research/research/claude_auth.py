@@ -31,13 +31,19 @@ def fetch_google_identity_token() -> str:
 
     On Cloud Run google-auth reads the metadata server with `format=full`, so the token carries the `email`
     claim the federation rule matches. The SDK calls this on every token exchange; never cache the result.
+    Google failures (no metadata server, refresh errors) are raised as `anthropic.WorkloadIdentityError`, so
+    callers handle them like any other Claude API error.
     """
+    import google.auth.exceptions
     import google.auth.transport.requests
     import google.oauth2.id_token
 
-    return google.oauth2.id_token.fetch_id_token(
-        google.auth.transport.requests.Request(), GOOGLE_ID_TOKEN_AUDIENCE
-    )
+    try:
+        return google.oauth2.id_token.fetch_id_token(
+            google.auth.transport.requests.Request(), GOOGLE_ID_TOKEN_AUDIENCE
+        )
+    except google.auth.exceptions.GoogleAuthError as exc:
+        raise anthropic.WorkloadIdentityError(f"Could not get a Google identity token: {exc}") from exc
 
 
 @dataclass(frozen=True)
