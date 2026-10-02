@@ -1,6 +1,7 @@
 """Story 3.9: shared sector items once per SIC industry, the raw-data contract, and shared macro items (3.5 AC4)."""
 
-from datetime import datetime
+import asyncio
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -39,7 +40,7 @@ def _answer(req, tag):
     return {
         "items": [
             {"headline": "Chip supply eases", "summary": "s", "category": "sector", "published_at": None,
-             "source_ids": [3]},
+             "source_ids": [3], "importance": 4},
             {"headline": "Uncited rumor", "summary": "s", "category": "sector", "published_at": None,
              "source_ids": [9]},
         ],
@@ -74,6 +75,7 @@ async def test_one_call_pair_per_unique_industry_and_funds_skipped() -> None:
     assert [i.headline for i in semis.items] == ["Chip supply eases"]  # off-list source dropped
     assert semis.items[0].source_ids == [0] and [s.url for s in semis.sources] == [SECTOR_URL]
     assert semis.sic_description == "Semiconductors & Related Devices"
+    assert semis.items[0].importance == 4  # industry-level rating; decides whether quiet tickers wake
     assert storage.get_sector_digests(RUN_DATE)["3674"].model == "claude-opus-5"
 
     # A rerun reuses stored digests and makes no calls.
@@ -121,6 +123,43 @@ async def test_skipped_past_the_dispatch_cutoff() -> None:
         deadline=datetime(2026, 9, 16, 5, 45, tzinfo=ET), clock=lambda: datetime(2026, 9, 16, 5, 40, tzinfo=ET),
     )  # fmt: skip
     assert out == {}
+
+
+class SlowLLM:
+    async def complete(self, req, *, tag):
+        await asyncio.sleep(5)
+        raise AssertionError("should have been canceled")
+
+    async def run_batch(self, reqs, *, tag, deadline=None):
+        raise AssertionError("sector never batches")
+
+
+async def test_sector_soft_deadline_cancels_and_leaves_an_empty_retryable_digest() -> None:
+    """QA S1: past DEADLINE_SECTOR_ET the step stops, so analysts keep the rest of the analyze window."""
+    storage = InMemoryStorage()
+    deadline = datetime.now(UTC) + timedelta(seconds=0.3)
+
+    out = await run_sector(
+        storage, SlowLLM(), make_settings(), RUN_DATE, [_raw("NVDA", SEMIS)], deadline=deadline,
+        dispatch_margin_minutes=0,
+    )  # fmt: skip
+
+    assert out["3674"].items == []
+    assert storage.get_sector_digests(RUN_DATE)["3674"].model == FALLBACK_MODEL
+
+
+async def test_macro_soft_deadline_falls_back_without_a_margin() -> None:
+    """QA S1: macro is canceled at DEADLINE_MACRO_ET and uses the index-quote fallback."""
+    storage = InMemoryStorage()
+    deadline = datetime.now(UTC) + timedelta(seconds=0.3)
+
+    digest = await run_macro(
+        storage, SlowLLM(), make_settings(), RUN_DATE, market=IndexVendor(), deadline=deadline,
+        dispatch_margin_minutes=0,
+    )  # fmt: skip
+
+    assert digest.headline == "Market overview" and digest.macro_items == []
+    assert storage.get_market_digest(RUN_DATE).model == "fallback"
 
 
 def test_raw_ticker_data_matches_the_contract_keys() -> None:

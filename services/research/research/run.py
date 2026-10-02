@@ -184,11 +184,13 @@ def write_dry_run_outputs(
 
 
 def stage_deadlines(settings: Settings, run_date: date) -> dict[str, datetime]:
-    """docs/CONTRACTS.md#pipeline-schedule. Macro shares the analyze deadline; deliver has none."""
+    """docs/CONTRACTS.md#pipeline-schedule. Macro and the shared sector step have soft deadlines inside the analyze
+    window, so the ticker analysts keep most of it; deliver has none."""
     return {
         "collect": stage_deadline(run_date, settings.deadline_collect_et),
+        "macro": stage_deadline(run_date, settings.deadline_macro_et),
+        "sector": stage_deadline(run_date, settings.deadline_sector_et),
         "analyze": stage_deadline(run_date, settings.deadline_analyze_et),
-        "macro": stage_deadline(run_date, settings.deadline_analyze_et),
         "compose": stage_deadline(run_date, settings.deadline_compose_et),
         "review": stage_deadline(run_date, settings.deadline_review_et),
     }
@@ -281,7 +283,7 @@ async def run_pipeline(
             with StageRun(storage, run_date, "macro", deadline=deadlines.get("macro"), clock=clock) as run:
                 await run_macro(
                     storage, llm, settings, run_date, force=args.force, http=http, market=market,
-                    deadline=deadlines.get("macro"), clock=clock,
+                    deadline=deadlines.get("macro"), clock=clock, dispatch_margin_minutes=0,
                 )  # fmt: skip
                 stored = storage.get_market_digest(run_date)
                 degraded = stored is None or stored.model == "fallback"
@@ -296,7 +298,8 @@ async def run_pipeline(
                 await run_sector(
                     storage, llm, settings, run_date,
                     storage.get_raw_ticker_data(run_date, symbols).values(),
-                    force=args.force, budget=budget, deadline=deadlines.get("analyze"), clock=clock,
+                    force=args.force, budget=budget, deadline=deadlines.get("sector"), clock=clock,
+                    dispatch_margin_minutes=0,
                 )  # fmt: skip
                 await analyze(
                     storage, llm, settings, run_date, symbols, force=args.force,

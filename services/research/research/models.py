@@ -359,6 +359,9 @@ class SharedItem(BaseModel):
     category: Literal["macro", "policy", "sector"]
     published_at: str | None = None
     source_ids: list[int]
+    # Sector items: significance to the industry, 1-5 (FR43 rubric). Decides whether the item wakes quiet tickers
+    # (SECTOR_WAKE_MIN_IMPORTANCE). Optional, so macro items and older rows stay valid.
+    importance: int | None = None
 
 
 class MarketDigest(BaseModel):

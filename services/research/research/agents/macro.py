@@ -143,9 +143,11 @@ async def run_macro(
     market: MarketDataProvider | None = None,
     deadline: datetime | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    dispatch_margin_minutes: float | None = None,
 ) -> MarketDigest:
     """Same deadline rule as the analysts: no model call after deadline - margin, cancel at the deadline,
-    and fall back to the index-quote digest."""
+    and fall back to the index-quote digest. The pipeline passes macro's soft deadline (DEADLINE_MACRO_ET) with no
+    margin; the default margin is BATCH_FALLBACK_MARGIN_MINUTES."""
     existing = storage.get_market_digest(run_date)
     if existing and existing.model and existing.model != "fallback" and not force:
         return existing.digest
@@ -156,7 +158,12 @@ async def run_macro(
     finally:
         stage_deadline.reset(deadline_token)
     if deadline is not None:
-        cutoff = deadline - timedelta(minutes=settings.batch_fallback_margin_minutes)
+        margin = (
+            settings.batch_fallback_margin_minutes
+            if dispatch_margin_minutes is None
+            else dispatch_margin_minutes
+        )
+        cutoff = deadline - timedelta(minutes=margin)
         if clock() >= cutoff:
             log.warning("macro: past dispatch cutoff %s; using fallback digest", cutoff)
             digest = fallback_market_digest(indices)

@@ -129,7 +129,9 @@ async def test_collector_news_filters_window_and_duplicates(respx_mock: respx.Mo
     assert aapl.industry.sic_description == "Electronic Computers"
     figures = aapl.fundamentals
     assert figures is not None and figures.pe_ratio == 35.1 and figures.eps_ttm == 6.59
-    assert figures.revenue_ttm is None and figures.market_cap == 3420000.5 * 1_000_000
+    assert figures.market_cap == 3420000.5 * 1_000_000
+    # Finnhub has no revenue total: market cap ($3.42T) / P/S (8.75) = about $390.9B, Apple's real scale.
+    assert figures.revenue_ttm == 390_857_000_000
     assert figures.as_of == RUN_DATE.isoformat() and figures.source == "finnhub"
     assert [c.source for c in aapl.commentary] == ["Example Securities", "Sample Capital"]
     first = aapl.commentary[0]
@@ -200,6 +202,20 @@ async def test_commentary_is_not_collected_while_the_flag_is_off(respx_mock: res
     assert aapl.commentary == [] and not any(e.startswith("commentary:") for e in aapl.errors)
     assert not [c for c in respx_mock.calls if c.request.url.path.endswith("/upgrade-downgrade")]
     assert aapl.fundamentals is not None  # key figures are still collected
+
+
+async def test_revenue_is_null_without_a_price_to_sales_ratio() -> None:
+    from research.collect.finnhub import FinnhubClient
+    from research.collect.http import RateLimiter
+
+    with respx.mock() as router:
+        router.get(host=FINNHUB, path="/api/v1/stock/metric").mock(
+            return_value=httpx.Response(200, json={"metric": {"marketCapitalization": 1000.0, "peTTM": 12.0}})
+        )
+        async with httpx.AsyncClient() as http:
+            client = FinnhubClient(http, "k", limiter=RateLimiter(0))
+            figures = await client.fundamentals("XYZ", RUN_DATE)
+    assert figures is not None and figures.revenue_ttm is None and figures.market_cap == 1_000_000_000
 
 
 class FakeVendor:

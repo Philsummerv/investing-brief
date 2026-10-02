@@ -110,6 +110,7 @@ class FakeLLM:
                         "category": "sector",
                         "published_at": None,
                         "source_ids": [0],
+                        "importance": 2,  # below SECTOR_WAKE_MIN_IMPORTANCE: quiet tickers stay quiet
                     }
                 ],
                 "sources": [

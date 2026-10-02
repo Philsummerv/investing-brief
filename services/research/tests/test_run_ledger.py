@@ -168,7 +168,14 @@ def test_deadline_settings_and_env_names(monkeypatch: pytest.MonkeyPatch) -> Non
     assert overridden.pipeline_enabled is False and overridden.batch_fallback_margin_minutes == 5
 
     deadlines = stage_deadlines(defaults, RUN_DATE)
-    assert deadlines["macro"] == deadlines["analyze"] == datetime(2026, 9, 16, 5, 45, tzinfo=ET)
+    assert deadlines["analyze"] == datetime(2026, 9, 16, 5, 45, tzinfo=ET)
+    # QA S1: soft deadlines inside the analyze window, so analysts keep ~30 minutes.
+    assert deadlines["macro"] == datetime(2026, 9, 16, 5, 5, tzinfo=ET)
+    assert deadlines["sector"] == datetime(2026, 9, 16, 5, 15, tzinfo=ET)
+    monkeypatch.setenv("DEADLINE_MACRO_ET", "05:00")
+    monkeypatch.setenv("DEADLINE_SECTOR_ET", "05:10")
+    soft = stage_deadlines(Settings(_env_file=None), RUN_DATE)
+    assert (soft["macro"].time(), soft["sector"].time()) == (time(5, 0), time(5, 10))
     assert deadlines["collect"].astimezone(UTC) == datetime(2026, 9, 16, 8, 45, tzinfo=UTC)
 
 

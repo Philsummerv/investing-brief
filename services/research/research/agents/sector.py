@@ -21,7 +21,7 @@ from research.config import Settings
 from research.db import Storage
 from research.models import Industry, RawTickerData, SectorDigest, SharedItem, Source
 from research.ops.budget import BudgetGate
-from research.policy import ADVICE_POLICY_FORMAT_ONLY
+from research.policy import ADVICE_POLICY_FORMAT_ONLY, IMPORTANCE_RUBRIC
 
 log = logging.getLogger(__name__)
 
@@ -57,6 +57,9 @@ Rules:
 nothing new and industry-wide.
 - At most {MAX_SECTOR_ITEMS} items. `headline`: one neutral line. `summary`: 1-2 factual sentences, summarized \
 in your own words, never copied. `category`: "sector". `published_at`: ISO 8601 if known, else null.
+- `importance`: an integer 1-5 for how significant the development is to the industry as a whole, never a \
+price direction or a call to act. Rubric (read "the company" as "the industry"):
+{IMPORTANCE_RUBRIC}
 - Every item cites at least one source by id. `sources`: every cited URL, numbered from 0. Only URLs that \
 appear in the notes. Never invent a URL.
 - Never predict a stock's move; no recommendations, price targets, or predictions stated as fact.
@@ -77,6 +80,11 @@ def industries(raws: Iterable[RawTickerData]) -> dict[str, Industry]:
     return dict(sorted(out.items()))
 
 
+def _rating(value: int | None) -> int | None:
+    """An integer 1-5, or None (an invalid rating never wakes anything)."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 5 else None
+
+
 def finalize_sector_digest(
     industry: Industry, narrative: SectorNarrative, known_urls: set[str], settings: Settings
 ) -> SectorDigest:
@@ -84,7 +92,9 @@ def finalize_sector_digest(
         narrative.sources, known_urls=known_urls, allowed_domains=settings.reputable_domains
     )
     items = [
-        item.model_copy(update={"category": "sector", "source_ids": ids})
+        item.model_copy(
+            update={"category": "sector", "source_ids": ids, "importance": _rating(item.importance)}
+        )
         for item in narrative.items
         if (ids := remap_ids(item.source_ids, remap))
     ][:MAX_SECTOR_ITEMS]
@@ -155,6 +165,7 @@ async def run_sector(
     budget: BudgetGate | None = None,
     deadline: datetime | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    dispatch_margin_minutes: float | None = None,
 ) -> dict[str, SectorDigest]:
     """Shared sector digests by SIC code for `run_date`. Stored ones are reused unless `force`. Never raises for
     an LLM failure; past the budget or the dispatch cutoff it makes no new calls."""
@@ -171,7 +182,10 @@ async def run_sector(
     if budget is not None and await budget.check() == "over":
         log.warning("sector: daily LLM budget reached; skipping %d industries", len(todo))
         return out
-    cutoff = deadline - timedelta(minutes=settings.batch_fallback_margin_minutes) if deadline else None
+    margin = (
+        settings.batch_fallback_margin_minutes if dispatch_margin_minutes is None else dispatch_margin_minutes
+    )
+    cutoff = deadline - timedelta(minutes=margin) if deadline else None
     if cutoff is not None and clock() >= cutoff:
         log.warning("sector: past dispatch cutoff %s; skipping %d industries", cutoff, len(todo))
         return out
@@ -189,8 +203,12 @@ async def run_sector(
                         timeout=max(0.0, (deadline - clock()).total_seconds()),
                     )
                 except TimeoutError:
+                    # Empty for today; a rerun retries it (fallback digests are never reused).
                     log.warning("sector SIC %s canceled at deadline %s", industry.sic_code, deadline)
-                    return
+                    digest = SectorDigest(
+                        sic_code=industry.sic_code, sic_description=industry.sic_description
+                    )
+                    model = FALLBACK_MODEL
         storage.upsert_sector_digest(run_date, digest, model=model)
         out[industry.sic_code] = digest
 
