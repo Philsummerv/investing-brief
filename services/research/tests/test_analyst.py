@@ -7,11 +7,31 @@ import pytest
 from research.agents import ticker_analyst
 from research.agents.claude_client import LLMError, LLMResult
 from research.agents.digest_utils import LIMITED_MODEL_TAG, UNAVAILABLE_MODEL_TAG
-from research.agents.ticker_analyst import analyze, needs_llm
+from research.agents.ticker_analyst import SharedContext, analyze, needs_llm
 from research.db import InMemoryStorage
-from research.models import Dividend, Earnings, Filing, NewsItem, Quote, RawTickerData
-from research.policy import COVERAGE_UNAVAILABLE_HEADLINE, LIMITED_COVERAGE_PREFIX, WHY_UNAVAILABLE_FILING
-from tests.helpers import REUTERS_URL, RUN_DATE, FakeLLM, make_settings
+from research.models import (
+    CommentaryItem,
+    Dividend,
+    Earnings,
+    Filing,
+    Fundamentals,
+    Industry,
+    MarketDigest,
+    NewsItem,
+    Quote,
+    RawTickerData,
+    Sections,
+    SectorDigest,
+    SharedItem,
+    Source,
+)
+from research.policy import (
+    COVERAGE_UNAVAILABLE_HEADLINE,
+    IMPORTANCE_RUBRIC,
+    LIMITED_COVERAGE_PREFIX,
+    WHY_UNAVAILABLE_FILING,
+)
+from tests.helpers import REUTERS_URL, RUN_DATE, FakeLLM, analyst_output, make_settings, section_item
 
 LIMITED_ERROR = f"{LIMITED_MODEL_TAG}:error"
 LIMITED_DEADLINE = f"{LIMITED_MODEL_TAG}:deadline"
@@ -98,27 +118,14 @@ async def test_research_then_structure_with_source_hygiene() -> None:
         assert tag.endswith(":structure")
         assert req.tools is None and req.output_schema is not None
         assert REUTERS_URL in req.user
-        return {
-            "symbol": "aapl",
-            "headline": "Apple rises after iPhone reviews",
-            "materiality": 7,
-            "price_context": "Up 2.25%.",
-            "developments": [
-                {
-                    "title": "Unsupported rumor",
-                    "what_happened": "x",
-                    "why_it_matters": "y",
-                    "category": "news",
-                    "source_ids": [5],
-                },
-                {
-                    "title": "Positive reviews",
-                    "what_happened": "x",
-                    "why_it_matters": "y",
-                    "category": "news",
-                    "source_ids": [9, 5],
-                },
+        return analyst_output(
+            "AAPL",
+            company=[
+                section_item("Unsupported rumor", 4, source_ids=[5]),
+                section_item("Positive reviews", 2, source_ids=[9, 5]),
             ],
+        ) | {
+            "headline": "Apple rises after iPhone reviews",
             "upcoming": [{"date": "2026-01-01", "event": "stale"}],
             "sources": [
                 {"id": 5, "title": "Blog", "url": "https://rumors.example.com/aapl", "publisher": "Blog"},
@@ -135,13 +142,322 @@ async def test_research_then_structure_with_source_hygiene() -> None:
     d = out["AAPL"]
     assert llm.tags() == ["analyst:AAPL:research", "analyst:AAPL:structure"]
     assert d.symbol == "AAPL"
-    assert d.materiality == 5  # clamped
     assert [s.url for s in d.sources] == [REUTERS_URL]
     assert [s.id for s in d.sources] == [0]
+    # The rumor cited only an off-list source, so it is dropped; materiality = highest remaining importance.
+    assert [i.headline for i in d.sections.company] == ["Positive reviews"]
+    assert d.sections.company[0].source_ids == [0]
+    assert d.materiality == 2
     assert [dev.title for dev in d.developments] == ["Positive reviews"]
-    assert d.developments[0].source_ids == [0]
     assert [(u.date, u.event) for u in d.upcoming] == [("2026-10-29", "Earnings report after the close")]
     assert storage.get_ticker_digests(RUN_DATE)["AAPL"].model == "claude-opus-5"
+
+
+# ---------------------------------------------------------------------------
+# PRD v0.5 (F9): four sections and importance ratings (Stories 3.9, 3.10)
+# ---------------------------------------------------------------------------
+FIGURES = Fundamentals(pe_ratio=35.1, eps_ttm=6.59, market_cap=3.4e12, as_of="2026-09-16", source="finnhub")
+SEMIS = Industry(sic_code="3674", sic_description="Semiconductors & Related Devices")
+MACRO_URL = "https://apnews.com/article/fed-holds-rates"
+SECTOR_URL = "https://www.reuters.com/business/chip-supply-update/"
+COMMENTARY_URL = "https://www.marketwatch.com/story/analyst-view-apple"
+
+
+def _four_section_output() -> dict:
+    return analyst_output(
+        "AAPL",
+        company=[
+            section_item("Apple expands buyback", 3),
+            section_item("Apple files 8-K", 1, category="filing"),
+        ],
+        sector=[
+            section_item(
+                "Chip supply eases", 2, category="sector", source_ids=[1], link_to_company="Apple buys chips."
+            )
+        ],
+        macro=[
+            section_item(
+                "Fed holds rates", 2, category="macro", source_ids=[2], link_to_company="Apple issues bonds."
+            )
+        ],
+        commentary=[
+            section_item(
+                "MarketWatch summarizes analyst views",
+                4,
+                category="analyst",
+                source_ids=[3],
+                attribution="MarketWatch",
+                link_to_company="should be cleared",
+            )
+        ],
+    ) | {
+        "sources": [
+            {"id": 0, "title": "Reuters", "url": REUTERS_URL, "publisher": "Reuters"},
+            {"id": 1, "title": "Chips", "url": SECTOR_URL, "publisher": "Reuters"},
+            {"id": 2, "title": "Fed", "url": MACRO_URL, "publisher": "AP"},
+            {"id": 3, "title": "Views", "url": COMMENTARY_URL, "publisher": "MarketWatch"},
+        ]
+    }
+
+
+def _handler(structure_answers: list):
+    answers = iter(structure_answers)
+
+    def handler(req, tag):
+        if tag.endswith(":research"):
+            return LLMResult(
+                text="notes", stop_reason="end_turn", model="claude-opus-5", input_tokens=10, output_tokens=5,
+                source_urls=[REUTERS_URL],
+            )  # fmt: skip
+        return next(answers)
+
+    return handler
+
+
+def test_only_important_sector_items_wake_a_quiet_ticker() -> None:
+    """Founder decision 2026-10-02: SECTOR_WAKE_MIN_IMPORTANCE (default 3)."""
+
+    def ctx(importance, floor=3):
+        item = {"headline": "h", "summary": "s", "category": "sector", "published_at": None,
+                "importance": importance, "source_urls": [SECTOR_URL], "publishers": ["Reuters"]}  # fmt: skip
+        return SharedContext(sector_items={"3674": [item]}, sector_wake_min_importance=floor)
+
+    assert ctx(3).sector_codes == {"3674"}
+    assert ctx(2).sector_codes == frozenset() and ctx(None).sector_codes == frozenset()
+    assert ctx(2, floor=2).sector_codes == {"3674"}
+    assert make_settings().sector_wake_min_importance == 3
+
+
+async def test_low_rated_sector_item_still_reaches_a_ticker_researched_anyway() -> None:
+    storage = InMemoryStorage()
+    storage.upsert_raw_ticker_data(RUN_DATE, _newsy().model_copy(update={"industry": SEMIS}))
+    storage.upsert_raw_ticker_data(
+        RUN_DATE, _quiet().model_copy(update={"symbol": "QCOM", "industry": SEMIS})
+    )
+    low = _shared()
+    low.sector_items["3674"][0]["importance"] = 2
+    llm = FakeLLM(_handler([analyst_output("AAPL")]))
+
+    await analyze(storage, llm, make_settings(), RUN_DATE, ["AAPL", "QCOM"], shared=low)
+
+    assert llm.tags() == ["analyst:AAPL:research", "analyst:AAPL:structure"]  # QCOM stays quiet
+    assert "Chip supply eases" in llm.calls[0][1].user  # AAPL still sees the item
+    assert storage.get_ticker_digests(RUN_DATE)["QCOM"].model is None
+
+
+def _shared() -> SharedContext:
+    return SharedContext(
+        macro_items=[
+            {"headline": "Fed holds rates", "summary": "s", "category": "macro", "published_at": None,
+             "source_urls": [MACRO_URL], "publishers": ["AP"]}
+        ],
+        sector_items={
+            "3674": [
+                {"headline": "Chip supply eases", "summary": "s", "category": "sector", "published_at": None,
+                 "importance": 3, "source_urls": [SECTOR_URL], "publishers": ["Reuters"]}
+            ]
+        },
+    )  # fmt: skip
+
+
+async def test_normal_day_fills_all_four_sections() -> None:
+    storage = InMemoryStorage()
+    storage.upsert_raw_ticker_data(
+        RUN_DATE, _newsy().model_copy(update={"industry": SEMIS, "fundamentals": FIGURES})
+    )
+    output = _four_section_output()
+    output["sections"]["company"][0]["published_at"] = "2026-09-15T12:00:00Z"
+    llm = FakeLLM(_handler([output]))
+    settings = make_settings(commentary_section_enabled=True)
+
+    d = (await analyze(storage, llm, settings, RUN_DATE, ["AAPL"], shared=_shared()))["AAPL"]
+
+    research_prompt = llm.calls[0][1].user
+    assert "Fed holds rates" in research_prompt and "Chip supply eases" in research_prompt
+    assert [i.headline for i in d.sections.company] == [
+        "Apple expands buyback",
+        "Apple files 8-K",
+    ]  # importance desc
+    assert d.sections.sector[0].link_to_company == "Apple buys chips."
+    assert d.sections.macro[0].link_to_company == "Apple issues bonds."
+    assert d.sections.commentary[0].attribution == "MarketWatch"
+    assert d.sections.commentary[0].link_to_company == ""  # "" outside macro and sector
+    # Shared-item URLs count as known sources even though research didn't visit them.
+    assert {s.url for s in d.sources} == {REUTERS_URL, SECTOR_URL, MACRO_URL, COMMENTARY_URL}
+    assert d.materiality == 4  # highest importance across all four sections
+    # Deprecated developments: derived by code, highest importance first.
+    assert [dev.title for dev in d.developments][:2] == [
+        "MarketWatch summarizes analyst views",
+        "Apple expands buyback",
+    ]
+    assert d.developments[0].category == "analyst"
+    # Key figures and industry are copied from raw data, never written by the model.
+    assert d.fundamentals == FIGURES and d.industry == SEMIS
+
+
+async def test_only_company_news_leaves_other_sections_empty() -> None:
+    storage = InMemoryStorage()
+    storage.upsert_raw_ticker_data(RUN_DATE, _newsy())
+    llm = FakeLLM(_handler([analyst_output("AAPL", importance=5)]))
+
+    d = (await analyze(storage, llm, make_settings(), RUN_DATE, ["AAPL"]))["AAPL"]
+
+    assert len(d.sections.company) == 1
+    assert d.sections.sector == d.sections.macro == d.sections.commentary == []
+    assert d.materiality == 5
+
+
+async def test_quiet_ticker_has_four_empty_sections_and_key_figures() -> None:
+    storage = InMemoryStorage()
+    storage.upsert_raw_ticker_data(RUN_DATE, _quiet().model_copy(update={"fundamentals": FIGURES}))
+    llm = FakeLLM(lambda req, tag: (_ for _ in ()).throw(AssertionError("LLM must not be called")))
+
+    d = (await analyze(storage, llm, make_settings(), RUN_DATE, ["MSFT"]))["MSFT"]
+
+    assert d.materiality == 0 and d.sections == Sections()
+    assert d.fundamentals == FIGURES
+
+
+@pytest.mark.parametrize(
+    ("bad", "problem"),
+    [
+        (section_item("Fed holds rates", 2, category="macro", link_to_company=""), "link_to_company"),
+        (section_item("Out of range", 6), "importance must be an integer from 1 to 5"),
+        (section_item("Zero", 0), "importance must be an integer from 1 to 5"),
+        (section_item("Missing rating", None), "importance must be an integer from 1 to 5"),
+        (section_item("Unattributed view", 3, category="analyst"), "attribution"),
+        (section_item("Uncited", 3, source_ids=[]), "source_ids"),
+    ],
+)
+async def test_invalid_items_get_one_retry_then_degrade(bad: dict, problem: str) -> None:
+    key = {"macro": "macro", "analyst": "commentary"}.get(bad["category"], "company")
+    invalid = analyst_output("AAPL", **{key: [bad]})
+    storage = InMemoryStorage()
+    storage.upsert_raw_ticker_data(RUN_DATE, _newsy())
+    llm = FakeLLM(_handler([invalid, invalid]))
+    settings = make_settings(commentary_section_enabled=True)  # so the commentary rule is checked
+
+    d = (await analyze(storage, llm, settings, RUN_DATE, ["AAPL"]))["AAPL"]
+
+    assert llm.tags() == ["analyst:AAPL:research", "analyst:AAPL:structure", "analyst:AAPL:structure-retry"]
+    assert problem in llm.calls[2][1].user  # the retry lists the problems
+    assert storage.get_ticker_digests(RUN_DATE)["AAPL"].model == LIMITED_ERROR
+    assert d.headline.startswith(LIMITED_COVERAGE_PREFIX)
+
+
+async def test_retry_that_fixes_the_output_is_accepted() -> None:
+    bad = analyst_output("AAPL", macro=[section_item("Fed holds rates", 2, category="macro")])
+    storage = InMemoryStorage()
+    storage.upsert_raw_ticker_data(RUN_DATE, _newsy())
+    llm = FakeLLM(_handler([bad, analyst_output("AAPL", importance=4)]))
+
+    d = (await analyze(storage, llm, make_settings(), RUN_DATE, ["AAPL"]))["AAPL"]
+
+    assert storage.get_ticker_digests(RUN_DATE)["AAPL"].model == "claude-opus-5"
+    assert d.materiality == 4
+
+
+async def test_degraded_digest_items_go_in_company_unrated() -> None:
+    storage = InMemoryStorage()
+    storage.upsert_raw_ticker_data(RUN_DATE, _newsy().model_copy(update={"fundamentals": FIGURES}))
+    llm = FakeLLM(lambda req, tag: LLMError("refused"))
+
+    d = (await analyze(storage, llm, make_settings(), RUN_DATE, ["AAPL"]))["AAPL"]
+
+    assert [i.headline for i in d.sections.company] == ["Filed Form 8-K", "Apple shares rise"]
+    assert all(i.importance is None for i in d.sections.company)  # PRD D21: "Importance: not rated"
+    assert d.sections.sector == d.sections.macro == d.sections.commentary == []
+    assert d.fundamentals == FIGURES
+
+
+def test_prompt_carries_the_rubric_word_for_word() -> None:
+    for line in IMPORTANCE_RUBRIC.splitlines():
+        assert line in ticker_analyst.RESEARCH_SYSTEM
+        assert line in ticker_analyst.STRUCTURE_SYSTEM
+    assert "never predict the effect on" in ticker_analyst.RESEARCH_SYSTEM
+    assert "Attribute, never endorse" in ticker_analyst.RESEARCH_SYSTEM
+    assert "never a likely price direction" in ticker_analyst.RESEARCH_SYSTEM
+
+
+@pytest.mark.parametrize(
+    ("raw", "sector_codes", "expected"),
+    [
+        (_with(commentary=[CommentaryItem(headline="Firm upgrades MSFT", source="Firm")]), (), True),
+        (_with(industry=SEMIS), ("3674",), True),  # a shared sector item for its industry wakes it
+        (_with(industry=SEMIS), ("7372",), False),  # another industry's item doesn't
+        (_with(industry=None), ("3674",), False),
+        (_with(errors=["industry: HTTP 500", "fundamentals: timeout", "commentary: HTTP 403"]), (), False),
+    ],
+)
+def test_v05_quiet_rule(raw: RawTickerData, sector_codes: tuple, expected: bool) -> None:
+    """FR14 (v0.5): commentary (flag on) or a shared sector item wakes a ticker; macro items alone never do (D19)."""
+    assert needs_llm(raw, RUN_DATE, sector_codes=sector_codes, commentary_enabled=True) is expected
+
+
+def test_commentary_wakes_a_ticker_only_while_the_flag_is_on() -> None:
+    """Founder decision 2026-10-01: no commentary tokens while COMMENTARY_SECTION_ENABLED is false."""
+    raw = _with(commentary=[CommentaryItem(headline="Firm upgrades MSFT", source="Firm")])
+    assert needs_llm(raw, RUN_DATE, commentary_enabled=False) is False
+    assert needs_llm(raw, RUN_DATE, commentary_enabled=True) is True
+
+
+async def test_flag_off_drops_commentary_and_tells_the_model() -> None:
+    storage = InMemoryStorage()
+    raw = _newsy().model_copy(
+        update={"commentary": [CommentaryItem(headline="Firm upgrades AAPL", source="Firm")]}
+    )
+    storage.upsert_raw_ticker_data(RUN_DATE, raw)
+    llm = FakeLLM(_handler([_four_section_output()]))
+
+    d = (await analyze(storage, llm, make_settings(), RUN_DATE, ["AAPL"], shared=_shared()))["AAPL"]
+
+    research, structure = llm.calls[0][1].user, llm.calls[1][1].user
+    assert "Market commentary is switched off" in research and "Firm upgrades AAPL" not in research
+    assert "return an empty `commentary` list" in structure and "Firm upgrades AAPL" not in structure
+    assert d.sections.commentary == [] and d.materiality == 3  # the 4/5 commentary item never counts
+
+
+async def test_macro_items_alone_never_wake_a_quiet_ticker_and_v05_errors_stay_quiet() -> None:
+    storage = InMemoryStorage()
+    storage.upsert_raw_ticker_data(
+        RUN_DATE, _quiet().model_copy(update={"industry": SEMIS, "errors": ["commentary: HTTP 403"]})
+    )
+    llm = FakeLLM(lambda req, tag: (_ for _ in ()).throw(AssertionError("LLM must not be called")))
+    shared = SharedContext(macro_items=_shared().macro_items)  # macro only, no sector items
+
+    await analyze(storage, llm, make_settings(), RUN_DATE, ["MSFT"], shared=shared)
+
+    assert storage.get_ticker_digests(RUN_DATE)["MSFT"].model is None  # quiet, not QUIET-001 degraded
+
+
+async def test_shared_context_is_loaded_from_storage() -> None:
+    storage = InMemoryStorage()
+    storage.upsert_market_digest(
+        RUN_DATE,
+        MarketDigest(
+            headline="h", summary="s", indices=[], calendar=[], themes=[],
+            sources=[Source(id=0, title="Fed", url=MACRO_URL, publisher="AP")],
+            macro_items=[SharedItem(headline="Fed holds rates", summary="s", category="macro", source_ids=[0])],
+        ),
+        model="claude-opus-5",
+    )  # fmt: skip
+    storage.upsert_sector_digest(
+        RUN_DATE,
+        SectorDigest(
+            sic_code="3674",
+            items=[
+                SharedItem(
+                    headline="Chip supply eases", summary="s", category="sector", source_ids=[0], importance=3
+                )
+            ],
+            sources=[Source(id=0, title="Chips", url=SECTOR_URL, publisher="Reuters")],
+        ),
+        model="claude-opus-5",
+    )
+    shared = ticker_analyst.load_shared_context(storage, RUN_DATE, make_settings())
+    assert shared.macro_items[0]["source_urls"] == [MACRO_URL]
+    assert shared.sector_codes == {"3674"}
+    assert shared.urls() == {MACRO_URL, SECTOR_URL}
 
 
 async def test_llm_failure_writes_limited_coverage_digest() -> None:

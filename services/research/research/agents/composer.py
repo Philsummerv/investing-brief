@@ -378,7 +378,8 @@ def compose_request(ctx: ComposeContext, settings: Settings) -> LLMRequest:
             "on_watchlist_only": c.is_watchlist,
             "materiality": c.materiality,
             "limited_coverage": c.limited,
-            "digest": c.digest.model_dump(mode="json"),
+            # Market commentary stays out until the per-user gate (FR44, Story 4.11) is in the composer.
+            "digest": c.digest.model_dump(mode="json", exclude={"sections": {"commentary"}}),
         }
         if goal_aware:
             entry["portfolio_weight_pct"] = c.weight_pct

@@ -18,7 +18,15 @@ from typing import Any
 import pytest
 
 from research.db import InMemoryStorage, PostgresStorage
-from research.models import BriefRecord, DeliveryRecord, Quote, RawTickerData
+from research.models import (
+    BriefRecord,
+    DeliveryRecord,
+    Quote,
+    RawTickerData,
+    SectorDigest,
+    SharedItem,
+    Source,
+)
 from research.ops.budget import BudgetGate
 from research.ops.usage import UsageRow, cost_usd
 from tests.helpers import digest, make_settings, market_digest
@@ -168,6 +176,7 @@ def env() -> Iterator[dict[str, Any]]:
     finally:
         pg.close()
         for table, column in (("raw_ticker_data", "date"), ("ticker_digests", "date"), ("market_digests", "date"),
+                              ("sector_digests", "date"),
                               ("pipeline_runs", "run_date"), ("llm_usage", "usage_date"),
                               ("ops_alerts", "alert_date")):  # fmt: skip
             _sql(conn, f"delete from public.{table} where {column} in (%s, %s)", (DAY, DAY2))
@@ -270,6 +279,40 @@ def test_ticker_and_market_digests_upsert_and_get(env) -> None:
     assert got is not None and want is not None
     assert (got.digest.model_dump(), got.model) == (want.digest.model_dump(), want.model)
     assert pg.get_market_digest(DAY2 + timedelta(days=30)) is None
+
+
+def test_sector_digests_upsert_and_get(env) -> None:
+    """Story 3.9: shared sector items per SIC industry and day (migration 20261001010000_four_sections.sql)."""
+    pg, mem = both(env)
+    first = SectorDigest(sic_code="3674", sic_description="Semiconductors")
+    second = SectorDigest(
+        sic_code="3674",
+        sic_description="Semiconductors",
+        items=[SharedItem(headline="Chip supply eases", summary="s", category="sector", source_ids=[0])],
+        sources=[Source(id=0, title="t", url="https://www.reuters.com/x", publisher="Reuters")],
+    )
+    for store in (pg, mem):
+        store.upsert_sector_digest(DAY, first, model="fallback")
+        store.upsert_sector_digest(DAY, second, model="claude-opus-5")
+
+    def dump(d: dict) -> dict:
+        return {k: (v.digest.model_dump(), v.model) for k, v in d.items()}
+
+    assert dump(pg.get_sector_digests(DAY)) == dump(mem.get_sector_digests(DAY))
+    assert pg.get_sector_digests(DAY)["3674"].digest.items[0].headline == "Chip supply eases"
+    assert pg.get_sector_digests(DAY2 + timedelta(days=30)) == {}
+
+
+def test_llm_usage_accepts_the_sector_stage(env) -> None:
+    day = DAY + timedelta(days=3)  # its own date: other tests assert exact totals for DAY and DAY2
+    try:
+        env["pg"].insert_llm_usage(
+            UsageRow(usage_date=day, stage="sector", model="claude-sonnet-5", cost_usd=Decimal("0.01"))
+        )
+        sql = "select count(*) from public.llm_usage where usage_date = %s and stage = 'sector'"
+        assert _sql(env["conn"], sql, (day,))[0][0] == 1
+    finally:
+        _sql(env["conn"], "delete from public.llm_usage where usage_date = %s", (day,))
 
 
 def _brief_view(r: BriefRecord | None) -> dict[str, Any] | None:

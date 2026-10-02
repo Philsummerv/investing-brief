@@ -19,6 +19,7 @@ from research.models import (
     MarketDigest,
     Profile,
     RawTickerData,
+    SectorDigest,
     Security,
     TickerDigest,
     WatchlistEntry,
@@ -63,6 +64,12 @@ class StoredMarketDigest:
     model: str | None = None
 
 
+@dataclass
+class StoredSectorDigest:
+    digest: SectorDigest
+    model: str | None = None
+
+
 class Storage(Protocol):
     def list_profiles(
         self, user_ids: Sequence[str] | None = None, *, onboarded_only: bool = True
@@ -89,6 +96,8 @@ class Storage(Protocol):
     ) -> dict[str, StoredDigest]: ...
     def upsert_market_digest(self, d: date, digest: MarketDigest, *, model: str | None) -> None: ...
     def get_market_digest(self, d: date) -> StoredMarketDigest | None: ...
+    def upsert_sector_digest(self, d: date, digest: SectorDigest, *, model: str | None) -> None: ...
+    def get_sector_digests(self, d: date) -> dict[str, StoredSectorDigest]: ...
 
     def upsert_brief(self, user_id: str, d: date, *, title: str, items: dict[str, Any]) -> BriefRecord: ...
     def get_brief(self, user_id: str, d: date) -> BriefRecord | None: ...
@@ -179,6 +188,7 @@ class InMemoryStorage:
         self.raw: dict[tuple[str, date], RawTickerData] = {}
         self.digests: dict[tuple[str, date], StoredDigest] = {}
         self.market: dict[date, StoredMarketDigest] = {}
+        self.sectors: dict[tuple[str, date], StoredSectorDigest] = {}
         self.briefs: dict[str, BriefRecord] = {}
         self.deliveries: list[DeliveryRecord] = []
         self._locks: set[str] = set()
@@ -237,6 +247,7 @@ class InMemoryStorage:
         market = src.get_market_digest(d)
         if market:
             s.market[d] = market
+        s.sectors = {(sic, d): sd for sic, sd in src.get_sector_digests(d).items()}
         return s
 
     def list_profiles(
@@ -281,6 +292,12 @@ class InMemoryStorage:
 
     def get_market_digest(self, d: date) -> StoredMarketDigest | None:
         return self.market.get(d)
+
+    def upsert_sector_digest(self, d: date, digest: SectorDigest, *, model: str | None) -> None:
+        self.sectors[(digest.sic_code, d)] = StoredSectorDigest(digest, model)
+
+    def get_sector_digests(self, d: date) -> dict[str, StoredSectorDigest]:
+        return {sic: sd for (sic, sd_date), sd in self.sectors.items() if sd_date == d}
 
     def upsert_brief(self, user_id: str, d: date, *, title: str, items: dict[str, Any]) -> BriefRecord:
         existing = self.get_brief(user_id, d)
@@ -545,6 +562,21 @@ class PostgresStorage:
         if not rows:
             return None
         return StoredMarketDigest(MarketDigest.model_validate(rows[0]["digest"]), rows[0]["model"])
+
+    def upsert_sector_digest(self, d: date, digest: SectorDigest, *, model: str | None) -> None:
+        self._exec(
+            "insert into public.sector_digests (date, sic_code, digest, model) values (%s, %s, %s, %s) "
+            "on conflict (date, sic_code) do update set digest = excluded.digest, model = excluded.model, "
+            "created_at = now()",
+            [d, digest.sic_code, self._jsonb(digest.model_dump(mode="json")), model],
+        )
+
+    def get_sector_digests(self, d: date) -> dict[str, StoredSectorDigest]:
+        rows = self._all("select sic_code, digest, model from public.sector_digests where date = %s", [d])
+        return {
+            r["sic_code"]: StoredSectorDigest(SectorDigest.model_validate(r["digest"]), r["model"])
+            for r in rows
+        }
 
     def upsert_brief(self, user_id: str, d: date, *, title: str, items: dict[str, Any]) -> BriefRecord:
         rows = self._all(

@@ -30,7 +30,7 @@ async def test_pipeline_disabled_writes_skipped_rows_and_exits_zero() -> None:
     code = await run_pipeline(args(), make_settings(pipeline_enabled=False), storage, FakeLLM(boom))
     assert code == 0
     runs = storage.list_pipeline_runs(RUN_DATE)
-    assert [r.stage for r in runs] == ["collect", "analyze", "macro", "compose", "review", "deliver"]
+    assert [r.stage for r in runs] == ["collect", "macro", "analyze", "compose", "review", "deliver"]
     assert {r.status for r in runs} == {"skipped"}
     assert runs[0].error == "PIPELINE_ENABLED=false"
 
@@ -43,7 +43,7 @@ async def test_market_closed_skips_research_stages(caplog: pytest.LogCaptureFixt
     assert "market closed" in caplog.text
     runs = storage.list_pipeline_runs(date.fromisoformat(SATURDAY))
     assert [(r.stage, r.status, r.error) for r in runs] == [
-        (stage, "skipped", "market closed") for stage in ("collect", "analyze", "macro", "compose", "review")
+        (stage, "skipped", "market closed") for stage in ("collect", "macro", "analyze", "compose", "review")
     ]
 
 
@@ -168,7 +168,14 @@ def test_deadline_settings_and_env_names(monkeypatch: pytest.MonkeyPatch) -> Non
     assert overridden.pipeline_enabled is False and overridden.batch_fallback_margin_minutes == 5
 
     deadlines = stage_deadlines(defaults, RUN_DATE)
-    assert deadlines["macro"] == deadlines["analyze"] == datetime(2026, 9, 16, 5, 45, tzinfo=ET)
+    assert deadlines["analyze"] == datetime(2026, 9, 16, 5, 45, tzinfo=ET)
+    # QA S1: soft deadlines inside the analyze window, so analysts keep ~30 minutes.
+    assert deadlines["macro"] == datetime(2026, 9, 16, 5, 5, tzinfo=ET)
+    assert deadlines["sector"] == datetime(2026, 9, 16, 5, 15, tzinfo=ET)
+    monkeypatch.setenv("DEADLINE_MACRO_ET", "05:00")
+    monkeypatch.setenv("DEADLINE_SECTOR_ET", "05:10")
+    soft = stage_deadlines(Settings(_env_file=None), RUN_DATE)
+    assert (soft["macro"].time(), soft["sector"].time()) == (time(5, 0), time(5, 10))
     assert deadlines["collect"].astimezone(UTC) == datetime(2026, 9, 16, 8, 45, tzinfo=UTC)
 
 

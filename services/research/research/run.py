@@ -19,6 +19,7 @@ from research.agents.composer import build_context, compose
 from research.agents.digest_utils import is_degraded, is_limited, is_unavailable
 from research.agents.macro import run_macro
 from research.agents.reviewer import review
+from research.agents.sector import run_sector
 from research.agents.ticker_analyst import analyze
 from research.calendar_utils import is_trading_day, market_today, stage_deadline
 from research.collect.collector import collect, unique_symbols
@@ -34,7 +35,8 @@ from research.pipeline_runs import StageRun, record_skipped, utc_now
 
 log = logging.getLogger("research.run")
 
-STAGES = ("collect", "analyze", "macro", "compose", "review", "deliver")
+# PRD v0.5: macro runs before analyze, so the ticker analysts can attach its shared macro items (FR16).
+STAGES = ("collect", "macro", "analyze", "compose", "review", "deliver")
 
 
 def parse_stages(value: str) -> tuple[str, ...]:
@@ -179,11 +181,13 @@ def write_dry_run_outputs(
 
 
 def stage_deadlines(settings: Settings, run_date: date) -> dict[str, datetime]:
-    """docs/CONTRACTS.md#pipeline-schedule. Macro shares the analyze deadline; deliver has none."""
+    """docs/CONTRACTS.md#pipeline-schedule. Macro and the shared sector step have soft deadlines inside the analyze
+    window, so the ticker analysts keep most of it; deliver has none."""
     return {
         "collect": stage_deadline(run_date, settings.deadline_collect_et),
+        "macro": stage_deadline(run_date, settings.deadline_macro_et),
+        "sector": stage_deadline(run_date, settings.deadline_sector_et),
         "analyze": stage_deadline(run_date, settings.deadline_analyze_et),
-        "macro": stage_deadline(run_date, settings.deadline_analyze_et),
         "compose": stage_deadline(run_date, settings.deadline_compose_et),
         "review": stage_deadline(run_date, settings.deadline_review_et),
     }
@@ -272,28 +276,36 @@ async def run_pipeline(
                 missed = sum(1 for r in results.values() if "collect: deadline" in r.errors)
                 run.counts = {"symbols": len(symbols), "collected": len(results) - missed, "failed": missed}
                 run.partial, run.deadline_missed = missed > 0, missed > 0
-        if "analyze" in research_stages:
-            with StageRun(
-                storage, run_date, "analyze", deadline=deadlines.get("analyze"), clock=clock
-            ) as run:
-                await analyze(
-                    storage, llm, settings, run_date, symbols, force=args.force,
-                    deadline=deadlines.get("analyze"), clock=clock,
-                    budget=BudgetGate(storage, settings, http=http, clock=clock),
-                    holdings=storage.list_holdings([p.user_id for p in profiles]) if profiles else [],
-                )  # fmt: skip
-                run.counts, run.deadline_missed = _analyze_counts(storage, run_date, symbols)
-                run.partial = run.counts["degraded"] > 0 or run.counts["failed"] > 0
         if "macro" in research_stages:
             with StageRun(storage, run_date, "macro", deadline=deadlines.get("macro"), clock=clock) as run:
                 await run_macro(
                     storage, llm, settings, run_date, force=args.force, http=http, market=market,
-                    deadline=deadlines.get("macro"), clock=clock,
+                    deadline=deadlines.get("macro"), clock=clock, dispatch_margin_minutes=0,
                 )  # fmt: skip
                 stored = storage.get_market_digest(run_date)
                 degraded = stored is None or stored.model == "fallback"
                 run.counts = {"degraded": 1} if degraded else {"analyzed": 1}
                 run.partial = degraded
+        if "analyze" in research_stages:
+            with StageRun(
+                storage, run_date, "analyze", deadline=deadlines.get("analyze"), clock=clock
+            ) as run:
+                # Shared sector items, once per SIC industry (Story 3.9), before the analysts that attach them.
+                budget = BudgetGate(storage, settings, http=http, clock=clock)
+                await run_sector(
+                    storage, llm, settings, run_date,
+                    storage.get_raw_ticker_data(run_date, symbols).values(),
+                    force=args.force, budget=budget, deadline=deadlines.get("sector"), clock=clock,
+                    dispatch_margin_minutes=0,
+                )  # fmt: skip
+                await analyze(
+                    storage, llm, settings, run_date, symbols, force=args.force,
+                    deadline=deadlines.get("analyze"), clock=clock,
+                    budget=budget,
+                    holdings=storage.list_holdings([p.user_id for p in profiles]) if profiles else [],
+                )  # fmt: skip
+                run.counts, run.deadline_missed = _analyze_counts(storage, run_date, symbols)
+                run.partial = run.counts["degraded"] > 0 or run.counts["failed"] > 0
         if "compose" in research_stages:
             with StageRun(
                 storage, run_date, "compose", deadline=deadlines.get("compose"), clock=clock

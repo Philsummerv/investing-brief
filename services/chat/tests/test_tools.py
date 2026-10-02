@@ -43,6 +43,19 @@ def test_digest_allowed_for_holding_and_watchlist(storage):
     assert not is_error and json.loads(content)["available"] is False
 
 
+def test_digest_hides_commentary_unless_the_flag_is_on(storage):
+    """FR44 (founder 2026-10-01): the four sections come back; commentary is an empty list while the flag is off."""
+    sections = {"company": [{"headline": "C"}], "sector": [], "macro": [], "commentary": [{"headline": "View"}]}
+    storage.digests[("AAPL", TODAY)] = {"symbol": "AAPL", "headline": "New", "sections": sections}
+
+    hidden = json.loads(execute_tool(ctx(storage), "get_ticker_digest", {"symbol": "AAPL"})[0])["digest"]
+    assert hidden["sections"]["commentary"] == [] and "View" not in json.dumps(hidden)
+    assert list(hidden["sections"]) == ["company", "sector", "macro", "commentary"]
+
+    shown = json.loads(execute_tool(ctx(storage, commentary_visible=True), "get_ticker_digest", {"symbol": "AAPL"})[0])
+    assert shown["digest"]["sections"]["commentary"] == [{"headline": "View"}]
+
+
 def test_digest_rejects_bad_input(storage):
     assert execute_tool(ctx(storage), "get_ticker_digest", {"symbol": "DROP TABLE"})[1]
     assert execute_tool(ctx(storage), "get_ticker_digest", {"symbol": "AAPL", "date": "yesterday"})[1]

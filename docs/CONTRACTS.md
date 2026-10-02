@@ -157,9 +157,38 @@ measures are not collected (options are out of the MVP, PRD E7 item 15).
   "indices": [ { "name": "S&P 500 futures", "change_pct": 0 } ],
   "calendar": [ { "time": "08:30 ET", "event": "CPI (Aug)" } ],
   "themes": [ { "title": "", "detail": "", "source_ids": [0] } ],
-  "sources": [ { "id": 0, "title": "", "url": "", "publisher": "" } ]
+  "sources": [ { "id": 0, "title": "", "url": "", "publisher": "" } ],
+  // PRD v0.5 (FR16, Story 3.5 AC4). Optional; [] in the fallback digest and in rows written before v0.5.
+  "macro_items": [ SharedItem ]    // shared economy / Fed / policy items, category "macro" or "policy"
+}
+
+// SharedItem (macro_items here, and items in #sector-digest)
+{
+  "headline": "", "summary": "",          // neutral, factual, summarized
+  "category": "macro|policy|sector",
+  "published_at": "ISO8601" | null,
+  "source_ids": [0],                       // >= 1; ids in the same digest's `sources`
+  "importance": 1-5 | null                 // sector items: significance to the industry (FR43 rubric); null on macro items
 }
 ```
+
+Shared items are inputs for the ticker analysts, never shown directly: an analyst attaches one to a holding only
+with a stated link, and rates it for that company (#four-sections).
+
+## Sector digest (`sector_digests.digest`) {#sector-digest}
+
+PRD FR16, Story 3.9. One row per `(date, sic_code)` (SEC SIC code, never GICS), written by the shared sector
+step inside the analyze job, before the ticker analysts. Service role only. `model` is the answering model, or
+`fallback` when the call failed or hit `DEADLINE_SECTOR_ET` (an empty digest that a rerun retries). LLM usage is
+recorded with `stage = 'sector'` and counts against the daily budget; past 100% the step is skipped.
+
+```jsonc
+{ "sic_code": "3674", "sic_description": "Semiconductors & Related Devices", "items": [ SharedItem ], "sources": [ Source ] }
+```
+
+Wake rule (founder decision 2026-10-02): an item rated `importance >= SECTOR_WAKE_MIN_IMPORTANCE` (default 3)
+wakes every quiet ticker in that industry. Lower-rated items still reach tickers that are analyzed for another
+reason.
 
 ## Brief (`briefs.items`) {#brief}
 
@@ -379,7 +408,8 @@ consult a licensed professional.
   with `materiality: 0` when **all** of these hold: no news items, no filings, no dividend or earnings
   event (`dividends[].ex_date`, `earnings.date`) within the next 7 calendar days, and |change_pct| < 1.0
   (or no quote). *(PRD v0.5, F9)* It also needs no `commentary` items and no shared sector item for the
-  ticker's SIC industry that day; shared macro items alone never wake a quiet ticker (PRD D19). The quiet
+  ticker's SIC industry that day rated `importance >= SECTOR_WAKE_MIN_IMPORTANCE` (default 3, #sector-digest); shared
+  macro items alone never wake a quiet ticker (PRD D19). The quiet
   template has four empty `sections` (rendered "Nothing new") and may carry `fundamentals` from raw data. Splits are not collected in the MVP, so they are not part of the rule (C10); adding them
   later means adding `splits[]` to raw ticker data first. Securities with `type = 'mutual_fund'` always
   take the shortcut (PRD D9).
@@ -437,7 +467,9 @@ with "market closed"; `weekend_recap` is ignored in the MVP, D6). Deadlines are 
 | Stage | Cloud Scheduler trigger | Cloud Run Job | Hard deadline | What happens at the deadline |
 |---|---|---|---|---|
 | collect | 04:30 Mon–Fri | `research-collect` | 04:45 | Stop. Symbols not collected get a row whose `errors` contains `"collect: deadline"`. |
-| analyze + macro | 04:45 Mon–Fri | `research-analyze` | 05:45 | No new analyst calls after deadline − 10 min; in-flight calls are cancelled at the deadline. Unfinished tickers get a [degraded digest](#degraded-digests) (cause `deadline`); macro falls back to indices + calendar. |
+| macro (runs first) | 04:45 Mon–Fri | `research-analyze` | soft 05:05 (`DEADLINE_MACRO_ET`) | No new call after 05:05; an in-flight call is cancelled at 05:05 and the index-quote fallback digest is written (no `macro_items`). |
+| sector step (inside analyze, before the analysts) | after macro | `research-analyze` | soft 05:15 (`DEADLINE_SECTOR_ET`) | No new industry call after 05:15; in-flight calls are cancelled and get an empty `fallback` [sector digest](#sector-digest). Analysts then use only what they find. |
+| analyze | after the sector step | `research-analyze` | 05:45 | No new analyst calls after deadline − 10 min; in-flight calls are cancelled at the deadline. Unfinished tickers get a [degraded digest](#degraded-digests) (cause `deadline`). |
 | compose | 05:45 Mon–Fri | `research-compose` (runs compose, then review) | 06:15 | Batch cancelled at deadline − 10 min; the rest run synchronously. Users still without a brief at 06:15 get none today (archive shows unavailable) and the founder is alerted. |
 | review | immediately after compose | same job | 06:50 | Batch cancelled at deadline − 10 min; the rest run synchronously. Briefs not reviewed by 06:50 stay `pending`, are never sent, and trigger an alert. |
 | deliver | every 15 min, every day | `research-deliver` | none | Sends due briefs. Also runs the watchdog: alerts on missing or late stages and on briefs still undelivered 10 min after their time. |
@@ -688,3 +720,4 @@ See `.env.example` at the repo root.
 | 2026-09-16 | QA fixes: new §brief-visibility (RLS limits `briefs` reads to viewable rows; `brief_day_states()` returns day metadata without content). SMS-001: no-account STOP/START consents (`user_id` and `user_hash` null, `channel_address` required), prior opt-outs follow the number (`sms_number_opted_out`), and deliverer skip rules updated. | Architect |
 | 2026-09-29 | Aligned with the code in 338159c / 16a6eb3 / 95690ac. SMS-002: keyword normalization (NFKC, curly quotes, emoji dropped, "opt-out"), opt-out word + filler rule ("please stop", "STOP ALL"), extended plain-language list, bare-YES rule, SMS-003 no-confirm-on-failure. C14: `consents_subject_check` quoted; web `sms` consents always have a user. Quiet-ticker rule: news/filings/collect failures give a coverage-unavailable digest (QUIET-001; funds exempt); quiet digests have `model` null. Deliverer SMS skip order and reasons, including `sms: number opted out` (checked only when SMS would otherwise send). | Architect (Winston) |
 | 2026-09-30 | PRD v0.5 (founder decisions F8, F9). F8: new §brief-email (no-reply `EMAIL_FROM`, no Reply-To, teaser body, "mailbox isn't monitored" footer line); "Inbound email" superseded (no inbound endpoint, no email chat, no unsubscribe-by-reply; `EMAIL_REPLY_TO`, `INBOUND_EMAIL_WEBHOOK_SECRET`, `EMAIL_REPLY_UNKNOWN_SENDERS` removed); "Chat reply, email" disclaimer row removed; `/r/` kind `chat`. F9: new §four-sections (fixed order, "Nothing new", importance rubric 1–5, macro link rule, commentary attribution and gate); §raw-ticker-data adds `industry` (SEC SIC), `fundamentals`, `commentary`; §ticker-digest adds `sections` of `SectionItem` (`headline`, `summary`, `why_it_matters`, `importance`, `category`, `link_to_company`, `attribution`, `published_at`, `source_ids`), `industry`, `fundamentals`, `materiality` = max importance, `developments` deprecated (code-derived); §brief adds `email_teaser` and `holdings[]` with per-holding `sections` (`source_urls` per item), `items` and `quiet_holdings` deprecated (code-derived); quiet rule and degraded digests updated; `COMMENTARY_SECTION_ENABLED` in §beta-access; proposed usage stage `sector`. For Architect review. | PM (John) / PO (Sarah) |
+| 2026-10-02 | QA fixes for Stories 3.9/3.10: §pipeline-schedule (macro runs first with soft deadline 05:05, sector step inside analyze with soft deadline 05:15, both settings); §market-digest documents `macro_items` and `SharedItem`; new §sector-digest (`sector_digests` table, `importance` on sector items, founder decision 2026-10-02: only items rated >= `SECTOR_WAKE_MIN_IMPORTANCE`, default 3, wake quiet tickers); quiet rule updated. | Dev (James) |

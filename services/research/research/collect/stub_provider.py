@@ -1,7 +1,8 @@
 """Deterministic MarketDataProvider with no network (MARKET_DATA_PROVIDER=stub).
 
 Used by the CI integration job and local dry runs. Story 6.3 may extend it with a fixture directory.
-AAPL gets a 2.3% move and one news story (so the analyst runs); every other symbol is flat and quiet.
+AAPL gets a 2.3% move and one news story (so the analyst runs); every other symbol is flat and quiet, except
+that `RATED` (a dedicated symbol, unused by the CI loop) has one analyst rating change. Every symbol gets key figures.
 """
 
 from __future__ import annotations
@@ -9,9 +10,10 @@ from __future__ import annotations
 from datetime import date, datetime, time
 
 from research.calendar_utils import MARKET_TZ
-from research.models import Dividend, Earnings, NewsItem, Quote
+from research.models import CommentaryItem, Dividend, Earnings, Fundamentals, NewsItem, Quote
 
 NEWSWORTHY = frozenset({"AAPL"})
+RATED = frozenset({"RATED"})
 
 
 def _price(symbol: str) -> float:
@@ -48,3 +50,30 @@ class StubMarketDataProvider:
 
     async def dividends(self, symbol: str, start: date, end: date) -> list[Dividend]:
         return []
+
+    async def fundamentals(self, symbol: str, as_of: date) -> Fundamentals | None:
+        price = _price(symbol)
+        return Fundamentals(
+            pe_ratio=round(price / 10, 1),
+            eps_ttm=10.0,
+            revenue_ttm=price * 1_000_000_000,
+            market_cap=price * 10_000_000_000,
+            as_of=as_of.isoformat(),
+            source="stub",
+        )
+
+    async def commentary(
+        self, symbol: str, start: date, end: date, *, limit: int = 5
+    ) -> list[CommentaryItem]:
+        if symbol not in RATED:
+            return []
+        published = datetime.combine(end, time(6, 0), tzinfo=MARKET_TZ)
+        return [
+            CommentaryItem(
+                kind="analyst_rating",
+                headline=f"Example Securities upgraded {symbol}: Buy",
+                summary=f"Example Securities upgraded {symbol} with a rating of Buy (previously Hold).",
+                source="Example Securities",
+                published_at=published.isoformat(),
+            )
+        ][:limit]

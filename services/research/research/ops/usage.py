@@ -24,7 +24,7 @@ log = logging.getLogger(__name__)
 
 PRICES = MODEL_PRICES  # the table itself stays in config; this is a convenience alias
 
-Stage = Literal["analyze", "macro", "compose", "review", "rewrite", "chat", "eval", "other"]
+Stage = Literal["analyze", "macro", "sector", "compose", "review", "rewrite", "chat", "eval", "other"]
 # Matches the llm_usage.outcome check constraint (20260916010000_beta_ops.sql).
 Outcome = Literal["ok", "refused", "truncated", "error"]
 
@@ -37,6 +37,7 @@ _STAGE_BY_TAG: dict[str, Stage] = {
     "analyst": "analyze",
     "analyze": "analyze",
     "macro": "macro",
+    "sector": "sector",
     "compose": "compose",
     "review": "review",
     "re-review": "review",

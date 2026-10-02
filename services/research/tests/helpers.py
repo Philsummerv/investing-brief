@@ -98,6 +98,42 @@ class FakeLLM:
         return [t for t, _ in self.calls]
 
 
+def section_item(headline: str = "Buyback", importance: int | None = 3, **overrides: Any) -> dict[str, Any]:
+    """A SectionItem as JSON (docs/CONTRACTS.md#ticker-digest)."""
+    item: dict[str, Any] = {
+        "headline": headline,
+        "summary": "Board authorized more.",
+        "why_it_matters": "Capital return.",
+        "importance": importance,
+        "category": "news",
+        "link_to_company": "",
+        "attribution": "",
+        "published_at": None,
+        "source_ids": [0],
+    }
+    item.update(overrides)
+    return item
+
+
+def analyst_output(
+    symbol: str = "AAPL", *, url: str = REUTERS_URL, importance: int = 3, **sections: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """The analyst's structured output (`AnalystOutput`): one company item unless sections are given."""
+    return {
+        "headline": f"{symbol} news",
+        "price_context": "",
+        "sections": {
+            "company": [section_item(importance=importance)],
+            "sector": [],
+            "macro": [],
+            "commentary": [],
+        }
+        | sections,
+        "upcoming": [],
+        "sources": [{"id": 0, "title": f"{symbol} story", "url": url, "publisher": "Reuters"}],
+    }
+
+
 def digest(symbol: str, materiality: int, url: str = REUTERS_URL) -> TickerDigest:
     if materiality == 0:
         return TickerDigest(

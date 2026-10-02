@@ -191,6 +191,37 @@ class Dividend(_Lenient):
     amount: float
 
 
+class Industry(_Lenient):
+    """SEC SIC industry code from EDGAR submissions (free; never licensed GICS)."""
+
+    sic_code: str
+    sic_description: str = ""
+
+
+class Fundamentals(_Lenient):
+    """Key figures from the MarketDataProvider. Copied into digests by code, never written by the model."""
+
+    pe_ratio: float | None = None
+    eps_ttm: float | None = None
+    revenue_ttm: float | None = None
+    market_cap: float | None = None
+    currency: str = "USD"
+    as_of: str = ""
+    source: str = ""
+    url: str = ""
+
+
+class CommentaryItem(_Lenient):
+    """Provider-supplied third-party commentary, for example an analyst rating change."""
+
+    kind: Literal["analyst_rating", "commentary"] = "commentary"
+    headline: str
+    summary: str = ""
+    source: str = ""
+    url: str = ""
+    published_at: str = ""
+
+
 class RawTickerData(_Lenient):
     symbol: str
     name: str = ""
@@ -200,6 +231,10 @@ class RawTickerData(_Lenient):
     filings: list[Filing] = Field(default_factory=list)
     earnings: Earnings | None = None
     dividends: list[Dividend] = Field(default_factory=list)
+    # PRD v0.5 (F9, FR12). Optional, so rows collected before v0.5 still parse.
+    industry: Industry | None = None
+    fundamentals: Fundamentals | None = None
+    commentary: list[CommentaryItem] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
 
 
@@ -214,11 +249,16 @@ class Source(BaseModel):
     publisher: str
 
 
+DevelopmentCategory = Literal["earnings", "filing", "news", "analyst", "dividend", "macro", "other"]
+
+
 class Development(BaseModel):
+    """DEPRECATED (v0.5): derived by code from `TickerDigest.sections` for older readers."""
+
     title: str
     what_happened: str
     why_it_matters: str
-    category: Literal["earnings", "filing", "news", "analyst", "dividend", "macro", "other"]
+    category: DevelopmentCategory
     source_ids: list[int]
 
 
@@ -227,14 +267,66 @@ class UpcomingEvent(BaseModel):
     event: str
 
 
+SectionCategory = Literal[
+    "earnings", "filing", "news", "analyst", "dividend", "macro", "policy", "sector", "other"
+]
+SECTION_KEYS = ("company", "sector", "macro", "commentary")
+
+
+class SectionItem(BaseModel):
+    """docs/CONTRACTS.md#ticker-digest SectionItem. `importance` is LLM-assigned (1-5); null only in degraded
+    digests (PRD D21). The 1-5 range is checked in code (`validate_sections`), not in the JSON schema."""
+
+    headline: str
+    summary: str
+    why_it_matters: str = ""
+    importance: int | None = Field(description="Significance to the company: 1 routine ... 5 major")
+    category: SectionCategory
+    link_to_company: str = Field(
+        default="", description="Required in `macro`: why this relates to the company"
+    )
+    attribution: str = Field(default="", description="Required in `commentary`: the named source")
+    published_at: str | None = None
+    source_ids: list[int]
+
+
+class Sections(BaseModel):
+    """Always these four keys, always in this order (docs/CONTRACTS.md#four-sections)."""
+
+    company: list[SectionItem] = Field(default_factory=list)
+    sector: list[SectionItem] = Field(default_factory=list)
+    macro: list[SectionItem] = Field(default_factory=list)
+    commentary: list[SectionItem] = Field(default_factory=list)
+
+    def items(self) -> list[tuple[str, SectionItem]]:
+        return [(key, item) for key in SECTION_KEYS for item in getattr(self, key)]
+
+
+class AnalystOutput(BaseModel):
+    """What the ticker analyst's structure call may write. Code owns `materiality`, `developments`, `industry`,
+    and `fundamentals` (docs/CONTRACTS.md#four-sections)."""
+
+    headline: str
+    price_context: str
+    sections: Sections
+    upcoming: list[UpcomingEvent]
+    sources: list[Source]
+
+
 class TickerDigest(BaseModel):
     symbol: str
     headline: str
-    materiality: int = Field(description="0 nothing notable ... 5 thesis-level event")
+    materiality: int = Field(
+        description="v0.5: the highest item importance across the four sections, 0 if none"
+    )
     price_context: str
     developments: list[Development]
     upcoming: list[UpcomingEvent]
     sources: list[Source]
+    # PRD v0.5 (F9). Defaults keep pre-v0.5 rows valid.
+    sections: Sections = Field(default_factory=Sections)
+    industry: Industry | None = None
+    fundamentals: Fundamentals | None = None
 
     @field_validator("materiality", mode="before")
     @classmethod
@@ -258,6 +350,20 @@ class Theme(BaseModel):
     source_ids: list[int]
 
 
+class SharedItem(BaseModel):
+    """A cited macro/policy item (macro stage) or sector item (per SIC industry) that ticker analysts may attach to
+    a holding with a stated link (docs/CONTRACTS.md#four-sections "Shared items")."""
+
+    headline: str
+    summary: str
+    category: Literal["macro", "policy", "sector"]
+    published_at: str | None = None
+    source_ids: list[int]
+    # Sector items: significance to the industry, 1-5 (FR43 rubric). Decides whether the item wakes quiet tickers
+    # (SECTOR_WAKE_MIN_IMPORTANCE). Optional, so macro items and older rows stay valid.
+    importance: int | None = None
+
+
 class MarketDigest(BaseModel):
     headline: str
     summary: str
@@ -265,6 +371,17 @@ class MarketDigest(BaseModel):
     calendar: list[CalendarEntry]
     themes: list[Theme]
     sources: list[Source]
+    # PRD v0.5 (FR16, Story 3.5 AC4): shared macro and policy items for the ticker analysts.
+    macro_items: list[SharedItem] = Field(default_factory=list)
+
+
+class SectorDigest(BaseModel):
+    """Shared sector and industry items for one SIC industry and day (Story 3.9, `sector_digests`)."""
+
+    sic_code: str
+    sic_description: str = ""
+    items: list[SharedItem] = Field(default_factory=list)
+    sources: list[Source] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -325,6 +442,12 @@ PolicyRule = Literal[
     "missing_source",
     "unverified_source",
     "sms_too_long",
+    # PRD v0.5 (FR20, FR43): four-section checks.
+    "importance_framing",
+    "macro_prediction",
+    "commentary_endorsement",
+    "missing_attribution",
+    "missing_link",
     "other",
 ]
 

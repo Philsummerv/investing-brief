@@ -81,7 +81,7 @@ async def test_full_pipeline_with_seams_uses_no_network(respx_mock: respx.MockRo
     assert [(d.channel, d.status) for d in deliveries] == [("email", "sent")]
     assert deliveries[0].provider_id.startswith("fake-email-")
     runs = storage.list_pipeline_runs(RUN_DATE)
-    assert [r.stage for r in runs] == ["collect", "analyze", "macro", "compose", "review", "deliver"]
+    assert [r.stage for r in runs] == ["collect", "macro", "analyze", "compose", "review", "deliver"]
     assert {r.status for r in runs} == {"succeeded"}
     assert runs[-1].counts == {"sent": 1, "skipped": 0, "delivery_failed": 0}
 

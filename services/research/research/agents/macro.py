@@ -16,7 +16,7 @@ from research.collect.http import CollectorError, stage_deadline
 from research.collect.market_data import MarketDataProvider, build_provider
 from research.config import INDEX_PROXIES, Settings
 from research.db import Storage
-from research.models import CalendarEntry, IndexMove, MarketDigest, Source, Theme
+from research.models import CalendarEntry, IndexMove, MarketDigest, SharedItem, Source, Theme
 from research.policy import ADVICE_POLICY_FORMAT_ONLY
 
 log = logging.getLogger(__name__)
@@ -31,13 +31,18 @@ Build a short pre-market picture for that date:
 retail sales, jobless claims), and any Federal Reserve meetings, minutes, or scheduled speeches.
 - The two to four biggest overnight or pre-market stories that affect the broad market (not single \
 stocks unless they move the whole market).
+- Up to six macro and policy items since the previous session that companies may be affected by: economic \
+data, Federal Reserve decisions and statements, and federal or government policy (for example tariffs, \
+regulation, spending, or tax changes). Ticker analysts may later attach these to holdings with a stated \
+link, so describe each one factually and never say how any stock will react.
 
 Use web search, preferring official sources (federalreserve.gov, bls.gov, bea.gov) for the calendar \
 and established newswires for headlines. Stop once you have enough. Keep facts and interpretation \
 separate, never state a forecast as fact, and never recommend any action.
 
 Output plain-text notes with the exact source URL for each claim:
-HEADLINE, SUMMARY (2-4 sentences), INDICES (name and % change), CALENDAR (time ET and event), THEMES.
+HEADLINE, SUMMARY (2-4 sentences), INDICES (name and % change), CALENDAR (time ET and event), THEMES, \
+MACRO_ITEMS (each with its category, macro or policy).
 
 Content policy:
 {ADVICE_POLICY_FORMAT_ONLY}
@@ -54,6 +59,9 @@ Rules:
 in the provided quotes or cited notes.
 - `calendar`: today's scheduled events with `time` like "08:30 ET" (or "" if unknown).
 - `themes`: at most 4, each citing at least one source id.
+- `macro_items`: at most 6 economy, Fed, and government-policy items from the notes, each with a neutral \
+`headline`, a 1-2 sentence factual `summary`, `category` "macro" or "policy", `published_at` (ISO 8601 or \
+null), and at least one source id. Never predict how any stock will react. Empty list if there are none.
 - `sources`: every cited URL, numbered from 0. Only URLs that appear in the notes. Never invent a URL.
 - No recommendations, price targets, or predictions stated as fact.
 """
@@ -67,6 +75,7 @@ class MarketNarrative(BaseModel):
     calendar: list[CalendarEntry]
     themes: list[Theme]
     sources: list[Source]
+    macro_items: list[SharedItem] = []
 
 
 async def index_quotes(
@@ -112,7 +121,15 @@ def finalize_market_digest(digest: MarketDigest, known_urls: set[str], settings:
         for t in digest.themes
         if (ids := remap_ids(t.source_ids, remap))
     ]
-    return digest.model_copy(update={"sources": sources, "themes": themes})
+    # Shared macro/policy items for the ticker analysts (FR16): uncited ones are dropped; "sector" isn't allowed here.
+    macro_items = [
+        item.model_copy(
+            update={"source_ids": ids, "category": "policy" if item.category == "policy" else "macro"}
+        )
+        for item in digest.macro_items
+        if (ids := remap_ids(item.source_ids, remap))
+    ]
+    return digest.model_copy(update={"sources": sources, "themes": themes, "macro_items": macro_items})
 
 
 async def run_macro(
@@ -126,9 +143,11 @@ async def run_macro(
     market: MarketDataProvider | None = None,
     deadline: datetime | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    dispatch_margin_minutes: float | None = None,
 ) -> MarketDigest:
     """Same deadline rule as the analysts: no model call after deadline - margin, cancel at the deadline,
-    and fall back to the index-quote digest."""
+    and fall back to the index-quote digest. The pipeline passes macro's soft deadline (DEADLINE_MACRO_ET) with no
+    margin; the default margin is BATCH_FALLBACK_MARGIN_MINUTES."""
     existing = storage.get_market_digest(run_date)
     if existing and existing.model and existing.model != "fallback" and not force:
         return existing.digest
@@ -139,7 +158,12 @@ async def run_macro(
     finally:
         stage_deadline.reset(deadline_token)
     if deadline is not None:
-        cutoff = deadline - timedelta(minutes=settings.batch_fallback_margin_minutes)
+        margin = (
+            settings.batch_fallback_margin_minutes
+            if dispatch_margin_minutes is None
+            else dispatch_margin_minutes
+        )
+        cutoff = deadline - timedelta(minutes=margin)
         if clock() >= cutoff:
             log.warning("macro: past dispatch cutoff %s; using fallback digest", cutoff)
             digest = fallback_market_digest(indices)

@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     personalization_mode: Literal["format_only", "goal_aware"] = "format_only"
     # Email-first beta: when false, SMS webhooks only handle STOP/START/HELP and point other texts to the web.
     sms_enabled: bool = False
+    # PRD FR44 as changed by the founder (2026-10-01): while false, nobody (admins included) gets Market
+    # commentary; the section reads "This part of the brief is coming soon." (docs/CONTRACTS.md#four-sections).
+    commentary_section_enabled: bool = False
 
     # Claude
     anthropic_api_key: str = ""
