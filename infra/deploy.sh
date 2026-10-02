@@ -121,6 +121,14 @@ step_accounts() {
   grant "$RUNTIME_SA" roles/secretmanager.secretAccessor
   grant "$RUNTIME_SA" roles/logging.logWriter
   grant "$SCHEDULER_SA" roles/run.invoker
+  # Cloud Build runs as the Compute Engine default account. New projects give it no roles, so the build
+  # fails reading its own uploaded source (403 storage.objects.get). Grant only what the build needs.
+  local project_number build_sa
+  project_number="$(g projects describe "$PROJECT_ID" --format='value(projectNumber)')"
+  build_sa="${project_number}-compute@developer.gserviceaccount.com"
+  grant "$build_sa" roles/storage.objectViewer
+  grant "$build_sa" roles/artifactregistry.writer
+  grant "$build_sa" roles/logging.logWriter
 }
 
 step_build() {
