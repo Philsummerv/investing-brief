@@ -221,3 +221,90 @@ async def test_compose_writes_holdings_and_teaser_with_the_gate() -> None:
     assert items["email_teaser"] == "Something new today for AAPL."
     assert list(items["holdings"][0]["sections"]) == ["company", "sector", "macro", "commentary"]
     assert items["holdings"][0]["sections"]["commentary"] == []
+
+
+def test_rewrites_can_fix_link_and_attribution_wording_with_guardrails() -> None:
+    """QA S3: links and attributions can be re-worded, but never emptied, moved to another section, or re-credited."""
+    storage, prof = storage_for(FOUNDER)
+    ctx = context_for(storage, prof, RUN_DATE, make_settings(commentary_section_enabled=True))
+    rewrites = [
+        {"ref": "AAPL.macro.0", "headline": "Fed holds rates", "summary": "Rates unchanged.",
+         "link_to_company": "Apple has bonds outstanding."},
+        {"ref": "AAPL.company.0", "headline": "Buyback", "summary": "More buybacks.", "link_to_company": "ignored"},
+        {"ref": "AAPL.commentary.0", "headline": "Upgrade", "summary": "A rating change.",
+         "attribution": "Someone else"},
+    ]  # fmt: skip
+    aapl = finalize_brief(output(item_rewrites=rewrites), ctx).holdings[0]
+    assert aapl.sections["macro"][0].link_to_company == "Apple has bonds outstanding."
+    assert aapl.sections["company"][0].link_to_company == ""  # links only on macro and sector items
+    assert aapl.sections["commentary"][0].attribution == "MarketWatch"  # must still name the source
+
+    kept = finalize_brief(
+        output(
+            item_rewrites=[
+                {
+                    "ref": "AAPL.commentary.0",
+                    "headline": "Upgrade",
+                    "summary": "s",
+                    "attribution": "MarketWatch analysts",
+                }
+            ]
+        ),  # fmt: skip
+        ctx,
+    ).holdings[0]
+    assert kept.sections["commentary"][0].attribution == "MarketWatch analysts"
+
+
+async def test_macro_prediction_in_a_link_is_fixed_by_the_rewrite_and_the_brief_is_not_held() -> None:
+    """QA S3 end to end: the reviewer flags a stock prediction in a macro item's link; the rewrite re-words the link;
+    the re-review passes; the brief goes out as "rewritten" with the fixed link."""
+    from research.agents.reviewer import review, reviewer_system
+
+    storage, prof = storage_for(FOUNDER)
+    settings = make_settings()
+    await compose(storage, FakeLLM(lambda req, tag: output().model_dump(mode="json")), settings, RUN_DATE, [prof],
+                  use_batch=False)  # fmt: skip
+    record = storage.get_brief(USER_ID, RUN_DATE)
+    items = dict(record.items)
+    items["holdings"][0]["sections"]["macro"][0]["link_to_company"] = "This will push Apple's stock higher."
+    storage.update_brief(record.id, items=items)
+
+    fixed_link = "Apple has bonds outstanding, so its borrowing costs depend on rates."
+    reviews = iter([
+        {"passed": False, "summary": "prediction", "violations": [{
+            "rule": "macro_prediction", "field": "holdings[AAPL].sections.macro[0].link_to_company",
+            "excerpt": "push Apple's stock higher", "explanation": "Predicts a stock effect"}]},
+        {"passed": True, "violations": [], "summary": "ok"},
+    ])  # fmt: skip
+
+    def handler(req, tag):
+        if req.system == reviewer_system("format_only"):
+            return next(reviews)
+        assert '"ref": "AAPL.macro.0"' in req.user and "push Apple's stock higher" in req.user
+        return output(item_rewrites=[{"ref": "AAPL.macro.0", "headline": "Fed holds rates",
+                                      "summary": "Rates unchanged.", "link_to_company": fixed_link}]).model_dump(mode="json")  # fmt: skip
+
+    statuses = await review(storage, FakeLLM(handler), settings, RUN_DATE, [prof], use_batch=False)
+
+    assert statuses == {USER_ID: "rewritten"}
+    stored = storage.get_brief(USER_ID, RUN_DATE)
+    assert stored.status == "ready"
+    assert stored.items["holdings"][0]["sections"]["macro"][0]["link_to_company"] == fixed_link
+
+
+def test_reviewer_evidence_covers_every_holding_not_just_featured_ones() -> None:
+    """QA S2: a short brief features at most 3 holdings, but every holding's items are checked against evidence."""
+    from research.agents.reviewer import review_request
+
+    storage, prof = storage_for(FOUNDER, brief_length="short")
+    for symbol in ("NVDA", "AMD", "INTC"):
+        storage.holdings.append(storage.holdings[0].model_copy(update={"symbol": symbol}))
+        storage.upsert_ticker_digest(RUN_DATE, four_section_digest(symbol), model="claude-opus-5",
+                                     input_tokens=1, output_tokens=1)  # fmt: skip
+    ctx = context_for(storage, prof, RUN_DATE, make_settings())
+    assert len(ctx.featured) == 3 and len([h for h in ctx.holdings if h.coverage == "full"]) == 4
+    brief = finalize_brief(output(), ctx)
+    evidence = review_request(brief, ctx, make_settings()).user.split("<evidence>")[1]
+    for symbol in ("AAPL", "NVDA", "AMD", "INTC", "MSFT"):
+        assert f'"symbol": "{symbol}"' in evidence
+    assert "Analyst upgrade" not in evidence  # commentary stays out of the evidence while switched off

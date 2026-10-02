@@ -75,8 +75,9 @@ today's brief explained simply: always include one for beginners, include one fo
 when a term deserves it, and use null for advanced readers unless a concept is genuinely unusual.
 - `item_rewrites`: optional. Each holding item in the request has a `ref`. To shorten an item for the \
 reader's length or make it plainer for their tone, return its `ref` with a new `headline` and `summary`. \
-Keep the facts; never change what section an item is in, its importance, whom it is attributed to, or its \
-sources (code keeps those). Leave the list empty to use the digest wording.
+Keep the facts; never change what section an item is in, its importance, or its sources (code keeps \
+those). A macro or sector item's `link_to_company` and a commentary item's `attribution` may be re-worded the \
+same way (the attribution must still name the same source). Leave the list empty to use the digest wording.
 - Holdings with `limited_coverage: true` have only collected facts (filings, headlines, price move) and \
 no analyst explanation. Add no interpretation for them.
 - `sms_text`: a plain-text teaser of at most {SMS_TARGET_CHARS} characters naming the one or two \
@@ -188,6 +189,9 @@ class ComposeContext:
     commentary_visible: bool = False
     # Four-section views of featured watchlist-only names (they appear in the deprecated `items` only).
     watch_holdings: dict[str, BriefHolding] = field(default_factory=dict)
+    # Every digest behind the brief (all holdings plus featured watchlist names), commentary removed while switched
+    # off: the reviewer's and rewriter's evidence (QA S2).
+    evidence_digests: dict[str, TickerDigest] = field(default_factory=dict)
 
 
 def learning_note_enabled(profile: Profile) -> bool:
@@ -449,6 +453,15 @@ def build_context(
         holdings=held_views,
         commentary_visible=commentary_visible,
         watch_holdings={c.symbol: views[c.symbol] for c in featured if c.is_watchlist},
+        evidence_digests={
+            s: (
+                d
+                if commentary_visible
+                else d.model_copy(update={"sections": d.sections.model_copy(update={"commentary": []})})
+            )
+            for s in [h.symbol for h in held_views] + [c.symbol for c in featured if c.is_watchlist]
+            if (d := digests.get(s)) is not None
+        },
     )
 
 
@@ -553,23 +566,35 @@ def _trim(text: str, limit: int) -> str:
     return cut + "..."
 
 
-def apply_rewrites(
-    holdings: Sequence[BriefHolding], rewrites: dict[str, tuple[str, str]]
-) -> list[BriefHolding]:
-    """Only `headline` and `summary` can change. Section, importance, category, link, attribution, and sources
-    always stay as code copied them from the digest (FR18, Story 4.11 AC1)."""
+Rewrite = dict[str, str | None]
+
+
+def _rewritten(item: BriefSectionItem, key: str, new: Rewrite) -> BriefSectionItem:
+    """Wording only. Section, importance, category, and sources never change (FR18, Story 4.11 AC1). The link text can
+    change on macro/sector items (never to empty), and the attribution text on commentary only if it still names the
+    original source (QA S3)."""
+    update: dict[str, str] = {}
+    headline, summary = (new.get("headline") or "").strip(), (new.get("summary") or "").strip()
+    if headline and summary:
+        update |= {"headline": _trim(headline, 200), "summary": _trim(summary, 600)}
+    link = (new.get("link_to_company") or "").strip()
+    if link and key in ("macro", "sector"):
+        update["link_to_company"] = _trim(link, 300)
+    credit = (new.get("attribution") or "").strip()
+    if credit and key == "commentary" and item.attribution.strip().lower() in credit.lower():
+        update["attribution"] = _trim(credit, 120)
+    return item.model_copy(update=update) if update else item
+
+
+def apply_rewrites(holdings: Sequence[BriefHolding], rewrites: dict[str, Rewrite]) -> list[BriefHolding]:
     out = []
     for h in holdings:
         sections = {}
         for key, items in h.sections.items():
-            sections[key] = []
-            for n, item in enumerate(items):
-                new = rewrites.get(f"{h.symbol}.{key}.{n}")
-                if new and new[0].strip() and new[1].strip():
-                    item = item.model_copy(
-                        update={"headline": _trim(new[0], 200), "summary": _trim(new[1], 600)}
-                    )
-                sections[key].append(item)
+            sections[key] = [
+                _rewritten(item, key, new) if (new := rewrites.get(f"{h.symbol}.{key}.{n}")) else item
+                for n, item in enumerate(items)
+            ]
         out.append(h.model_copy(update={"sections": sections}))
     return out
 
@@ -597,14 +622,19 @@ def code_teaser(holdings: Sequence[BriefHolding]) -> str:
 def finalize_brief(output: ComposerOutput | Brief, ctx: ComposeContext, base: Brief | None = None) -> Brief:
     """Apply everything code owns: title, holdings and their sections, order, quiet list, upcoming, deprecated
     `items`, URL hygiene, teaser and SMS length. `base` (a rewrite's input brief) keeps its earlier re-wordings."""
-    rewrites: dict[str, tuple[str, str]] = {}
+    rewrites: dict[str, Rewrite] = {}
     if base is not None:
         for h in base.holdings:
             for key, items in h.sections.items():
                 for n, item in enumerate(items):
-                    rewrites[f"{h.symbol}.{key}.{n}"] = (item.headline, item.summary)
+                    rewrites[f"{h.symbol}.{key}.{n}"] = item.model_dump(
+                        include={"headline", "summary", "link_to_company", "attribution"}
+                    )
     for rw in getattr(output, "item_rewrites", []):
-        rewrites[rw.ref.strip()] = (rw.headline, rw.summary)
+        ref = rw.ref.strip()
+        merged = dict(rewrites.get(ref, {}))
+        merged |= {k: v for k, v in rw.model_dump(exclude={"ref"}).items() if v is not None}
+        rewrites[ref] = merged
     holdings = apply_rewrites(ctx.holdings, rewrites)
     views = {h.symbol: h for h in holdings} | apply_rewrites_map(ctx.watch_holdings, rewrites)
 
@@ -646,7 +676,7 @@ def finalize_brief(output: ComposerOutput | Brief, ctx: ComposeContext, base: Br
 
 
 def apply_rewrites_map(
-    views: dict[str, BriefHolding], rewrites: dict[str, tuple[str, str]]
+    views: dict[str, BriefHolding], rewrites: dict[str, Rewrite]
 ) -> dict[str, BriefHolding]:
     return {h.symbol: h for h in apply_rewrites(list(views.values()), rewrites)}
 

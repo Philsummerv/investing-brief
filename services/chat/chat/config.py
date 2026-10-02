@@ -50,10 +50,6 @@ class Settings(BaseSettings):
     # sending the reply through the REST API instead (Twilio gives up after 15s).
     sms_sync_reply_seconds: float = 10.0
 
-    # Email is outbound only: brief emails are no-reply (PRD F8), so the chat service reads no inbound mail.
-    resend_api_key: str = ""
-    email_from: str = "Investing Brief <no-reply@example.com>"
-
     # SMS
     twilio_account_sid: str = ""
     twilio_auth_token: str = ""

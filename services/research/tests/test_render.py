@@ -118,20 +118,28 @@ def test_teaser_layout_order_and_no_full_brief_content() -> None:
     )
     rendered = render_brief(brief, profile(), RUN_DATE, make_settings())
     markers = ["Your brief for Wed, Sep 16", "Something new today for AAPL.", "Apple expands buyback",
-               "Read your full brief", "Ask a question in chat", DISCLAIMER_LONG, "Report an issue"]  # fmt: skip
-    for body in (rendered.html, rendered.text):
+               "Read your full brief", "Ask a question in chat", DISCLAIMER_LONG, MAILBOX_NOTICE]  # fmt: skip
+    for body in (html.unescape(rendered.html), rendered.text):
         positions = [body.index(m) for m in markers]
         assert positions == sorted(positions), positions
-        for absent in ("Nothing notable today", "Coming up", "Learn: Buyback", "Markets", "Futures were"):
+        # Founder decision 2026-10-02: no "Report an issue" link until its page (Story 4.6) exists.
+        for absent in ("Nothing notable today", "Coming up", "Learn: Buyback", "Markets", "Futures were",
+                       "Report an issue", "/report"):  # fmt: skip
             assert absent not in body
-    assert f"{BRIEF_URL}/report" in rendered.text
 
 
-def test_links_are_signed_r_links_only_when_the_secret_is_set() -> None:
-    direct = render_brief(good_brief(), profile(), RUN_DATE, make_settings(), brief_id="b-1")
-    assert f"Read your full brief: {BRIEF_URL}" in direct.text and "/r/" not in direct.text
+def test_links_are_signed_r_links_only_when_tracking_is_enabled_and_the_secret_is_set() -> None:
+    """QA B1: the secret alone (already generated and mounted by deploy.sh) must not switch links to /r/."""
+    for settings in (
+        make_settings(),
+        make_settings(link_signing_secret="link-secret"),  # secret present, flag off (the default)
+        make_settings(link_tracking_enabled=True),  # flag on, no secret
+    ):
+        direct = render_brief(good_brief(), profile(), RUN_DATE, settings, brief_id="b-1")
+        assert f"Read your full brief: {BRIEF_URL}" in direct.text and "/r/" not in direct.text + direct.html
+    assert make_settings().link_tracking_enabled is False
 
-    settings = make_settings(link_signing_secret="link-secret")
+    settings = make_settings(link_signing_secret="link-secret", link_tracking_enabled=True)
     signed = render_brief(good_brief(), profile(), RUN_DATE, settings, brief_id="b-1")
     token = link_token("link-secret", "b-1", "brief", BRIEF_URL)
     assert f"Read your full brief: https://app.example.com/r/{token}" in signed.text

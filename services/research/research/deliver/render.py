@@ -87,9 +87,10 @@ def link_token(secret: str, brief_id: str, kind: str, url: str) -> str:
 
 
 def tracked_link(settings: Settings, brief_id: str | None, kind: str, url: str) -> str:
-    """A signed first-party /r/ link when LINK_SIGNING_SECRET is set and the brief has an id; otherwise the URL
-    itself (the web /r/ route is Story 4.6, so the secret stays unset until that route is deployed)."""
-    if not settings.link_signing_secret or not brief_id:
+    """A signed first-party /r/ link only when LINK_TRACKING_ENABLED is true, LINK_SIGNING_SECRET is set, and the brief
+    has an id; otherwise the URL itself. The founder's decision (2026-10-02): straight links until the web /r/ route
+    (Story 4.6) exists, whether or not the secret happens to be mounted."""
+    if not settings.link_tracking_enabled or not settings.link_signing_secret or not brief_id:
         return url
     token = link_token(settings.link_signing_secret.get_secret_value(), brief_id, kind, url)
     return f"{settings.app_base_url.rstrip('/')}/r/{token}"
@@ -152,7 +153,6 @@ def render_brief(
         "greeting_name": (profile.display_name or "").split(" ")[0],
         "full_brief_url": tracked_link(settings, brief_id, "brief", page),
         "chat_url": tracked_link(settings, brief_id, "chat", f"{base}/chat"),
-        "report_url": tracked_link(settings, brief_id, "report_issue", f"{page}/report"),
         "unsubscribe_url": unsubscribe_page_url(settings.app_base_url, profile.user_id, secret),
         "settings_url": f"{base}/settings",
         "mailbox_notice": MAILBOX_NOTICE,

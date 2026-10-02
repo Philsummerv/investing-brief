@@ -284,12 +284,17 @@ PRD F8, FR45 (2026-09-30). Every brief email (daily, week-ahead, and the delay n
 - is sent **from `EMAIL_FROM`, a no-reply address** (for example `Investing Brief <no-reply@<sending domain>>`),
   with **no `Reply-To` header**;
 - carries both unsubscribe headers (see [Cross-service conventions](#cross-service-conventions)) and the
-  normal footer (`DISCLAIMER_LONG`, postal address, unsubscribe link, "Report an issue"), plus the line
+  normal footer (`DISCLAIMER_LONG`, postal address, unsubscribe link), plus the line
   "This mailbox isn't monitored. To stop these emails, use the unsubscribe link.";
 - daily brief body: title → `email_teaser` → holdings with something new (symbol + that holding's top
-  headline, at most 5, derived by code from `holdings`) → "Read your full brief" (signed `/r/` link,
-  `k = "brief"`, to the brief URL) → "Ask a question in chat" (signed `/r/` link to `${APP_BASE_URL}/chat`)
-  → footer. The full four-section brief is only on the web brief page.
+  headline, at most 5, derived by code from `holdings`) → "Read your full brief" (to the brief URL) → "Ask a
+  question in chat" (to `${APP_BASE_URL}/chat`) → footer. The full four-section brief is only on the web brief
+  page.
+- **Founder decisions 2026-10-02:** (1) the links go **straight to the site** until click tracking (Story 4.6)
+  exists: they become signed `/r/` links (`k = "brief"` / `"chat"`, #engagement) only when
+  `LINK_TRACKING_ENABLED=true` **and** `LINK_SIGNING_SECRET` is set (default `false`; the secret alone changes
+  nothing). (2) **No "Report an issue" link** in brief emails until its page exists (Story 4.6); add it back
+  then.
 
 There is no inbound email processing. Nothing reads mail sent to the no-reply address.
 
@@ -728,3 +733,4 @@ See `.env.example` at the repo root.
 | 2026-10-01 | Founder confirmed PRD D19 and D21. D21 display text for `importance: null` is now "Unable to determine accurate importance rating" (was "Importance: not rated"). | Dev (James), per founder via team lead |
 | 2026-10-01 | Founder decision (replaces PRD D20): Market commentary is switched off for everyone while `COMMENTARY_SECTION_ENABLED` is false: no collection, no LLM research, no quiet-ticker wake-up, `commentary: []` in digests and briefs (all four section keys always present), and the page shows "This part of the brief is coming soon.". No admin exception. §four-sections, §brief, §raw-ticker-data, quiet rule, §beta-access. | Dev (James), per founder via team lead |
 | 2026-10-02 | QA fixes for Stories 3.9/3.10: §pipeline-schedule (macro runs first with soft deadline 05:05, sector step inside analyze with soft deadline 05:15, both settings); §market-digest documents `macro_items` and `SharedItem`; new §sector-digest (`sector_digests` table, `importance` on sector items, founder decision 2026-10-02: only items rated >= `SECTOR_WAKE_MIN_IMPORTANCE`, default 3, wake quiet tickers); quiet rule updated. | Dev (James) |
+| 2026-10-02 | Founder decisions for brief emails: links go straight to the site unless `LINK_TRACKING_ENABLED=true` and `LINK_SIGNING_SECRET` is set (QA B1); the "Report an issue" link is removed from the email until its page exists (both until Story 4.6). §brief-email. | Dev (James) |

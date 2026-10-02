@@ -463,6 +463,10 @@ class ItemRewrite(BaseModel):
     ref: str = Field(description='Which item, as "<SYMBOL>.<section>.<index>", e.g. "AAPL.company.0"')
     headline: str
     summary: str
+    # QA S3: the rewriter can also fix the wording of these two, with guardrails in code: `link_to_company` only on
+    # macro and sector items and never empty; `attribution` only on commentary and it must still name the source.
+    link_to_company: str | None = None
+    attribution: str | None = None
 
 
 class GoalNote(BaseModel):

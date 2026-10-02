@@ -85,7 +85,6 @@ def settings() -> Settings:
         twilio_auth_token="twilio-token",
         twilio_account_sid="AC123",
         twilio_from_number="+18005550100",
-        email_from="Investing Brief <no-reply@example.com>",
         support_email="help@example.com",
         # Pinned so the Opus-only paths (fallbacks, mid-conversation system) stay covered.
         model_chat="claude-opus-5",

@@ -163,9 +163,12 @@ export function keyFiguresLine(figures: KeyFigures | null): string | null {
   const parts: string[] = [];
   if (figures.pe_ratio !== null) parts.push(`P/E ${figures.pe_ratio.toFixed(1)}`);
   if (figures.eps_ttm !== null) parts.push(`EPS (12 months) ${money(figures.eps_ttm)}`);
-  if (figures.revenue_ttm !== null) parts.push(`Revenue (12 months) ${money(figures.revenue_ttm)}`);
+  // Finnhub gives no revenue total; research derives it from market cap and P/S, or leaves it null (QA S5).
+  parts.push(
+    figures.revenue_ttm !== null ? `Revenue (12 months) ${money(figures.revenue_ttm)}` : "Revenue (12 months) not available",
+  );
   if (figures.market_cap !== null) parts.push(`Market cap ${money(figures.market_cap)}`);
-  if (parts.length === 0) return null;
+  if (parts.length === 1 && figures.revenue_ttm === null) return null; // nothing but "not available"
   const meta = [figures.as_of ? `as of ${figures.as_of}` : "", figures.source ? `source: ${figures.source}` : ""]
     .filter(Boolean)
     .join(", ");

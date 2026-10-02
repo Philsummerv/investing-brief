@@ -86,9 +86,11 @@ describe("four-section briefs (PRD v0.5)", () => {
   it("formats the key figures line with its as-of date and source", () => {
     const aapl = parseBriefContent(v05, "format_only")!.holdings[0];
     expect(keyFiguresLine(aapl.fundamentals)).toBe(
-      "P/E 35.1 · EPS (12 months) $6.59 · Market cap $3.42T (as of 2026-09-16, source: finnhub)",
+      "P/E 35.1 · EPS (12 months) $6.59 · Revenue (12 months) not available · Market cap $3.42T (as of 2026-09-16, source: finnhub)",
     );
     expect(keyFiguresLine(null)).toBeNull();
+    const withRevenue = { ...aapl.fundamentals!, revenue_ttm: 390_857_000_000 };
+    expect(keyFiguresLine(withRevenue)).toContain("Revenue (12 months) $390.86B");
   });
 
   it("reads the commentary switch as off unless the env says true (founder decision 2026-10-01)", () => {

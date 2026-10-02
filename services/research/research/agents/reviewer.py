@@ -116,8 +116,10 @@ You are now revising a brief that failed compliance review. Fix every listed vio
 smallest change that makes the text compliant: turn directives into neutral explanations or \
 questions to research, attribute or remove forecasts, remove price targets and allocations, and \
 delete any claim the digests do not support. Keep everything else the same, including the title. \
-A violation inside a holding item is fixed with an `item_rewrites` entry for that item's `ref` (a new \
-headline and summary); its section, importance, attribution, and sources can't change.
+A violation inside a holding item is fixed with an `item_rewrites` entry for that item's `ref`: a new \
+headline and summary, plus a new `link_to_company` (macro and sector items) or `attribution` wording \
+(commentary, still naming the same source) when the violation is there. Section, importance, and sources \
+can't change.
 """
 
 
@@ -236,7 +238,8 @@ def _four_section_checks(brief: Brief, ctx: ComposeContext) -> list[Violation]:
 
 def _evidence(ctx: ComposeContext) -> dict[str, Any]:
     return {
-        "featured_digests": [c.digest.model_dump(mode="json") for c in ctx.featured],
+        # Every symbol in the brief (all holdings, not just featured ones), so no item lacks its evidence (QA S2).
+        "digests": [d.model_dump(mode="json") for d in ctx.evidence_digests.values()],
         "market_digest": ctx.market.model_dump(mode="json") if ctx.market else None,
     }
 
