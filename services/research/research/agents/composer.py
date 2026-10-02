@@ -581,20 +581,41 @@ def _rewritten(item: BriefSectionItem, key: str, new: Rewrite) -> BriefSectionIt
     if link and key in ("macro", "sector"):
         update["link_to_company"] = _trim(link, 300)
     credit = (new.get("attribution") or "").strip()
-    if credit and key == "commentary" and item.attribution.strip().lower() in credit.lower():
+    original = item.attribution.strip().lower()
+    if credit and key == "commentary" and original and original in credit.lower():
         update["attribution"] = _trim(credit, 120)
     return item.model_copy(update=update) if update else item
 
 
-def apply_rewrites(holdings: Sequence[BriefHolding], rewrites: dict[str, Rewrite]) -> list[BriefHolding]:
+Identity = tuple[str, int | None, tuple[str, ...]]
+
+
+def item_identity(item: BriefSectionItem) -> Identity:
+    """The code-owned fields no re-wording can change. They tie a ref to the same digest item (QA L3)."""
+    return (item.category, item.importance, tuple(item.source_urls))
+
+
+def apply_rewrites(
+    holdings: Sequence[BriefHolding],
+    rewrites: dict[str, Rewrite],
+    expected: dict[str, Identity] | None = None,
+) -> list[BriefHolding]:
+    """Refs are positions (`SYMBOL.section.n`). With `expected` (the refs of the brief being revised), a rewrite is
+    applied only when the item now at that position is the same item the ref named in that brief. If analyze was
+    rerun between compose and review, the items can move; a ref that no longer matches is skipped, so a new
+    wording never lands on a different item's sources (QA L3). The re-review then checks the whole brief."""
     out = []
     for h in holdings:
         sections = {}
         for key, items in h.sections.items():
-            sections[key] = [
-                _rewritten(item, key, new) if (new := rewrites.get(f"{h.symbol}.{key}.{n}")) else item
-                for n, item in enumerate(items)
-            ]
+            sections[key] = []
+            for n, item in enumerate(items):
+                ref = f"{h.symbol}.{key}.{n}"
+                new = rewrites.get(ref)
+                if new and expected is not None and expected.get(ref) != item_identity(item):
+                    log.warning("rewrite: skipped %s, the item changed since the brief was composed", ref)
+                    new = None
+                sections[key].append(_rewritten(item, key, new) if new else item)
         out.append(h.model_copy(update={"sections": sections}))
     return out
 
@@ -623,20 +644,24 @@ def finalize_brief(output: ComposerOutput | Brief, ctx: ComposeContext, base: Br
     """Apply everything code owns: title, holdings and their sections, order, quiet list, upcoming, deprecated
     `items`, URL hygiene, teaser and SMS length. `base` (a rewrite's input brief) keeps its earlier re-wordings."""
     rewrites: dict[str, Rewrite] = {}
+    expected: dict[str, Identity] | None = None
     if base is not None:
+        expected = {}
         for h in base.holdings:
             for key, items in h.sections.items():
                 for n, item in enumerate(items):
-                    rewrites[f"{h.symbol}.{key}.{n}"] = item.model_dump(
+                    ref = f"{h.symbol}.{key}.{n}"
+                    rewrites[ref] = item.model_dump(
                         include={"headline", "summary", "link_to_company", "attribution"}
                     )
+                    expected[ref] = item_identity(item)
     for rw in getattr(output, "item_rewrites", []):
         ref = rw.ref.strip()
         merged = dict(rewrites.get(ref, {}))
         merged |= {k: v for k, v in rw.model_dump(exclude={"ref"}).items() if v is not None}
         rewrites[ref] = merged
-    holdings = apply_rewrites(ctx.holdings, rewrites)
-    views = {h.symbol: h for h in holdings} | apply_rewrites_map(ctx.watch_holdings, rewrites)
+    holdings = apply_rewrites(ctx.holdings, rewrites, expected)
+    views = {h.symbol: h for h in holdings} | apply_rewrites_map(ctx.watch_holdings, rewrites, expected)
 
     goal_notes = {n.symbol.upper(): n.text for n in getattr(output, "goal_notes", [])}
     items: list[BriefItem] = []
@@ -676,9 +701,9 @@ def finalize_brief(output: ComposerOutput | Brief, ctx: ComposeContext, base: Br
 
 
 def apply_rewrites_map(
-    views: dict[str, BriefHolding], rewrites: dict[str, Rewrite]
+    views: dict[str, BriefHolding], rewrites: dict[str, Rewrite], expected: dict[str, Identity] | None = None
 ) -> dict[str, BriefHolding]:
-    return {h.symbol: h for h in apply_rewrites(list(views.values()), rewrites)}
+    return {h.symbol: h for h in apply_rewrites(list(views.values()), rewrites, expected)}
 
 
 def _record_compose_failure(storage: Storage, ctx: ComposeContext, exc: Exception) -> None:

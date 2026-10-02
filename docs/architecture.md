@@ -33,6 +33,7 @@ Python services are hand-rolled `hatchling` packages.
 | 2026-09-16 | 0.1.4 | QA schema fixes: migration `20260916030000_qa_fixes.sql` (briefs RLS limited to viewable rows + `brief_day_states()`; SMS-001 no-account opt-out consents + `sms_number_opted_out()`); §9 table and RLS matrix, §15, §16 rows 19–21. Shards need re-extraction. | Winston (Architect) |
 | 2026-09-29 | 0.1.5 | Aligned with 338159c (research), 16a6eb3 (chat), 95690ac (web): §16 rows 19–21 done with what is still open; §5.3 model-aware guard retry and SMS keyword normalization; §5.4 and §8.5 number-level opt-out and no-account STOP; §10 source tree (QA migration, `supabase/tests/rls.sql`, new web lib modules, docs layout); §12 collector failures are not quiet (QUIET-001); §14 and §18 RLS test status. Shards in `docs/architecture/` re-extracted from this version. | Winston (Architect) |
 | 2026-10-02 | 0.1.6 | Claude sign-in: Cloud Run uses Anthropic Workload Identity Federation instead of an API key (§6, §11.5 new "Claude authentication", §15). `ANTHROPIC_API_KEY` leaves the Secret Manager allow-lists. | Winston (Architect) |
+| 2026-10-03 | 0.1.7 | QA L1: migration `20261003000000_digest_read_scope.sql` limits `ticker_digests` reads to the caller's own holdings and watchlist (§9 RLS matrix; CONTRACTS §digest-access). §11.2: manual reruns after a deadline need `--ignore-deadlines`. | Winston (Architect) |
 
 ---
 
@@ -590,6 +591,7 @@ The schema is defined in the migrations. **Never edit an applied migration. Add 
 | `20260916010000_beta_ops.sql` | C4 consent types; C12 consent detach + `user_hash` trigger and backfill; C14 `consents.channel_address`; C13 profile column guard; email sync from auth; email suppression columns; `deliveries.status += complained`; brief release audit + `ready_at`; `invites` (token hash, optional email) + `require_invite`/`accept_invite` triggers on `auth.users` + service-role `create_invite()`; `pipeline_runs` + `pipeline_stage_latest`; `llm_usage` + `llm_spend_daily`; `ops_alerts`; `link_clicks`; `issue_reports`; RLS and grants. |
 | `20260916020000_delay_notice.sql` | F2: `delay_notices` (claim-before-send, unique partial index `(user_id, notice_date, channel) where status <> 'failed'`, `reason` check = flagged only until P1 is decided) + `briefs.delay_notice_sent_at`; service role only |
 | `20260916030000_qa_fixes.sql` | QA: `briefs` RLS replaced by `"own viewable briefs read"` (viewable rows only); `brief_day_states(p_from, p_to)` security-definer day metadata for the caller (no content); SMS-001 `consents.user_hash` nullable with `consents_subject_check` (no-account `sms_opt_out`/`sms_opt_in` with `channel_address`); index `(channel_address, created_at desc)`; service-role `sms_number_opted_out(phone)` |
+| `20261003000000_digest_read_scope.sql` | QA L1: `ticker_digests` read policy limited to the caller's own holdings and watchlist (was every signed-in user); `market_digests` stays readable; API roles can't write either, anon gets nothing (CONTRACTS §digest-access) |
 
 **RLS matrix:**
 
@@ -601,8 +603,9 @@ The schema is defined in the migrations. **Never edit an applied migration. Add 
 | deliveries, conversations, messages | none | select own | all |
 | consents | none | select + insert own (append-only) | all |
 | issue_reports | none | select + insert own (triage fields must be empty) | all |
-| securities, ticker_digests, market_digests | none | select | all |
-| raw_ticker_data, kb_chunks, invites, pipeline_runs, llm_usage, ops_alerts, link_clicks, delay_notices (+ views) | none | none | all |
+| securities, market_digests | none | select | all |
+| ticker_digests | none | select only for symbols in own holdings or watchlist (CONTRACTS §digest-access, `20261003000000`) | all |
+| raw_ticker_data, sector_digests, kb_chunks, invites, pipeline_runs, llm_usage, ops_alerts, link_clicks, delay_notices (+ views) | none | none | all |
 
 The migration was checked on a throwaway PostgreSQL 18 instance with a stub `auth` schema. It applies
 cleanly on top of init, and these behaviors were confirmed:
@@ -659,7 +662,7 @@ investing-brief/
 │   └── Dockerfile             uvicorn chat.app:app
 ├── supabase/migrations/       20260916000000_init.sql, 20260916010000_beta_ops.sql,
 │                              20260916020000_delay_notice.sql, 20260916030000_qa_fixes.sql
-├── supabase/tests/rls.sql     pgTAP RLS test (briefs visibility, brief_day_states, function grants;
+├── supabase/tests/rls.sql     pgTAP RLS test (briefs visibility, brief_day_states, function grants, digest access;
 │                              not yet in CI, Story 1.4)
 ├── supabase/seed.sql          local seed
 ├── infra/                     deploy.sh (apis…alerts, kb), cloudbuild.yaml, .gcloudignore
@@ -699,7 +702,8 @@ investing-brief/
 after the stage's deadline, when that stage should already have degraded and handed off to the next
 scheduled stage. A retried deliver could also re-send messages. A failed or timed-out execution is
 reported by the job-failure alert instead. Recovery is a manual rerun (`gcloud run jobs execute` or
-`research.run --stage X --date D`), which is safe because stage outputs are idempotent upserts.
+`research.run --stage X --date D`), which is safe because stage outputs are idempotent upserts. A rerun after a
+stage's deadline needs `--ignore-deadlines`; otherwise it degrades exactly as the scheduled run would have.
 
 **Why per-stage triggers rather than one chained execution:**
 - A failed stage doesn't stop later stages from producing degraded output.

@@ -14,7 +14,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(14);
+select plan(20);
 
 -- ---------------------------------------------------------------------------
 -- Fixtures (as postgres, which bypasses RLS). Signup requires a valid invite (require_invite trigger).
@@ -42,6 +42,19 @@ values
 -- User B: one viewable brief, which A must never see.
 insert into public.briefs (user_id, date, title, status, review_status)
 values ('22222222-2222-4222-8222-222222222222', '2026-09-01', 'B passed', 'delivered', 'passed');
+
+-- Digest fixtures (QA L1, migration 20261003000000). A holds RLSA and watches RLSW; only B holds RLSB;
+-- nobody follows RLSX.
+insert into public.securities (symbol, name, type)
+values ('RLSA', 'RLS A Corp', 'stock'), ('RLSB', 'RLS B Corp', 'stock'),
+       ('RLSW', 'RLS W Corp', 'stock'), ('RLSX', 'RLS X Corp', 'stock');
+insert into public.holdings (user_id, symbol)
+values ('11111111-1111-4111-8111-111111111111', 'RLSA'), ('22222222-2222-4222-8222-222222222222', 'RLSB');
+insert into public.watchlist (user_id, symbol) values ('11111111-1111-4111-8111-111111111111', 'RLSW');
+insert into public.ticker_digests (symbol, date, digest)
+values ('RLSA', '2026-09-01', '{}'), ('RLSB', '2026-09-01', '{}'),
+       ('RLSW', '2026-09-01', '{}'), ('RLSX', '2026-09-01', '{}');
+insert into public.market_digests (date, digest) values ('1999-01-01', '{}');
 
 -- The fixtures exist (sanity check, still as postgres).
 select is(
@@ -106,6 +119,37 @@ select is_empty(
   'brief_day_states returns nothing for a range over 400 days'
 );
 
+-- Digests (QA L1): a ticker digest only for symbols in A's own holdings or watchlist.
+select results_eq(
+  $$ select symbol from public.ticker_digests where symbol like 'RLS%' order by symbol $$,
+  $$ values ('RLSA'::text), ('RLSW'::text) $$,
+  'a user reads ticker digests only for their own holdings and watchlist'
+);
+
+select is_empty(
+  $$ select symbol from public.ticker_digests where symbol = 'RLSB' $$,
+  'a user cannot read a ticker digest for a symbol only another user holds'
+);
+
+select isnt_empty(
+  $$ select date from public.market_digests where date = '1999-01-01' $$,
+  'signed-in users can read the shared market digest'
+);
+
+select throws_ok(
+  $$ insert into public.ticker_digests (symbol, date, digest) values ('RLSA', '2026-09-02', '{}') $$,
+  '42501',
+  null,
+  'authenticated users cannot write ticker digests'
+);
+
+select throws_ok(
+  $$ select * from public.sector_digests $$,
+  '42501',
+  null,
+  'authenticated users cannot read sector digests (service role only)'
+);
+
 select throws_ok(
   $$ select public.sms_number_opted_out('+14155550123') $$,
   '42501',
@@ -130,6 +174,13 @@ select throws_ok(
   '42501',
   null,
   'anon cannot call brief_day_states'
+);
+
+select throws_ok(
+  $$ select symbol from public.ticker_digests $$,
+  '42501',
+  null,
+  'anon cannot read ticker digests'
 );
 
 reset role;

@@ -2,11 +2,12 @@
 
 import pytest
 
-from research.agents.composer import build_context, compose, context_for, finalize_brief
+from research.agents.composer import _rewritten, build_context, compose, context_for, finalize_brief
 from research.agents.reviewer import precheck
 from research.agents.ticker_analyst import degraded_digest
 from research.db import InMemoryStorage
 from research.models import (
+    BriefSectionItem,
     ComposerOutput,
     Fundamentals,
     MarketSection,
@@ -308,3 +309,40 @@ def test_reviewer_evidence_covers_every_holding_not_just_featured_ones() -> None
     for symbol in ("AAPL", "NVDA", "AMD", "INTC", "MSFT"):
         assert f'"symbol": "{symbol}"' in evidence
     assert "Analyst upgrade" not in evidence  # commentary stays out of the evidence while switched off
+
+
+def test_attribution_rewrite_needs_an_original_source() -> None:
+    """QA NIT: an empty original attribution is "in" every string, so it must never allow a new credit."""
+    bare = BriefSectionItem(
+        headline="h", summary="s", importance=3, category="analyst", source_urls=[VIEW_URL]
+    )
+    got = _rewritten(bare, "commentary", {"headline": "h2", "summary": "s2", "attribution": "Someone"})
+    assert (got.headline, got.attribution) == ("h2", "")
+
+
+def test_rewrite_refs_are_skipped_when_the_digest_changed_after_compose() -> None:
+    """QA L3: refs are positions. If analyze is rerun between compose and review, a ref can point at a different
+    item. The rewrite (and the brief's earlier wording) then is skipped for that item instead of landing on another
+    item's sources; refs whose item is unchanged still apply."""
+    storage, prof = storage_for(FOUNDER)
+    settings = make_settings()
+    composed = finalize_brief(output(), context_for(storage, prof, RUN_DATE, settings))
+    assert composed.holdings[0].sections["company"][0].headline == "Expands buyback"
+
+    rerun = four_section_digest()
+    merger = item("Announces merger", 5, published_at="2026-09-16")
+    rerun.sections.company.insert(0, merger)  # now company.0
+    storage.upsert_ticker_digest(RUN_DATE, rerun, model="claude-opus-5", input_tokens=1, output_tokens=1)
+    ctx = context_for(storage, prof, RUN_DATE, settings)
+
+    rewrites = [
+        {"ref": "AAPL.company.0", "headline": "Buyback grows", "summary": "Apple adds to its buyback."},
+        {"ref": "AAPL.macro.0", "headline": "Fed steady", "summary": "Rates unchanged.",
+         "link_to_company": "Apple has bonds outstanding."},
+    ]  # fmt: skip
+    aapl = finalize_brief(output(item_rewrites=rewrites), ctx, base=composed).holdings[0]
+    company = aapl.sections["company"]
+    assert [i.headline for i in company] == ["Announces merger", "Expands buyback", "Files 8-K"]
+    assert "Buyback grows" not in aapl.model_dump_json()  # never re-labels the merger item
+    assert aapl.sections["macro"][0].headline == "Fed steady"
+    assert aapl.sections["macro"][0].link_to_company == "Apple has bonds outstanding."

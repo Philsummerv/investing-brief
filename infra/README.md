@@ -135,7 +135,7 @@ After the first deploy:
 - **Delivery schedule.** Deliver runs every 15 minutes around the clock. Users can pick local delivery times up to 21:00 (PRD D8: email 07:00–21:00, SMS 08:00–21:00 local; SMS defaults to 08:00 local), which is past midnight ET for Pacific and Hawaii. A run with nothing due is a cheap no-op, and each run also acts as the missed-stage watchdog.
 - On market holidays the pipeline jobs exit 0 ("market closed"). A manual rerun after a stage deadline skips the Batches API and runs synchronously. Deadlines can be overridden with the research service's deadline env vars (see `services/research`).
 - Weekend recap (`profiles.weekend_recap`) has no schedule yet. The TODO is in `deploy.sh` → `step_scheduler`.
-- Stages are idempotent, so rerun any of them with `gcloud run jobs execute research-analyze --region $REGION`. To run a specific date or user, use `--args` overrides with `research.run` flags.
+- Stages are idempotent, so rerun any of them with `gcloud run jobs execute research-analyze --region $REGION`. To run a specific date or user, use `--args` overrides with `research.run` flags. A manual rerun of research-analyze after the soft deadlines (macro 05:05, sector 05:15, analyze 05:45 ET) needs `--ignore-deadlines`, or it writes fallback and limited-coverage digests: `gcloud run jobs execute research-analyze --region $REGION "--args=^@^--stage@analyze,macro@--ignore-deadlines"` (docs/runbooks/founder-loop-local.md, step 5).
 
 ## 6. Vercel (web app)
 

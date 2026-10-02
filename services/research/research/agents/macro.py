@@ -122,9 +122,14 @@ def finalize_market_digest(digest: MarketDigest, known_urls: set[str], settings:
         if (ids := remap_ids(t.source_ids, remap))
     ]
     # Shared macro/policy items for the ticker analysts (FR16): uncited ones are dropped; "sector" isn't allowed here.
+    # No importance on macro items: an economy-level rating must not anchor the per-company one (QA NIT).
     macro_items = [
         item.model_copy(
-            update={"source_ids": ids, "category": "policy" if item.category == "policy" else "macro"}
+            update={
+                "source_ids": ids,
+                "category": "policy" if item.category == "policy" else "macro",
+                "importance": None,
+            }
         )
         for item in digest.macro_items
         if (ids := remap_ids(item.source_ids, remap))
