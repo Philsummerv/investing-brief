@@ -31,6 +31,11 @@ class Settings(BaseSettings):
 
     # Claude
     anthropic_api_key: str = ""
+    # Workload Identity (Cloud Run): non-secret IDs from the Claude Console. Ignored when ANTHROPIC_API_KEY is set.
+    anthropic_federation_rule_id: str = ""
+    anthropic_organization_id: str = ""
+    anthropic_service_account_id: str = ""
+    anthropic_workspace_id: str = ""
     # Founder-testing default (2026-09-29); switch to claude-opus-5 before inviting other users.
     model_chat: str = "claude-sonnet-5"
     chat_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"

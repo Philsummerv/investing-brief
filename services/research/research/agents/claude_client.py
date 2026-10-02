@@ -17,6 +17,7 @@ import anthropic
 from pydantic import BaseModel
 
 from research.calendar_utils import market_today
+from research.claude_auth import ClaudeAuth
 from research.config import FALLBACK_BETA, FALLBACK_MODELS, WEB_SEARCH_TOOL_TYPE, Settings
 from research.ops.usage import Outcome, UsageRecorder, UsageRow, cost_usd, stage_from_tag
 
@@ -216,8 +217,7 @@ class ClaudeClient:
         self._settings = settings
         self._recorder = recorder
         if client is None:
-            api_key = settings.anthropic_api_key.get_secret_value() if settings.anthropic_api_key else None
-            client = anthropic.AsyncAnthropic(api_key=api_key)
+            client = anthropic.AsyncAnthropic(**claude_auth(settings).client_kwargs())
         self._client = client
         self._sync_sem = asyncio.Semaphore(settings.llm_sync_concurrency)
         self._now = clock or (lambda: datetime.now(UTC))
@@ -544,18 +544,34 @@ def _log_usage(tag: str, r: LLMResult) -> None:
     )  # fmt: skip
 
 
+def claude_auth(settings: Settings) -> ClaudeAuth:
+    key = settings.anthropic_api_key.get_secret_value() if settings.anthropic_api_key else None
+    return ClaudeAuth(
+        api_key=key,
+        federation_rule_id=settings.anthropic_federation_rule_id,
+        organization_id=settings.anthropic_organization_id,
+        service_account_id=settings.anthropic_service_account_id,
+        workspace_id=settings.anthropic_workspace_id,
+    )
+
+
 class LazyClaudeClient:
-    """Builds the real client on first use so stages that never call the model need no API key."""
+    """Builds the real client on first use so stages that never call the model need no credentials.
+
+    The sign-in mode is checked and logged at construction, so a half-configured Workload Identity stops the
+    run at startup.
+    """
 
     def __init__(self, settings: Settings, *, recorder: UsageRecorder | None = None) -> None:
         self._settings = settings
         self._recorder = recorder
         self._client: ClaudeClient | None = None
+        self._auth_mode = claude_auth(settings).log_mode()
 
     def _get(self) -> ClaudeClient:
         if self._client is None:
-            if not self._settings.anthropic_api_key:
-                raise LLMError("ANTHROPIC_API_KEY is not set")
+            if self._auth_mode == "none":
+                raise LLMError("no Claude credentials: set ANTHROPIC_API_KEY or the Workload Identity IDs")
             self._client = ClaudeClient(self._settings, recorder=self._recorder)
         return self._client
 
