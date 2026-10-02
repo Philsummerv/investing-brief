@@ -170,6 +170,7 @@ measures are not collected (options are out of the MVP, PRD E7 item 15).
   "published_at": "ISO8601" | null,
   "source_ids": [0],                       // >= 1; ids in the same digest's `sources`
   "importance": 1-5 | null                 // sector items: significance to the industry (FR43 rubric); null on macro items
+                                           // (code clears it, so it can't anchor the per-company rating)
 }
 ```
 
@@ -235,6 +236,10 @@ reason.
 // BriefSectionItem: a SectionItem as the composer wrote it for this user. The composer may shorten or
 // re-word headline/summary for length and tone, but copies importance, category, link_to_company,
 // attribution, and sources unchanged from the digest, and never moves an item between sections.
+// Re-wordings name an item by position, `ref` = "SYMBOL.section.n". At review, holdings are rebuilt from the
+// current digests, so a reviewer rewrite (and the brief's earlier wording) is applied only when the item at that
+// position still has the same category, importance, and source_urls as in the brief under review; otherwise it is
+// skipped and the item keeps its digest wording (QA L3). The re-review then checks the whole brief.
 { "headline": "", "summary": "", "importance": 1-5 | null, "category": "", "link_to_company": "", "attribution": "", "source_urls": [""] }
 ```
 
@@ -603,6 +608,20 @@ the web `isBriefViewable`, and the chat `get_todays_brief` tool.
 - Server code using the service role (deliverer, admin, chat tools) is not limited by RLS and must apply
   the viewable rule itself where it shows content to a user.
 
+## Digest access {#digest-access}
+
+QA L1, migration `20261003000000_digest_read_scope.sql`. Who can read the shared research tables through the API
+(the Python services use the service role and are not limited by RLS):
+
+| Table | anon | authenticated | Why |
+|---|---|---|---|
+| `ticker_digests` | none | select only for symbols in the caller's own `holdings` or `watchlist` (policy `"own ticker digests read"`) | A digest shows that someone holds the symbol, and it carries licensed Finnhub `fundamentals`. Kept readable for the caller's own symbols for the planned research-history page (Epic 8). |
+| `market_digests` | none | select | One shared row per day with no per-user data; it is the same market overview every brief shows. |
+| `sector_digests` | none | none | Service role only (`20261001010000`); inputs for the analysts, never shown directly. |
+
+No API role can write any of them. Nothing in `apps/web` reads these tables today; the brief carries what the
+user sees. Covered by `supabase/tests/rls.sql`.
+
 ## Flagged brief release {#brief-release}
 
 A brief that fails review twice has `review_status = 'flagged'` and is not sent (D1 as overridden by PRD
@@ -743,3 +762,4 @@ Claude sign-in (research and chat; details in docs/architecture.md#claude-authen
 | 2026-10-02 | QA fixes for Stories 3.9/3.10: §pipeline-schedule (macro runs first with soft deadline 05:05, sector step inside analyze with soft deadline 05:15, both settings); §market-digest documents `macro_items` and `SharedItem`; new §sector-digest (`sector_digests` table, `importance` on sector items, founder decision 2026-10-02: only items rated >= `SECTOR_WAKE_MIN_IMPORTANCE`, default 3, wake quiet tickers); quiet rule updated. | Dev (James) |
 | 2026-10-02 | Founder decisions for brief emails: links go straight to the site unless `LINK_TRACKING_ENABLED=true` and `LINK_SIGNING_SECRET` is set (QA B1); the "Report an issue" link is removed from the email until its page exists (both until Story 4.6). §brief-email. | Dev (James) |
 | 2026-10-02 | §Environment variables: Claude sign-in variables (Workload Identity on Cloud Run, API key locally) | Architect (Winston) |
+| 2026-10-03 | QA L1: new §digest-access (`ticker_digests` readable only for the caller's own holdings and watchlist; `market_digests` stays readable; `sector_digests` service role only; no API writes). QA L3: §brief rewrite refs are checked against the brief under review. QA NIT: macro `SharedItem.importance` is always null after finalize. | Architect (Winston) / Dev (James) |

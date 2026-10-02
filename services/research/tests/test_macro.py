@@ -111,3 +111,18 @@ async def test_macro_model_failure_falls_back_to_collected_indices() -> None:
     assert [m.change_pct for m in digest.indices] == [0.4, -1.2]
     assert "+0.4%" in digest.summary and "-1.2%" in digest.summary
     assert storage.get_market_digest(RUN_DATE).model == "fallback"
+
+
+def test_finalize_drops_importance_from_macro_items() -> None:
+    """QA NIT: an economy-level rating must not anchor the per-company importance the analysts assign."""
+    from research.agents.macro import finalize_market_digest
+    from research.models import MarketDigest, SharedItem, Source
+
+    url = "https://apnews.com/article/fed-holds-rates"
+    digest = MarketDigest(
+        headline="h", summary="s", indices=[], calendar=[], themes=[],
+        sources=[Source(id=0, title="Fed", url=url, publisher="AP")],
+        macro_items=[SharedItem(headline="Fed holds", summary="s", category="macro", source_ids=[0], importance=4)],
+    )  # fmt: skip
+    out = finalize_market_digest(digest, {url}, make_settings())
+    assert [i.importance for i in out.macro_items] == [None]

@@ -151,6 +151,18 @@ python ../../scripts/check_founder_run.py --user "$FOUNDER_USER_ID" --date "$(da
 `today` means the US/Eastern date; `$(date +%F)` is the Codespace's UTC date, so between 8 pm and midnight
 Eastern pass the date explicitly instead.
 
+Keep `--ignore-deadlines` on every manual rerun of analyze or macro after the soft deadlines (macro 05:05 ET,
+sector step 05:15 ET, analyze 05:45 ET). Without it, a rerun at, say, 10 am skips the macro and sector calls and
+writes their empty fallback digests, and the ticker analysts write "limited coverage" digests. The same applies
+to the Cloud Run job:
+
+```bash
+gcloud run jobs execute research-analyze --region "$REGION"   "--args=^@^--stage@analyze,macro@--ignore-deadlines"
+```
+
+If you rerun analyze after the brief was composed, rerun compose and review too (`--stage compose,review`), so
+the brief matches the new digests.
+
 **Checkpoint 5:** the check prints `OK`, and `http://localhost:3000/briefs/<today>` shows the full brief: each
 holding with news has Company (with a "Key figures" line), Sector & industry, Macro & policy, and
 Market commentary, which says "This part of the brief is coming soon." while `COMMENTARY_SECTION_ENABLED=false`; other empty sections say "Nothing new"; every item shows "Importance n/5" in
