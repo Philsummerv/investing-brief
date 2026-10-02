@@ -157,16 +157,23 @@ class FinnhubClient:
         return sorted(out, key=lambda d: d.ex_date)
 
     async def fundamentals(self, symbol: str, as_of: date) -> Fundamentals | None:
-        """Key figures from /stock/metric. Market cap is reported in millions of USD."""
+        """Key figures from /stock/metric (Finnhub "basic financials").
+
+        Finnhub reports `marketCapitalization` in millions of USD. The metric block has no revenue total, only
+        ratios such as `psTTM` (price-to-sales, trailing 12 months) and `revenuePerShareTTM`, so revenue is derived
+        as market cap / P/S (both from the same response). With either missing, `revenue_ttm` is null and the page
+        says "not available"."""
         data = await self._get("/stock/metric", {"symbol": symbol, "metric": "all"})
         metric = (data or {}).get("metric") if isinstance(data, dict) else None
         if not isinstance(metric, dict) or not metric:
             return None
-        cap = _number(metric, "marketCapitalization")
+        cap = _number(metric, "marketCapitalization")  # millions of USD
+        price_to_sales = _number(metric, "psTTM")
+        revenue = cap / price_to_sales * 1_000_000 if cap and price_to_sales and price_to_sales > 0 else None
         figures = Fundamentals(
             pe_ratio=_number(metric, "peTTM", "peBasicExclExtraTTM", "peNormalizedAnnual"),
             eps_ttm=_number(metric, "epsTTM", "epsBasicExclExtraItemsTTM", "epsInclExtraItemsTTM"),
-            revenue_ttm=_number(metric, "revenueTTM"),
+            revenue_ttm=round(revenue, -6) if revenue is not None else None,
             market_cap=cap * 1_000_000 if cap is not None else None,
             currency="USD",
             as_of=as_of.isoformat(),

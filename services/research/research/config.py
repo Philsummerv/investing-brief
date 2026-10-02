@@ -145,6 +145,10 @@ class Settings(BaseSettings):
     pipeline_enabled: bool = True
     deadline_collect_et: time = time(4, 45)
     deadline_analyze_et: time = time(5, 45)
+    # Soft deadlines inside the analyze window (QA S1): past them, macro uses its index-quote fallback and the shared
+    # sector step stops, so the ticker analysts keep about 30 minutes. No dispatch margin applies to these two.
+    deadline_macro_et: time = time(5, 5)
+    deadline_sector_et: time = time(5, 15)
     deadline_compose_et: time = time(6, 15)
     deadline_review_et: time = time(6, 50)
     # Batches stop being polled, and analysts stop being dispatched, this long before the deadline.
@@ -159,6 +163,9 @@ class Settings(BaseSettings):
     # PRD v0.5 (Story 3.9): provider commentary items kept per symbol, and web searches per shared sector call.
     max_commentary_per_symbol: int = 5
     sector_web_search_max_uses: int = 3
+    # Founder decision 2026-10-02: only shared sector items rated at least this important (1-5, significance to the
+    # industry) wake a quiet ticker. Lower-rated items still reach tickers that are researched anyway.
+    sector_wake_min_importance: int = Field(default=3, ge=1, le=5)
 
     finnhub_api_key: SecretStr | None = None
     sec_user_agent: str = "InvestingBrief/0.1 you@example.com"

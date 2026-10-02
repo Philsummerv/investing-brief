@@ -160,11 +160,18 @@ class SharedContext:
 
     macro_items: list[dict[str, Any]] = field(default_factory=list)
     sector_items: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    sector_wake_min_importance: int = 3
 
     @property
     def sector_codes(self) -> frozenset[str]:
-        """SIC codes with at least one shared sector item today; such an item wakes a quiet ticker (FR14)."""
-        return frozenset(sic for sic, items in self.sector_items.items() if items)
+        """SIC codes with a shared sector item rated >= SECTOR_WAKE_MIN_IMPORTANCE today; such an item wakes a quiet
+        ticker (FR14, founder decision 2026-10-02). Lower-rated items still reach tickers researched anyway."""
+        floor = self.sector_wake_min_importance
+        return frozenset(
+            sic
+            for sic, items in self.sector_items.items()
+            if any((i.get("importance") or 0) >= floor for i in items)
+        )
 
     def urls(self) -> set[str]:
         items = self.macro_items + [i for items in self.sector_items.values() for i in items]
@@ -183,6 +190,7 @@ def _shared_items(items: Sequence[SharedItem], sources: Sequence[Source]) -> lis
                     "summary": item.summary,
                     "category": item.category,
                     "published_at": item.published_at,
+                    "importance": item.importance,
                     "source_urls": [s.url for s in cited],
                     "publishers": [s.publisher for s in cited],
                 }
@@ -190,17 +198,24 @@ def _shared_items(items: Sequence[SharedItem], sources: Sequence[Source]) -> lis
     return out
 
 
-def shared_context(market: MarketDigest | None, sectors: dict[str, SectorDigest]) -> SharedContext:
+def shared_context(
+    market: MarketDigest | None, sectors: dict[str, SectorDigest], *, sector_wake_min_importance: int = 3
+) -> SharedContext:
     return SharedContext(
         macro_items=_shared_items(market.macro_items, market.sources) if market else [],
         sector_items={sic: _shared_items(d.items, d.sources) for sic, d in sectors.items()},
+        sector_wake_min_importance=sector_wake_min_importance,
     )
 
 
-def load_shared_context(storage: Storage, run_date: date) -> SharedContext:
+def load_shared_context(storage: Storage, run_date: date, settings: Settings) -> SharedContext:
     market = storage.get_market_digest(run_date)
     sectors = {sic: sd.digest for sic, sd in storage.get_sector_digests(run_date).items()}
-    return shared_context(market.digest if market else None, sectors)
+    return shared_context(
+        market.digest if market else None,
+        sectors,
+        sector_wake_min_importance=settings.sector_wake_min_importance,
+    )
 
 
 def needs_llm(
@@ -670,7 +685,7 @@ async def analyze(
     )
     raw_by_symbol = storage.get_raw_ticker_data(run_date, symbols)
     if shared is None:
-        shared = load_shared_context(storage, run_date)
+        shared = load_shared_context(storage, run_date, settings)
     sector_codes = shared.sector_codes
     existing = storage.get_ticker_digests(run_date, symbols)
     out: dict[str, TickerDigest] = {}

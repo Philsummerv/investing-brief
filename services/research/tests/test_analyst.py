@@ -214,6 +214,37 @@ def _handler(structure_answers: list):
     return handler
 
 
+def test_only_important_sector_items_wake_a_quiet_ticker() -> None:
+    """Founder decision 2026-10-02: SECTOR_WAKE_MIN_IMPORTANCE (default 3)."""
+
+    def ctx(importance, floor=3):
+        item = {"headline": "h", "summary": "s", "category": "sector", "published_at": None,
+                "importance": importance, "source_urls": [SECTOR_URL], "publishers": ["Reuters"]}  # fmt: skip
+        return SharedContext(sector_items={"3674": [item]}, sector_wake_min_importance=floor)
+
+    assert ctx(3).sector_codes == {"3674"}
+    assert ctx(2).sector_codes == frozenset() and ctx(None).sector_codes == frozenset()
+    assert ctx(2, floor=2).sector_codes == {"3674"}
+    assert make_settings().sector_wake_min_importance == 3
+
+
+async def test_low_rated_sector_item_still_reaches_a_ticker_researched_anyway() -> None:
+    storage = InMemoryStorage()
+    storage.upsert_raw_ticker_data(RUN_DATE, _newsy().model_copy(update={"industry": SEMIS}))
+    storage.upsert_raw_ticker_data(
+        RUN_DATE, _quiet().model_copy(update={"symbol": "QCOM", "industry": SEMIS})
+    )
+    low = _shared()
+    low.sector_items["3674"][0]["importance"] = 2
+    llm = FakeLLM(_handler([analyst_output("AAPL")]))
+
+    await analyze(storage, llm, make_settings(), RUN_DATE, ["AAPL", "QCOM"], shared=low)
+
+    assert llm.tags() == ["analyst:AAPL:research", "analyst:AAPL:structure"]  # QCOM stays quiet
+    assert "Chip supply eases" in llm.calls[0][1].user  # AAPL still sees the item
+    assert storage.get_ticker_digests(RUN_DATE)["QCOM"].model is None
+
+
 def _shared() -> SharedContext:
     return SharedContext(
         macro_items=[
@@ -223,7 +254,7 @@ def _shared() -> SharedContext:
         sector_items={
             "3674": [
                 {"headline": "Chip supply eases", "summary": "s", "category": "sector", "published_at": None,
-                 "source_urls": [SECTOR_URL], "publishers": ["Reuters"]}
+                 "importance": 3, "source_urls": [SECTOR_URL], "publishers": ["Reuters"]}
             ]
         },
     )  # fmt: skip
@@ -414,12 +445,16 @@ async def test_shared_context_is_loaded_from_storage() -> None:
         RUN_DATE,
         SectorDigest(
             sic_code="3674",
-            items=[SharedItem(headline="Chip supply eases", summary="s", category="sector", source_ids=[0])],
+            items=[
+                SharedItem(
+                    headline="Chip supply eases", summary="s", category="sector", source_ids=[0], importance=3
+                )
+            ],
             sources=[Source(id=0, title="Chips", url=SECTOR_URL, publisher="Reuters")],
         ),
         model="claude-opus-5",
     )
-    shared = ticker_analyst.load_shared_context(storage, RUN_DATE)
+    shared = ticker_analyst.load_shared_context(storage, RUN_DATE, make_settings())
     assert shared.macro_items[0]["source_urls"] == [MACRO_URL]
     assert shared.sector_codes == {"3674"}
     assert shared.urls() == {MACRO_URL, SECTOR_URL}
