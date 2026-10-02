@@ -182,6 +182,11 @@ class Settings(BaseSettings):
     twilio_auth_token: SecretStr | None = None
     twilio_from_number: str | None = None
     unsubscribe_signing_secret: SecretStr | None = None
+    # Signs first-party /r/ links in brief emails (docs/CONTRACTS.md#engagement).
+    link_signing_secret: SecretStr | None = None
+    # QA B1 / founder decision 2026-10-02: email links go straight to the site until click tracking (Story 4.6)
+    # exists. Links become signed /r/ links only when this is true AND LINK_SIGNING_SECRET is set.
+    link_tracking_enabled: bool = False
 
     delivery_max_attempts: int = 3
 

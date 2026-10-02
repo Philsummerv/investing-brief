@@ -6,6 +6,58 @@ import type { PersonalizationMode } from "@/lib/flags";
 
 const str = z.string().catch("");
 const strArray = z.array(z.string()).catch([]);
+const num = z.number().nullable().catch(null);
+
+/** PRD FR42: fixed order and display names, everywhere (docs/CONTRACTS.md#four-sections). */
+export const SECTION_KEYS = ["company", "sector", "macro", "commentary"] as const;
+export type SectionKey = (typeof SECTION_KEYS)[number];
+export const SECTION_TITLES: Record<SectionKey, string> = {
+  company: "Company",
+  sector: "Sector & industry",
+  macro: "Macro & policy",
+  commentary: "Market commentary",
+};
+
+/** Founder decision 2026-10-01: shown in place of commentary items while COMMENTARY_SECTION_ENABLED is false. */
+export const COMMENTARY_COMING_SOON = "This part of the brief is coming soon.";
+
+const sectionItemSchema = z.object({
+  headline: str,
+  summary: str,
+  // Integer 1-5, or null on code-built (degraded) items: "Unable to determine accurate importance rating" (PRD D21, founder 2026-10-01).
+  importance: z.number().int().min(1).max(5).nullable().catch(null),
+  category: str,
+  link_to_company: str,
+  attribution: str,
+  source_urls: strArray,
+});
+
+const fundamentalsSchema = z
+  .object({
+    pe_ratio: num,
+    eps_ttm: num,
+    revenue_ttm: num,
+    market_cap: num,
+    currency: str,
+    as_of: str,
+    source: str,
+    url: str,
+  })
+  .nullable()
+  .catch(null);
+
+const holdingSchema = z.object({
+  symbol: str,
+  materiality: z.number().min(0).max(5).catch(0),
+  coverage: z.enum(["full", "quiet", "limited", "unavailable"]).catch("full"),
+  fundamentals: fundamentalsSchema,
+  // All four keys (company, sector, macro, commentary); commentary is empty while the section is switched off.
+  sections: z.record(z.string(), z.array(sectionItemSchema).catch([])).catch({}),
+});
+
+export type BriefSectionItem = z.infer<typeof sectionItemSchema>;
+export type BriefHolding = z.infer<typeof holdingSchema>;
+export type KeyFigures = NonNullable<z.infer<typeof fundamentalsSchema>>;
 
 export const briefContentSchema = z.object({
   title: str,
@@ -26,6 +78,9 @@ export const briefContentSchema = z.object({
   quiet_holdings: strArray,
   upcoming: z.array(z.object({ date: str, symbol: str, event: str })).catch([]),
   learning_note: z.object({ term: str, explanation: str }).nullable().catch(null),
+  // PRD v0.5 (F8, F9). Absent on older briefs, which keep the earlier layout.
+  email_teaser: str,
+  holdings: z.array(holdingSchema).catch([]),
 });
 
 export type BriefContent = z.infer<typeof briefContentSchema>;
@@ -73,4 +128,49 @@ export function hostname(url: string): string {
   } catch {
     return url;
   }
+}
+
+/** The holding's four sections in the fixed FR42 order; a missing key reads as an empty section. */
+export function orderedSections(holding: BriefHolding): { key: SectionKey; title: string; items: BriefSectionItem[] }[] {
+  return SECTION_KEYS.map((key) => ({
+    key,
+    title: SECTION_TITLES[key],
+    items: holding.sections[key] ?? [],
+  }));
+}
+
+/** FR43: a neutral text label. Never a colour, arrow, or icon. Null: the D21 wording (founder 2026-10-01). */
+export function importanceLabel(importance: number | null): string {
+  return importance === null ? "Unable to determine accurate importance rating" : `Importance ${importance}/5`;
+}
+
+export function hasNews(holding: BriefHolding): boolean {
+  return (
+    (holding.coverage === "full" || holding.coverage === "limited") &&
+    Object.values(holding.sections).some((items) => items.length > 0)
+  );
+}
+
+function money(value: number): string {
+  const abs = Math.abs(value);
+  const [div, suffix] = abs >= 1e12 ? [1e12, "T"] : abs >= 1e9 ? [1e9, "B"] : abs >= 1e6 ? [1e6, "M"] : [1, ""];
+  return `$${(value / div).toFixed(2)}${suffix}`;
+}
+
+/** The Company section's "Key figures" line (FR42): data with its as-of date and source, never model-written. */
+export function keyFiguresLine(figures: KeyFigures | null): string | null {
+  if (!figures) return null;
+  const parts: string[] = [];
+  if (figures.pe_ratio !== null) parts.push(`P/E ${figures.pe_ratio.toFixed(1)}`);
+  if (figures.eps_ttm !== null) parts.push(`EPS (12 months) ${money(figures.eps_ttm)}`);
+  // Finnhub gives no revenue total; research derives it from market cap and P/S, or leaves it null (QA S5).
+  parts.push(
+    figures.revenue_ttm !== null ? `Revenue (12 months) ${money(figures.revenue_ttm)}` : "Revenue (12 months) not available",
+  );
+  if (figures.market_cap !== null) parts.push(`Market cap ${money(figures.market_cap)}`);
+  if (parts.length === 1 && figures.revenue_ttm === null) return null; // nothing but "not available"
+  const meta = [figures.as_of ? `as of ${figures.as_of}` : "", figures.source ? `source: ${figures.source}` : ""]
+    .filter(Boolean)
+    .join(", ");
+  return meta ? `${parts.join(" · ")} (${meta})` : parts.join(" · ");
 }

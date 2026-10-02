@@ -10,7 +10,7 @@ import { briefDayState, nextWeekdayAfter } from "@/lib/brief-state";
 import { loadProfile } from "@/lib/data";
 import { formatLongDate, isIsoDate, localDate, localTime, timezoneLabel } from "@/lib/dates";
 import { formatTime12h, toHHMM } from "@/lib/delivery";
-import { personalizationMode } from "@/lib/flags";
+import { commentaryEnabled, personalizationMode } from "@/lib/flags";
 import { requireUser } from "@/lib/supabase/server";
 
 export async function generateMetadata({ params }: PageProps<"/briefs/[date]">): Promise<Metadata> {
@@ -80,7 +80,7 @@ export default async function BriefPage({ params }: PageProps<"/briefs/[date]">)
           />
         </Card>
       ) : content ? (
-        <BriefView brief={content} />
+        <BriefView brief={content} commentaryEnabled={commentaryEnabled()} />
       ) : markdown ? (
         // Fallback for briefs without structured items. Rendered as plain text, never as HTML.
         <div className="whitespace-pre-wrap rounded-lg border border-stone-200 bg-white p-6 leading-relaxed text-stone-800">

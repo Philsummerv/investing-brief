@@ -284,7 +284,7 @@ export type LinkClickRow = {
   created_at: string;
   user_id: string;
   brief_id: string | null;
-  kind: "source" | "brief" | "report_issue" | "survey" | "archive_view";
+  kind: "source" | "brief" | "report_issue" | "survey" | "chat" | "archive_view";
   url: string | null;
 };
 

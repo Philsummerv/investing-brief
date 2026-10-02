@@ -21,12 +21,21 @@ from research.agents.claude_client import (
     execute,
     output_schema,
 )
-from research.agents.composer import ComposeContext, build_context, composer_system, finalize_brief
-from research.agents.digest_utils import dumps
-from research.config import PersonalizationMode, Settings
+from research.agents.composer import ComposeContext, composer_system, context_for, finalize_brief
+from research.agents.digest_utils import domain_allowed, dumps
+from research.config import REPUTABLE_DOMAINS, PersonalizationMode, Settings
 from research.db import Storage
 from research.deliver.render import render_brief, unsubscribe_token
-from research.models import SMS_TEXT_MAX, Brief, BriefRecord, Profile, ReviewResult, Violation
+from research.models import (
+    EMAIL_TEASER_MAX,
+    SMS_TEXT_MAX,
+    Brief,
+    BriefRecord,
+    ComposerOutput,
+    Profile,
+    ReviewResult,
+    Violation,
+)
 from research.policy import (
     ADVICE_POLICY_FORMAT_ONLY,
     ADVICE_POLICY_GOAL_AWARE,
@@ -89,11 +98,16 @@ def reviewer_system(mode: PersonalizationMode) -> str:
 
 
 def _brief_for_prompt(brief: Brief, mode: PersonalizationMode) -> dict[str, Any]:
-    """format_only prompts never show the (always empty) personal-relevance field."""
+    """format_only prompts never show the (always empty) personal-relevance field. Holding items carry a `ref`
+    so a rewrite can re-word one (`item_rewrites`)."""
     data = brief.model_dump(mode="json")
     if mode != "goal_aware":
         for item in data["items"]:
             item.pop("relevance_to_goals", None)
+    for h in data.get("holdings", []):
+        for key, items in h["sections"].items():
+            for n, item in enumerate(items):
+                item["ref"] = f"{h['symbol']}.{key}.{n}"
     return data
 
 
@@ -101,8 +115,11 @@ REWRITE_INSTRUCTIONS = """
 You are now revising a brief that failed compliance review. Fix every listed violation with the \
 smallest change that makes the text compliant: turn directives into neutral explanations or \
 questions to research, attribute or remove forecasts, remove price targets and allocations, and \
-delete any claim the digests do not support. Keep everything else the same, including the title and \
-item order.
+delete any claim the digests do not support. Keep everything else the same, including the title. \
+A violation inside a holding item is fixed with an `item_rewrites` entry for that item's `ref`: a new \
+headline and summary, plus a new `link_to_company` (macro and sector items) or `attribution` wording \
+(commentary, still naming the same source) when the violation is there. Section, importance, and sources \
+can't change.
 """
 
 
@@ -155,6 +172,16 @@ def precheck(brief: Brief, ctx: ComposeContext) -> list[Violation]:
                 explanation="Market summary cites no source",
             )
         )
+    violations += _four_section_checks(brief, ctx)
+    if len(brief.email_teaser) > EMAIL_TEASER_MAX:
+        violations.append(
+            Violation(
+                rule="other",
+                field="email_teaser",
+                excerpt=brief.email_teaser[:60],
+                explanation=f"Over {EMAIL_TEASER_MAX} characters",
+            )
+        )
     if len(brief.sms_text) > SMS_TEXT_MAX:
         violations.append(
             Violation(
@@ -167,9 +194,52 @@ def precheck(brief: Brief, ctx: ComposeContext) -> list[Violation]:
     return violations
 
 
+def _four_section_checks(brief: Brief, ctx: ComposeContext) -> list[Violation]:
+    """FR20 deterministic checks on the four sections (PRD v0.5, Story 4.2 AC5 / 4.11 AC5)."""
+    found: list[Violation] = []
+
+    def add(rule: str, where: str, excerpt: str, why: str) -> None:
+        found.append(Violation(rule=rule, field=where, excerpt=excerpt[:120], explanation=why))  # type: ignore[arg-type]
+
+    for h in brief.holdings:
+        if h.sections.get("commentary") and not ctx.commentary_visible:
+            add("other", f"holdings[{h.symbol}].sections.commentary", h.symbol,
+                "Market commentary while COMMENTARY_SECTION_ENABLED is false (FR44)")  # fmt: skip
+        for key, items in h.sections.items():
+            for n, item in enumerate(items):
+                where = f"holdings[{h.symbol}].sections.{key}[{n}]"
+                imp = item.importance
+                if imp is not None and (isinstance(imp, bool) or not 1 <= imp <= 5):
+                    add(
+                        "importance_framing",
+                        f"{where}.importance",
+                        str(imp),
+                        "Importance must be an integer 1-5",
+                    )
+                if not item.source_urls:
+                    add("missing_source", f"{where}.source_urls", item.headline, "Item has no source URL")
+                elif not all(
+                    u in ctx.allowed_urls or domain_allowed(u, REPUTABLE_DOMAINS) for u in item.source_urls
+                ):
+                    add(
+                        "unverified_source",
+                        f"{where}.source_urls",
+                        item.headline,
+                        "Source not from the digest",
+                    )
+                if key == "macro" and not item.link_to_company.strip():
+                    add("missing_link", f"{where}.link_to_company", item.headline,
+                        "Macro & policy item without a stated link to the company")  # fmt: skip
+                if key == "commentary" and not item.attribution.strip():
+                    add("missing_attribution", f"{where}.attribution", item.headline,
+                        "Market commentary item without a named source")  # fmt: skip
+    return found
+
+
 def _evidence(ctx: ComposeContext) -> dict[str, Any]:
     return {
-        "featured_digests": [c.digest.model_dump(mode="json") for c in ctx.featured],
+        # Every symbol in the brief (all holdings, not just featured ones), so no item lacks its evidence (QA S2).
+        "digests": [d.model_dump(mode="json") for d in ctx.evidence_digests.values()],
         "market_digest": ctx.market.model_dump(mode="json") if ctx.market else None,
     }
 
@@ -207,7 +277,7 @@ def rewrite_request(
         user=user,
         max_tokens=settings.max_tokens_composer,
         effort=settings.effort_composer,
-        output_schema=output_schema(Brief),
+        output_schema=output_schema(ComposerOutput),
         user_id=ctx.profile.user_id,
     )
 
@@ -256,7 +326,7 @@ def _mark_ready(
     review_status: str,
     notes: dict[str, Any],
 ) -> str:
-    rendered = render_brief(brief, profile, record.date, settings)
+    rendered = render_brief(brief, profile, record.date, settings, brief_id=record.id)
     if (
         DISCLAIMER_LONG not in rendered.html
         or SMS_FOOTER not in rendered.sms
@@ -318,7 +388,7 @@ async def review(
     contexts: dict[str, ComposeContext] = {}
     recs: dict[str, BriefRecord] = {}
     for record in records:
-        ctx = build_context(storage, by_user[record.user_id], run_date, mode=settings.personalization_mode)
+        ctx = context_for(storage, by_user[record.user_id], run_date, settings)
         try:
             brief = Brief.model_validate(record.items)
         except ValidationError as exc:
@@ -356,7 +426,7 @@ async def review(
         try:
             if isinstance(result, LLMError):
                 raise result
-            rewritten[uid] = finalize_brief(result.parse(Brief), contexts[uid])
+            rewritten[uid] = finalize_brief(result.parse(ComposerOutput), contexts[uid], base=briefs[uid])
         except (LLMError, ValidationError) as exc:
             notes["rewrite_error"] = str(exc)
             if isinstance(exc, DeadlineMissedError):

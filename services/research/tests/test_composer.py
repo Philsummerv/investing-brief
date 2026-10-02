@@ -18,7 +18,7 @@ from research.agents.composer import (
     select_featured,
 )
 from research.agents.ticker_analyst import degraded_digest
-from research.models import BriefItem, Holding, NewsItem
+from research.models import BriefItem, ComposerOutput, Holding, NewsItem
 from research.policy import (
     ADVICE_POLICY_FORMAT_ONLY,
     ADVICE_POLICY_GOAL_AWARE,
@@ -148,7 +148,10 @@ def test_finalize_brief_applies_code_owned_fields(mode: str) -> None:
     model_brief.items.append(extra)
     model_brief.market.source_urls = [MARKET_URL, REUTERS_URL]
 
-    brief = finalize_brief(model_brief, ctx)
+    output = ComposerOutput.model_validate(
+        model_brief.model_dump() | {"goal_notes": [{"symbol": "aapl", "text": "Buybacks return cash."}]}
+    )
+    brief = finalize_brief(output, ctx)
 
     assert brief.title == "Your brief for Wed, Sep 16"
     assert [i.symbol for i in brief.items] == ["AAPL"]
@@ -161,7 +164,7 @@ def test_finalize_brief_applies_code_owned_fields(mode: str) -> None:
     if mode == "format_only":
         assert brief.items[0].relevance_to_goals == ""
     else:
-        assert brief.items[0].relevance_to_goals.startswith("Buybacks")
+        assert brief.items[0].relevance_to_goals == "Buybacks return cash."  # goal_notes, goal_aware only
 
 
 GOAL_PROFILE = {

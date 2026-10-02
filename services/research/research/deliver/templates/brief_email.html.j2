@@ -7,7 +7,7 @@
 <title>{{ brief.title }}</title>
 </head>
 <body style="margin:0;padding:0;background-color:#f4f4f0;">
-<span style="display:none;font-size:1px;color:#f4f4f0;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;">{{ brief.intro }}</span>
+<span style="display:none;font-size:1px;color:#f4f4f0;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;">{{ teaser }}</span>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f4f4f0;">
   <tr>
     <td align="center" style="padding:24px 12px;">
@@ -17,81 +17,32 @@
             <p style="margin:0 0 4px 0;font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#6b6b63;">Investing Brief</p>
             <h1 style="margin:0 0 12px 0;font-size:22px;line-height:28px;color:#1d1d1b;">{{ brief.title }}</h1>
             <p style="margin:0 0 12px 0;font-size:12px;line-height:18px;color:#6b6b63;">{{ disclaimer_short }}</p>
-            <p style="margin:0;font-size:16px;line-height:24px;color:#1d1d1b;">{% if greeting_name %}Good morning, {{ greeting_name }}. {% endif %}{{ brief.intro }}</p>
+            <p style="margin:0;font-size:16px;line-height:24px;color:#1d1d1b;">{% if greeting_name %}Good morning, {{ greeting_name }}. {% endif %}{{ teaser }}</p>
           </td>
         </tr>
-{% for item in brief.items %}
-        <tr>
-          <td style="padding:20px 28px 0 28px;font-family:Arial,Helvetica,sans-serif;">
-            <p style="margin:0 0 4px 0;font-size:12px;font-weight:bold;letter-spacing:1px;color:#2f5d8a;">{{ item.symbol }}</p>
-            <h2 style="margin:0 0 8px 0;font-size:18px;line-height:24px;color:#1d1d1b;">{{ item.headline }}</h2>
-            <p style="margin:0 0 8px 0;font-size:15px;line-height:23px;color:#1d1d1b;">{{ item.body }}</p>
-{% if item.relevance_to_goals %}
-            <p style="margin:0 0 8px 0;font-size:14px;line-height:21px;color:#3d3d38;"><strong>Why it may matter to you:</strong> {{ item.relevance_to_goals }}</p>
-{% endif %}
-{% if item.source_urls %}
-            <p style="margin:0;font-size:12px;line-height:18px;color:#6b6b63;">Sources:{% for url in item.source_urls %} <a href="{{ url }}" style="color:#2f5d8a;">[{{ loop.index }}]</a>{% endfor %}</p>
-{% endif %}
-          </td>
-        </tr>
-{% endfor %}
-{% if brief.quiet_holdings %}
-        <tr>
-          <td style="padding:20px 28px 0 28px;font-family:Arial,Helvetica,sans-serif;">
-            <p style="margin:0;font-size:14px;line-height:21px;color:#3d3d38;"><strong>Nothing notable today:</strong> {{ brief.quiet_holdings | join(", ") }}</p>
-          </td>
-        </tr>
-{% endif %}
-{% if brief.market.summary %}
+{% if holdings %}
         <tr>
           <td style="padding:16px 28px 0 28px;font-family:Arial,Helvetica,sans-serif;">
-            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f7f7f3;">
-              <tr>
-                <td style="padding:14px 16px;">
-                  <h2 style="margin:0 0 6px 0;font-size:14px;text-transform:uppercase;letter-spacing:1px;color:#3d3d38;">Markets</h2>
-                  <p style="margin:0;font-size:15px;line-height:22px;color:#1d1d1b;">{{ brief.market.summary }}</p>
-{% if brief.market.source_urls %}
-                  <p style="margin:8px 0 0 0;font-size:12px;line-height:18px;color:#6b6b63;">Sources:{% for url in brief.market.source_urls %} <a href="{{ url }}" style="color:#2f5d8a;">[{{ loop.index }}]</a>{% endfor %}</p>
-{% endif %}
-                </td>
-              </tr>
-            </table>
-          </td>
-        </tr>
-{% endif %}
-{% if brief.upcoming %}
-        <tr>
-          <td style="padding:20px 28px 0 28px;font-family:Arial,Helvetica,sans-serif;">
-            <h2 style="margin:0 0 6px 0;font-size:14px;text-transform:uppercase;letter-spacing:1px;color:#3d3d38;">Coming up</h2>
+            <h2 style="margin:0 0 6px 0;font-size:14px;text-transform:uppercase;letter-spacing:1px;color:#3d3d38;">Something new today</h2>
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-{% for up in brief.upcoming %}
+{% for symbol, headline in holdings %}
               <tr>
-                <td width="90" valign="top" style="padding:3px 0;font-size:14px;line-height:20px;color:#6b6b63;">{{ up.date }}</td>
-                <td width="60" valign="top" style="padding:3px 0;font-size:14px;line-height:20px;font-weight:bold;color:#1d1d1b;">{{ up.symbol }}</td>
-                <td valign="top" style="padding:3px 0;font-size:14px;line-height:20px;color:#1d1d1b;">{{ up.event }}</td>
+                <td width="70" valign="top" style="padding:4px 0;font-size:14px;line-height:20px;font-weight:bold;color:#1d1d1b;">{{ symbol }}</td>
+                <td valign="top" style="padding:4px 0;font-size:14px;line-height:20px;color:#1d1d1b;">{{ headline }}</td>
               </tr>
 {% endfor %}
             </table>
           </td>
         </tr>
 {% endif %}
-{% if brief.learning_note %}
         <tr>
           <td style="padding:20px 28px 0 28px;font-family:Arial,Helvetica,sans-serif;">
-            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-left:3px solid #2f5d8a;">
-              <tr>
-                <td style="padding:4px 0 4px 14px;">
-                  <p style="margin:0 0 4px 0;font-size:14px;font-weight:bold;color:#1d1d1b;">Learn: {{ brief.learning_note.term }}</p>
-                  <p style="margin:0;font-size:14px;line-height:21px;color:#3d3d38;">{{ brief.learning_note.explanation }}</p>
-                </td>
-              </tr>
-            </table>
+            <a href="{{ full_brief_url }}" style="display:inline-block;padding:10px 18px;background-color:#2f5d8a;color:#ffffff;font-size:15px;font-weight:bold;text-decoration:none;border-radius:4px;">Read your full brief</a>
           </td>
         </tr>
-{% endif %}
         <tr>
-          <td style="padding:24px 28px;font-family:Arial,Helvetica,sans-serif;">
-            <p style="margin:0;font-size:14px;line-height:21px;color:#1d1d1b;"><a href="{{ brief_url }}" style="color:#2f5d8a;">Read this brief online</a> &middot; <a href="{{ chat_url }}" style="color:#2f5d8a;">Ask a question in chat</a></p>
+          <td style="padding:14px 28px 24px 28px;font-family:Arial,Helvetica,sans-serif;">
+            <p style="margin:0;font-size:14px;line-height:21px;color:#1d1d1b;"><a href="{{ chat_url }}" style="color:#2f5d8a;">Ask a question in chat</a></p>
           </td>
         </tr>
         <tr>

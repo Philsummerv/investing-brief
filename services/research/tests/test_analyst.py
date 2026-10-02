@@ -365,7 +365,9 @@ async def test_degraded_digest_items_go_in_company_unrated() -> None:
     d = (await analyze(storage, llm, make_settings(), RUN_DATE, ["AAPL"]))["AAPL"]
 
     assert [i.headline for i in d.sections.company] == ["Filed Form 8-K", "Apple shares rise"]
-    assert all(i.importance is None for i in d.sections.company)  # PRD D21: "Importance: not rated"
+    assert all(
+        i.importance is None for i in d.sections.company
+    )  # PRD D21: "Unable to determine accurate importance rating"
     assert d.sections.sector == d.sections.macro == d.sections.commentary == []
     assert d.fundamentals == FIGURES
 

@@ -417,15 +417,81 @@ class LearningNote(BaseModel):
     explanation: str
 
 
+EMAIL_TEASER_MAX = 400
+Coverage = Literal["full", "quiet", "limited", "unavailable"]
+
+
+class BriefSectionItem(BaseModel):
+    """docs/CONTRACTS.md#brief BriefSectionItem: copied from the digest by code. The composer may re-word only
+    `headline` and `summary`; importance, category, link, attribution, and sources never change."""
+
+    headline: str
+    summary: str
+    importance: int | None
+    category: str
+    link_to_company: str = ""
+    attribution: str = ""
+    source_urls: list[str]
+
+
+class BriefHolding(BaseModel):
+    symbol: str
+    materiality: int = Field(description="Highest importance among the items this reader can see; 0 if none")
+    coverage: Coverage
+    fundamentals: Fundamentals | None = None
+    # Always the four keys in the fixed order company, sector, macro, commentary. While COMMENTARY_SECTION_ENABLED is
+    # false, `commentary` is an empty list and the page shows "This part of the brief is coming soon." (founder,
+    # 2026-10-01; docs/CONTRACTS.md#four-sections).
+    sections: dict[str, list[BriefSectionItem]]
+
+
 class Brief(BaseModel):
     title: str
     intro: str
     market: MarketSection
-    items: list[BriefItem]
-    quiet_holdings: list[str]
+    items: list[BriefItem]  # DEPRECATED (v0.5): derived by code from `holdings` (and notable watchlist names)
+    quiet_holdings: list[str]  # DEPRECATED (v0.5): derived by code from `holdings`
     upcoming: list[BriefUpcoming]
     learning_note: LearningNote | None
     sms_text: str = Field(description=f"At most {SMS_TEXT_MAX} characters, no disclaimer")
+    # PRD v0.5 (F8, F9). Defaults keep briefs stored before v0.5 valid.
+    email_teaser: str = ""
+    holdings: list[BriefHolding] = Field(default_factory=list)
+
+
+class ItemRewrite(BaseModel):
+    ref: str = Field(description='Which item, as "<SYMBOL>.<section>.<index>", e.g. "AAPL.company.0"')
+    headline: str
+    summary: str
+    # QA S3: the rewriter can also fix the wording of these two, with guardrails in code: `link_to_company` only on
+    # macro and sector items and never empty; `attribution` only on commentary and it must still name the source.
+    link_to_company: str | None = None
+    attribution: str | None = None
+
+
+class GoalNote(BaseModel):
+    symbol: str
+    text: str
+
+
+class ComposerOutput(BaseModel):
+    """What the composer (and the rewriter) may write. Everything else in a brief is built by code."""
+
+    title: str
+    intro: str
+    market: MarketSection
+    # Empty: code writes a teaser from the holdings with news.
+    email_teaser: str = Field(
+        default="", description=f"2-4 plain sentences, at most {EMAIL_TEASER_MAX} characters, no link"
+    )
+    sms_text: str = Field(description=f"At most {SMS_TEXT_MAX} characters, no disclaimer")
+    learning_note: LearningNote | None
+    item_rewrites: list[ItemRewrite] = Field(
+        default_factory=list,
+        description="Optional shorter or plainer wording for a holding item; leave empty to keep the digest text",
+    )
+    # goal_aware mode only (ignored in format_only): per-symbol relevance to the reader's stated goals.
+    goal_notes: list[GoalNote] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------

@@ -1,4 +1,10 @@
-"""Stage 4: one personalized brief per user, ranked by materiality x position weight."""
+"""Stage 4: one brief per user.
+
+PRD v0.5 (F8, F9): code builds each holding's four sections from the shared digests (fixed order, items by
+importance, commentary only while COMMENTARY_SECTION_ENABLED is true); the model writes only the intro, the market summary,
+the email teaser, the SMS teaser, the learning note, and optional re-wordings of item headlines and summaries.
+Holding order is materiality-only in `format_only` and materiality x position weight in `goal_aware`.
+"""
 
 from __future__ import annotations
 
@@ -22,14 +28,22 @@ from research.agents.claude_client import (
 from research.agents.digest_utils import dumps, is_limited, is_unavailable
 from research.calendar_utils import brief_title
 from research.config import PersonalizationMode, Settings
-from research.db import Storage
+from research.db import Storage, StoredDigest
 from research.models import (
+    EMAIL_TEASER_MAX,
+    SECTION_KEYS,
     SMS_TEXT_MAX,
     Brief,
+    BriefHolding,
+    BriefItem,
+    BriefSectionItem,
     BriefUpcoming,
+    ComposerOutput,
+    Coverage,
     Holding,
     MarketDigest,
     Profile,
+    SectionItem,
     TickerDigest,
 )
 from research.policy import (
@@ -42,6 +56,8 @@ from research.policy import (
 log = logging.getLogger(__name__)
 
 MAX_ITEMS = {"short": 3, "standard": 6}
+# Items per section on the full brief page, by brief_length (Story 4.11).
+MAX_SECTION_ITEMS = {"short": 2, "standard": 5}
 MAX_WATCHLIST_ITEMS = 2
 WATCHLIST_MIN_MATERIALITY = 3
 UPCOMING_DAYS = 14
@@ -51,12 +67,19 @@ SMS_TARGET_CHARS = 200
 _COMMON_FIELD_RULES = f"""\
 - `title`: use the exact title given in the request.
 - `market.summary`: 1-3 sentences drawn from the market digest; `market.source_urls` from its sources.
-- `quiet_holdings` and `upcoming`: return empty lists; code fills them in.
+- `email_teaser`: 2-4 plain sentences (at most {EMAIL_TEASER_MAX} characters) saying which holdings have \
+something new today, in the order given. No links, no disclaimer, no ratings, no advice. If nothing is new, \
+say so in one sentence. It is the body of a short email that links to the full brief.
 - `learning_note`: null when the request's `learning_note_enabled` is false. Otherwise one term from \
 today's brief explained simply: always include one for beginners, include one for intermediate readers \
 when a term deserves it, and use null for advanced readers unless a concept is genuinely unusual.
-- Featured entries with `limited_coverage: true` have only collected facts (filings, headlines, price \
-move) and no analyst explanation. Keep those items to the collected facts and add no interpretation.
+- `item_rewrites`: optional. Each holding item in the request has a `ref`. To shorten an item for the \
+reader's length or make it plainer for their tone, return its `ref` with a new `headline` and `summary`. \
+Keep the facts; never change what section an item is in, its importance, or its sources (code keeps \
+those). A macro or sector item's `link_to_company` and a commentary item's `attribution` may be re-worded the \
+same way (the attribution must still name the same source). Leave the list empty to use the digest wording.
+- Holdings with `limited_coverage: true` have only collected facts (filings, headlines, price move) and \
+no analyst explanation. Add no interpretation for them.
 - `sms_text`: a plain-text teaser of at most {SMS_TARGET_CHARS} characters naming the one or two \
 most important developments. No links, no emoji, no disclaimer (code appends those).
 """
@@ -89,16 +112,14 @@ market, and why this kind of news can matter to long-term investors in general. 
 reader what to do and never refers to their personal circumstances, finances, or position sizes.
 
 Each request gives you the reader's format preferences (experience, interests, exclusions, length, \
-tone), the symbols they follow, research digests for symbols with news ranked by materiality, a list \
-of quiet symbols, and the day's market digest. The response format is enforced by a JSON schema.
+tone), the symbols they follow, the holdings with news (each with its research in four sections: Company, \
+Sector & industry, Macro & policy, Market commentary, every item rated for importance to the company), a \
+list of quiet symbols, and the day's market digest. Code lays out the full brief from those sections; you \
+write the framing around them. The response format is enforced by a JSON schema.
 
 Field rules:
 {_COMMON_FIELD_RULES}\
 - `intro`: 1-2 sentences of general educational context for today's most important development.
-- `items`: one per featured development, in the order given (ranked by materiality). `headline` is \
-one neutral line. `body` explains what happened and why this kind of news can matter to long-term \
-investors in general. Leave the per-item personal relevance field empty. `materiality` copies the \
-digest's score. `source_urls` lists the URLs from that digest's sources that support the item.
 
 {_writing_rules(ADVICE_POLICY_FORMAT_ONLY)}"""
 
@@ -107,19 +128,17 @@ You write Investing Brief, a personalized morning research brief for a US retail
 brief is educational: it explains what happened to the reader's holdings and the market, and why \
 it may matter given the goals the reader told us. It never tells them what to do.
 
-Each request gives you the reader's questionnaire answers, their holdings with portfolio weights, \
-ranked research digests for holdings with news, a list of quiet holdings, and the day's market digest. \
-The response format is enforced by a JSON schema.
+Each request gives you the reader's questionnaire answers, their holdings with portfolio weights, the \
+holdings with news (each with its research in four sections, every item rated for importance to the \
+company), a list of quiet holdings, and the day's market digest. Code lays out the full brief from those \
+sections; you write the framing around them. The response format is enforced by a JSON schema.
 
 Field rules:
 {_COMMON_FIELD_RULES}\
 - `intro`: 1-2 sentences connecting today's most important development to the reader's stated goals.
-- `items`: one per featured development, in the order given (it is already ranked by materiality \
-times position size). `headline` is one neutral line. `body` explains what happened and why it may \
-matter. `relevance_to_goals` relates it to the reader's stated goals, time horizon, or interests in \
-one or two sentences (for example what an income-focused investor might want to understand about a \
-dividend change) without suggesting any action. `materiality` copies the digest's score. \
-`source_urls` lists the URLs from that digest's sources that support the item.
+- `goal_notes`: for each featured holding, optionally one or two sentences relating it to the reader's \
+stated goals, time horizon, or interests (for example what an income-focused investor might want to \
+understand about a dividend change) without suggesting any action.
 
 {_writing_rules(ADVICE_POLICY_GOAL_AWARE)}"""
 
@@ -165,6 +184,14 @@ class ComposeContext:
     # Held symbols with a "coverage unavailable" digest or no digest row (CONTRACTS §degraded-digests).
     coverage_unavailable: list[str] = field(default_factory=list)
     learning_note_enabled: bool = True
+    # PRD v0.5: every held symbol's four sections, in brief order (built by code), and the commentary gate.
+    holdings: list[BriefHolding] = field(default_factory=list)
+    commentary_visible: bool = False
+    # Four-section views of featured watchlist-only names (they appear in the deprecated `items` only).
+    watch_holdings: dict[str, BriefHolding] = field(default_factory=dict)
+    # Every digest behind the brief (all holdings plus featured watchlist names), commentary removed while switched
+    # off: the reviewer's and rewriter's evidence (QA S2).
+    evidence_digests: dict[str, TickerDigest] = field(default_factory=dict)
 
 
 def learning_note_enabled(profile: Profile) -> bool:
@@ -292,8 +319,81 @@ def upcoming_events(
     return sorted(events.values(), key=lambda e: (e.date, e.symbol))[:MAX_UPCOMING]
 
 
+def _sorted_items(items: Sequence[SectionItem]) -> list[SectionItem]:
+    """Importance desc (null last), then newest first (docs/CONTRACTS.md#brief)."""
+    by_date = sorted(items, key=lambda it: it.published_at or "", reverse=True)
+    return sorted(by_date, key=lambda it: -(it.importance or 0))
+
+
+def brief_holding(
+    symbol: str, stored: StoredDigest | None, *, commentary_visible: bool, max_items: int
+) -> BriefHolding:
+    """One holding's four sections for this reader (docs/CONTRACTS.md#brief, #four-sections, #degraded-digests).
+
+    Code copies every item from the digest. All four keys are always present; while commentary is switched off
+    (COMMENTARY_SECTION_ENABLED=false) its list stays empty for every reader (founder decision 2026-10-01)."""
+    keys = [k for k in SECTION_KEYS if k != "commentary" or commentary_visible]
+    empty: dict[str, list[BriefSectionItem]] = {k: [] for k in SECTION_KEYS}
+    if stored is None or is_unavailable(stored.model):
+        fundamentals = stored.digest.fundamentals if stored else None
+        return BriefHolding(
+            symbol=symbol, materiality=0, coverage="unavailable", fundamentals=fundamentals, sections=empty
+        )
+    d = stored.digest
+    urls = {s.id: s.url for s in d.sources}
+    sections = dict(empty)
+    for key in keys:
+        sections[key] = [
+            BriefSectionItem(
+                headline=item.headline,
+                summary=item.summary,
+                importance=item.importance,
+                category=item.category,
+                link_to_company=item.link_to_company,
+                attribution=item.attribution,
+                source_urls=[urls[i] for i in item.source_ids if i in urls],
+            )
+            for item in _sorted_items(getattr(d.sections, key))
+        ][:max_items]
+    legacy = not any(d.sections.items()) and bool(d.developments)
+    if legacy:
+        # A digest written before v0.5 has only `developments`: show them as unrated Company items.
+        sections["company"] = [
+            BriefSectionItem(
+                headline=dev.title,
+                summary=dev.what_happened,
+                importance=None,
+                category=dev.category,
+                source_urls=[urls[i] for i in dev.source_ids if i in urls],
+            )
+            for dev in d.developments
+        ][:max_items]
+    visible = [item for items in sections.values() for item in items]
+    coverage: Coverage
+    if is_limited(stored.model):
+        coverage, materiality = "limited", d.materiality  # degraded digests keep their own materiality rule
+    elif legacy:
+        coverage, materiality = "full", d.materiality
+    elif visible:
+        coverage, materiality = "full", max((i.importance or 0 for i in visible), default=0)
+    else:
+        coverage, materiality = "quiet", 0  # nothing to show today: "Nothing new"
+    return BriefHolding(
+        symbol=symbol,
+        materiality=materiality,
+        coverage=coverage,
+        fundamentals=d.fundamentals,
+        sections=sections,
+    )
+
+
 def build_context(
-    storage: Storage, profile: Profile, run_date: date, *, mode: PersonalizationMode
+    storage: Storage,
+    profile: Profile,
+    run_date: date,
+    *,
+    mode: PersonalizationMode,
+    commentary_visible: bool = False,
 ) -> ComposeContext | None:
     holdings = storage.list_holdings([profile.user_id])
     if not holdings:
@@ -303,10 +403,19 @@ def build_context(
     raw = storage.get_raw_ticker_data(run_date, symbols)
     prices = {s: (r.quote.price if r.quote else None) for s, r in raw.items()}
     stored = storage.get_ticker_digests(run_date, symbols)
-    # Decisions use the model tag only, never headlines.
-    unavailable = {s for s, d in stored.items() if is_unavailable(d.model)}
-    limited = {s for s, d in stored.items() if is_limited(d.model)}
-    digests = {s: d.digest for s, d in stored.items() if s not in unavailable}
+    max_items = MAX_SECTION_ITEMS.get(profile.questionnaire.brief_length, MAX_SECTION_ITEMS["standard"])
+    views = {
+        s: brief_holding(s, stored.get(s), commentary_visible=commentary_visible, max_items=max_items)
+        for s in symbols
+    }
+    # Decisions use the model tag only, never headlines. Ranking uses what this reader can see (FR18, D20).
+    unavailable = {s for s, v in views.items() if v.coverage == "unavailable"}
+    limited = {s for s, v in views.items() if v.coverage == "limited"}
+    digests = {
+        s: d.digest.model_copy(update={"materiality": views[s].materiality})
+        for s, d in stored.items()
+        if s not in unavailable
+    }
     weights = derive_weights(holdings, prices)
     candidates = rank_candidates(weights, digests, watchlist, mode=mode)
     for candidate in candidates:
@@ -318,10 +427,15 @@ def build_context(
     if mode == "format_only":
         quiet.sort()
         coverage_unavailable.sort()
+    # Holding order (FR18): every held symbol with news by the candidate ranking, then quiet, then unavailable.
+    ranked_held = [c.symbol for c in candidates if not c.is_watchlist]
+    ordered = ranked_held + quiet + coverage_unavailable
     stored_market = storage.get_market_digest(run_date)
     market = stored_market.digest if stored_market else None
     market_urls = {s.url for s in market.sources} if market else set()
-    allowed = {src.url for c in featured for src in c.digest.sources} | market_urls
+    held_views = [views[s] for s in ordered]
+    item_urls = {u for v in held_views for items in v.sections.values() for i in items for u in i.source_urls}
+    allowed = {src.url for c in featured for src in c.digest.sources} | market_urls | item_urls
     return ComposeContext(
         profile=profile,
         run_date=run_date,
@@ -336,6 +450,31 @@ def build_context(
         market_urls=market_urls,
         coverage_unavailable=coverage_unavailable,
         learning_note_enabled=learning_note_enabled(profile),
+        holdings=held_views,
+        commentary_visible=commentary_visible,
+        watch_holdings={c.symbol: views[c.symbol] for c in featured if c.is_watchlist},
+        evidence_digests={
+            s: (
+                d
+                if commentary_visible
+                else d.model_copy(update={"sections": d.sections.model_copy(update={"commentary": []})})
+            )
+            for s in [h.symbol for h in held_views] + [c.symbol for c in featured if c.is_watchlist]
+            if (d := digests.get(s)) is not None
+        },
+    )
+
+
+def context_for(
+    storage: Storage, profile: Profile, run_date: date, settings: Settings
+) -> ComposeContext | None:
+    """`build_context` with the mode and the commentary switch (FR44: the same for every reader) from settings."""
+    return build_context(
+        storage,
+        profile,
+        run_date,
+        mode=settings.personalization_mode,
+        commentary_visible=settings.commentary_section_enabled,
     )
 
 
@@ -370,16 +509,26 @@ def compose_request(ctx: ComposeContext, settings: Settings) -> LLMRequest:
         ]
     else:
         holdings = sorted(w.symbol for w in ctx.weights)
+    views = {h.symbol: h for h in ctx.holdings} | ctx.watch_holdings
     featured = []
     for i, c in enumerate(ctx.featured):
+        view = views[c.symbol]
         entry: dict[str, Any] = {
             "rank": i + 1,
             "symbol": c.symbol,
             "on_watchlist_only": c.is_watchlist,
             "materiality": c.materiality,
             "limited_coverage": c.limited,
-            # Market commentary stays out until the per-user gate (FR44, Story 4.11) is in the composer.
-            "digest": c.digest.model_dump(mode="json", exclude={"sections": {"commentary"}}),
+            "headline": c.digest.headline,
+            "price_context": c.digest.price_context,
+            # Commentary is an empty list while COMMENTARY_SECTION_ENABLED is false (FR44).
+            "sections": {
+                key: [
+                    {"ref": f"{c.symbol}.{key}.{n}"} | item.model_dump(mode="json", exclude={"category"})
+                    for n, item in enumerate(items)
+                ]
+                for key, items in view.sections.items()
+            },
         }
         if goal_aware:
             entry["portfolio_weight_pct"] = c.weight_pct
@@ -396,7 +545,7 @@ def compose_request(ctx: ComposeContext, settings: Settings) -> LLMRequest:
     )
     if not ctx.featured:
         user += (
-            "\n\nNo holdings have notable news today: return an empty items list and keep the brief short."
+            "\n\nNo holdings have notable news today: keep the brief short, and say so in the email teaser."
         )
     return LLMRequest(
         model=settings.model_composer,
@@ -404,7 +553,7 @@ def compose_request(ctx: ComposeContext, settings: Settings) -> LLMRequest:
         user=user,
         max_tokens=settings.max_tokens_composer,
         effort=settings.effort_composer,
-        output_schema=output_schema(Brief),
+        output_schema=output_schema(ComposerOutput),
         user_id=ctx.profile.user_id,
     )
 
@@ -417,36 +566,119 @@ def _trim(text: str, limit: int) -> str:
     return cut + "..."
 
 
-def finalize_brief(brief: Brief, ctx: ComposeContext) -> Brief:
-    """Apply everything code owns: title, ranking order, quiet list, upcoming, URL hygiene, SMS length."""
-    order = {c.symbol: i for i, c in enumerate(ctx.featured)}
-    materiality = {c.symbol: c.materiality for c in ctx.featured}
-    limited = {c.symbol for c in ctx.featured if c.limited}
-    items = {}
-    for item in brief.items:
-        symbol = item.symbol.upper()
-        if symbol not in order or symbol in items:
+Rewrite = dict[str, str | None]
+
+
+def _rewritten(item: BriefSectionItem, key: str, new: Rewrite) -> BriefSectionItem:
+    """Wording only. Section, importance, category, and sources never change (FR18, Story 4.11 AC1). The link text can
+    change on macro/sector items (never to empty), and the attribution text on commentary only if it still names the
+    original source (QA S3)."""
+    update: dict[str, str] = {}
+    headline, summary = (new.get("headline") or "").strip(), (new.get("summary") or "").strip()
+    if headline and summary:
+        update |= {"headline": _trim(headline, 200), "summary": _trim(summary, 600)}
+    link = (new.get("link_to_company") or "").strip()
+    if link and key in ("macro", "sector"):
+        update["link_to_company"] = _trim(link, 300)
+    credit = (new.get("attribution") or "").strip()
+    if credit and key == "commentary" and item.attribution.strip().lower() in credit.lower():
+        update["attribution"] = _trim(credit, 120)
+    return item.model_copy(update=update) if update else item
+
+
+def apply_rewrites(holdings: Sequence[BriefHolding], rewrites: dict[str, Rewrite]) -> list[BriefHolding]:
+    out = []
+    for h in holdings:
+        sections = {}
+        for key, items in h.sections.items():
+            sections[key] = [
+                _rewritten(item, key, new) if (new := rewrites.get(f"{h.symbol}.{key}.{n}")) else item
+                for n, item in enumerate(items)
+            ]
+        out.append(h.model_copy(update={"sections": sections}))
+    return out
+
+
+def top_item(view: BriefHolding) -> BriefSectionItem | None:
+    """Highest importance across the sections (section order breaks ties); null ratings count as 0."""
+    items = [item for items in view.sections.values() for item in items]
+    return max(items, key=lambda i: i.importance or 0) if items else None
+
+
+def has_news(view: BriefHolding) -> bool:
+    return view.coverage in ("full", "limited") and top_item(view) is not None
+
+
+def code_teaser(holdings: Sequence[BriefHolding]) -> str:
+    symbols = [h.symbol for h in holdings if has_news(h)]
+    if not symbols:
+        return "Nothing new for your holdings today. Your full brief has the market overview."
+    shown = symbols[:5]
+    names = shown[0] if len(shown) == 1 else ", ".join(shown[:-1]) + " and " + shown[-1]
+    more = f" and {len(symbols) - 5} more" if len(symbols) > 5 else ""
+    return f"Something new today for {names}{more}. Your full brief has the details, section by section."
+
+
+def finalize_brief(output: ComposerOutput | Brief, ctx: ComposeContext, base: Brief | None = None) -> Brief:
+    """Apply everything code owns: title, holdings and their sections, order, quiet list, upcoming, deprecated
+    `items`, URL hygiene, teaser and SMS length. `base` (a rewrite's input brief) keeps its earlier re-wordings."""
+    rewrites: dict[str, Rewrite] = {}
+    if base is not None:
+        for h in base.holdings:
+            for key, items in h.sections.items():
+                for n, item in enumerate(items):
+                    rewrites[f"{h.symbol}.{key}.{n}"] = item.model_dump(
+                        include={"headline", "summary", "link_to_company", "attribution"}
+                    )
+    for rw in getattr(output, "item_rewrites", []):
+        ref = rw.ref.strip()
+        merged = dict(rewrites.get(ref, {}))
+        merged |= {k: v for k, v in rw.model_dump(exclude={"ref"}).items() if v is not None}
+        rewrites[ref] = merged
+    holdings = apply_rewrites(ctx.holdings, rewrites)
+    views = {h.symbol: h for h in holdings} | apply_rewrites_map(ctx.watch_holdings, rewrites)
+
+    goal_notes = {n.symbol.upper(): n.text for n in getattr(output, "goal_notes", [])}
+    items: list[BriefItem] = []
+    for c in ctx.featured:
+        view = views.get(c.symbol)
+        top = top_item(view) if view else None
+        if top is None or not top.source_urls:
             continue
-        urls = [u for u in dict.fromkeys(item.source_urls) if u in ctx.allowed_urls]
-        update: dict[str, Any] = {"symbol": symbol, "materiality": materiality[symbol], "source_urls": urls}
-        if ctx.mode == "format_only":
-            update["relevance_to_goals"] = ""
-        if symbol in limited and not item.body.startswith(LIMITED_COVERAGE_NOTE):
-            update["body"] = f"{LIMITED_COVERAGE_NOTE} {item.body}".strip()
-        items[symbol] = item.model_copy(update=update)
-    market_urls = [u for u in dict.fromkeys(brief.market.source_urls) if u in ctx.market_urls]
-    return brief.model_copy(
-        update={
-            "title": ctx.title,
-            "items": sorted(items.values(), key=lambda it: order[it.symbol]),
-            "quiet_holdings": ctx.quiet
-            + [COVERAGE_UNAVAILABLE_QUIET.format(symbol=s) for s in ctx.coverage_unavailable],
-            "upcoming": ctx.upcoming,
-            "learning_note": brief.learning_note if ctx.learning_note_enabled else None,
-            "market": brief.market.model_copy(update={"source_urls": market_urls}),
-            "sms_text": _trim(brief.sms_text, SMS_TEXT_MAX),
-        }
+        body = top.summary
+        if c.limited and not body.startswith(LIMITED_COVERAGE_NOTE):
+            body = f"{LIMITED_COVERAGE_NOTE} {body}".strip()
+        items.append(
+            BriefItem(
+                symbol=c.symbol,
+                headline=top.headline,
+                body=body,
+                relevance_to_goals=goal_notes.get(c.symbol, "") if ctx.mode == "goal_aware" else "",
+                materiality=c.materiality,
+                source_urls=list(dict.fromkeys(top.source_urls)),
+            )
+        )
+    market_urls = [u for u in dict.fromkeys(output.market.source_urls) if u in ctx.market_urls]
+    teaser = _trim(getattr(output, "email_teaser", "") or "", EMAIL_TEASER_MAX) or code_teaser(holdings)
+    return Brief(
+        title=ctx.title,
+        intro=output.intro,
+        market=output.market.model_copy(update={"source_urls": market_urls}),
+        items=items,
+        quiet_holdings=ctx.quiet
+        + [COVERAGE_UNAVAILABLE_QUIET.format(symbol=s) for s in ctx.coverage_unavailable],
+        upcoming=ctx.upcoming,
+        learning_note=output.learning_note if ctx.learning_note_enabled else None,
+        sms_text=_trim(output.sms_text, SMS_TEXT_MAX),
+        email_teaser=teaser,
+        holdings=holdings,
     )
+
+
+def apply_rewrites_map(
+    views: dict[str, BriefHolding], rewrites: dict[str, Rewrite]
+) -> dict[str, BriefHolding]:
+    return {h.symbol: h for h in apply_rewrites(list(views.values()), rewrites)}
 
 
 def _record_compose_failure(storage: Storage, ctx: ComposeContext, exc: Exception) -> None:
@@ -486,7 +718,7 @@ async def compose(
                 "compose: brief exists for %s on %s (status=%s)", profile.user_id, run_date, existing.status
             )
             continue
-        ctx = build_context(storage, profile, run_date, mode=settings.personalization_mode)
+        ctx = context_for(storage, profile, run_date, settings)
         if ctx is None:
             log.info("compose: %s has no holdings; skipping", profile.user_id)
             continue
@@ -507,7 +739,7 @@ async def compose(
         try:
             if isinstance(result, LLMError):
                 raise result
-            brief = finalize_brief(result.parse(Brief), ctx)
+            brief = finalize_brief(result.parse(ComposerOutput), ctx)
         except (LLMError, ValidationError) as exc:
             _record_compose_failure(storage, ctx, exc)
             continue

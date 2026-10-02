@@ -166,19 +166,15 @@ class FakeLLM:
 
     @staticmethod
     def _brief(user: str) -> dict[str, Any]:
+        """A `ComposerOutput`: framing text plus a teaser naming the featured symbols; no item re-wording."""
         featured = _tagged(user, "featured_developments") or []
         market = _tagged(user, "market_digest") or {}
-        items = [
-            {
-                "symbol": entry["symbol"],
-                "headline": entry["digest"]["headline"],
-                "body": "The company published an update that was covered by the press.",
-                "relevance_to_goals": "",
-                "materiality": entry["materiality"],
-                "source_urls": [s["url"] for s in entry["digest"].get("sources", [])],
-            }
-            for entry in featured
-        ]
+        symbols = [entry["symbol"] for entry in featured]
+        teaser = (
+            f"Something new today for {', '.join(symbols)}. Read your full brief for the details."
+            if symbols
+            else "Nothing new for your holdings today."
+        )
         return {
             "title": "ignored",
             "intro": "Here is what happened with your holdings.",
@@ -186,9 +182,8 @@ class FakeLLM:
                 "summary": market.get("summary") or "A market overview is not available this morning.",
                 "source_urls": [s["url"] for s in market.get("sources", [])],
             },
-            "items": items,
-            "quiet_holdings": [],
-            "upcoming": [],
-            "learning_note": {"term": "Index fund", "explanation": "A fund that tracks a market index."},
+            "email_teaser": teaser,
             "sms_text": "Your holdings had company news this morning; the market was steady.",
+            "learning_note": {"term": "Index fund", "explanation": "A fund that tracks a market index."},
+            "item_rewrites": [],
         }

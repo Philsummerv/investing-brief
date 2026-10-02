@@ -121,11 +121,18 @@ ls out/$FOUNDER_USER_ID/     # brief.html, brief.txt, sms.txt, digests.json
 python -m http.server 8000 --directory out/$FOUNDER_USER_ID
 ```
 
-Open the forwarded port 8000 and click `brief.html`.
+Open the forwarded port 8000 and click `brief.html`. Since PRD v0.5 it is the **teaser email**: the title, a
+few sentences, the holdings with something new (symbol and top headline), "Read your full brief", "Ask a
+question in chat", and the footer. The full four-section brief is in `digests.json` under `"brief"` (its
+`holdings`), and on the website once step 5 has run.
 
 **Checkpoint 4:** decide for yourself:
-- Every item names a real development for a holding, and each link opens a real article or filing.
-- No advice language ("you should", "buy", price targets); the disclaimer and unsubscribe link are present.
+- The teaser names only holdings that really had news, with no advice and no "reply to this email" wording;
+  the disclaimer, unsubscribe link, "Report an issue", and "This mailbox isn't monitored" line are present.
+- In `digests.json` → `brief.holdings`, each holding has the sections in the order company, sector, macro,
+  commentary; `commentary` is empty while `COMMENTARY_SECTION_ENABLED=false` (the default). Every item
+  has an importance from 1 to 5 (or null on a "limited coverage" holding), macro items have a
+  `link_to_company`, commentary items have an `attribution`, and each link opens a real article or filing.
 - `digests.json` shows `review_status` `passed` or `rewritten`. If it is `flagged`, read `review_notes`.
 - Quiet holdings are listed as quiet, not invented news.
 
@@ -144,7 +151,10 @@ python ../../scripts/check_founder_run.py --user "$FOUNDER_USER_ID" --date "$(da
 `today` means the US/Eastern date; `$(date +%F)` is the Codespace's UTC date, so between 8 pm and midnight
 Eastern pass the date explicitly instead.
 
-**Checkpoint 5:** the check prints `OK`, and `http://localhost:3000` shows today's brief.
+**Checkpoint 5:** the check prints `OK`, and `http://localhost:3000/briefs/<today>` shows the full brief: each
+holding with news has Company (with a "Key figures" line), Sector & industry, Macro & policy, and
+Market commentary, which says "This part of the brief is coming soon." while `COMMENTARY_SECTION_ENABLED=false`; other empty sections say "Nothing new"; every item shows "Importance n/5" in
+plain grey text ("Unable to determine accurate importance rating" on limited-coverage items).
 
 ## 6. Deliver to your inbox (optional)
 

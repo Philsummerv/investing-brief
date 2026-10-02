@@ -1,7 +1,7 @@
 [project]
 name = "investing-brief-chat"
 version = "0.1.0"
-description = "Investing Brief reply-to-chat assistant (educational only): SMS, email and web chat."
+description = "Investing Brief educational chat assistant: web chat, and SMS once enabled."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

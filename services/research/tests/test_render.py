@@ -1,8 +1,13 @@
+import base64
+import hashlib
+import hmac
 import html
+import json
 
 from research.deliver.render import (
     GSM_MULTI_SEGMENT,
     SMS_MAX_SEGMENTS,
+    link_token,
     render_brief,
     render_sms,
     sms_segments,
@@ -39,7 +44,9 @@ def test_email_includes_disclaimer_unsubscribe_page_and_address() -> None:
         assert "/api/unsubscribe" not in body
         assert settings.email_physical_address in body
         assert BRIEF_URL in body
-        assert REUTERS_URL in body
+        # PRD F8 teaser: the holdings with news by headline, not the full items or their sources.
+        assert "Apple expands buyback" in body
+        assert REUTERS_URL not in body
     assert "<table" in rendered.html and 'style="' in rendered.html
     assert "Good morning, Pat." in rendered.text
 
@@ -102,29 +109,44 @@ def test_brief_sms_is_rendered_with_link() -> None:
     assert DISCLAIMER_LONG not in rendered.sms
 
 
-def test_holdings_come_before_market_then_upcoming_and_learning_note() -> None:
+def test_teaser_layout_order_and_no_full_brief_content() -> None:
+    """FR45: title, teaser, holdings with something new, "Read your full brief", chat link, then the footer."""
     brief = good_brief(
+        email_teaser="Something new today for AAPL.",
         quiet_holdings=["MSFT", "VTI"],
         upcoming=[BriefUpcoming(date="2026-09-24", symbol="AAPL", event="Earnings report after the close")],
     )
     rendered = render_brief(brief, profile(), RUN_DATE, make_settings())
-    markers = {
-        "html": [
-            "Apple expands buyback",
-            "Nothing notable today:",
-            "Markets</h2>",
-            "Coming up</h2>",
-            "Learn: Buyback",
-        ],
-        "text": [
-            "## AAPL: Apple expands buyback",
-            "**Nothing notable today:**",
-            "## Markets",
-            "## Coming up",
-            "## Learn: Buyback",
-        ],
-    }
-    for part, body in (("html", rendered.html), ("text", rendered.text)):
-        positions = [body.index(m) for m in markers[part]]
-        assert positions == sorted(positions), (part, positions)
-        assert body.index(markers[part][-1]) < body.index(DISCLAIMER_LONG)
+    markers = ["Your brief for Wed, Sep 16", "Something new today for AAPL.", "Apple expands buyback",
+               "Read your full brief", "Ask a question in chat", DISCLAIMER_LONG, MAILBOX_NOTICE]  # fmt: skip
+    for body in (html.unescape(rendered.html), rendered.text):
+        positions = [body.index(m) for m in markers]
+        assert positions == sorted(positions), positions
+        # Founder decision 2026-10-02: no "Report an issue" link until its page (Story 4.6) exists.
+        for absent in ("Nothing notable today", "Coming up", "Learn: Buyback", "Markets", "Futures were",
+                       "Report an issue", "/report"):  # fmt: skip
+            assert absent not in body
+
+
+def test_links_are_signed_r_links_only_when_tracking_is_enabled_and_the_secret_is_set() -> None:
+    """QA B1: the secret alone (already generated and mounted by deploy.sh) must not switch links to /r/."""
+    for settings in (
+        make_settings(),
+        make_settings(link_signing_secret="link-secret"),  # secret present, flag off (the default)
+        make_settings(link_tracking_enabled=True),  # flag on, no secret
+    ):
+        direct = render_brief(good_brief(), profile(), RUN_DATE, settings, brief_id="b-1")
+        assert f"Read your full brief: {BRIEF_URL}" in direct.text and "/r/" not in direct.text + direct.html
+    assert make_settings().link_tracking_enabled is False
+
+    settings = make_settings(link_signing_secret="link-secret", link_tracking_enabled=True)
+    signed = render_brief(good_brief(), profile(), RUN_DATE, settings, brief_id="b-1")
+    token = link_token("link-secret", "b-1", "brief", BRIEF_URL)
+    assert f"Read your full brief: https://app.example.com/r/{token}" in signed.text
+    payload = json.loads(base64.urlsafe_b64decode(token.split(".")[0] + "=="))
+    assert payload == {"v": 1, "b": "b-1", "k": "brief", "u": BRIEF_URL}
+    chat = link_token("link-secret", "b-1", "chat", "https://app.example.com/chat")
+    assert f"https://app.example.com/r/{chat}" in signed.text
+    # The signature is HMAC-SHA256 over the base64url payload (docs/CONTRACTS.md#engagement).
+    encoded, signature = token.split(".")
+    assert signature == hmac.new(b"link-secret", encoded.encode(), hashlib.sha256).hexdigest()

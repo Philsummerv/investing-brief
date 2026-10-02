@@ -88,6 +88,12 @@ async def test_demo_dry_run_writes_outputs(respx_mock: respx.MockRouter, tmp_pat
         return_value=httpx.Response(200, json=load_fixture("edgar_company_tickers.json"))
     )
     respx_mock.get(host="data.sec.gov").mock(side_effect=sec_submissions)
+    respx_mock.get(host="finnhub.io", path="/api/v1/stock/metric").mock(
+        return_value=httpx.Response(200, json={})
+    )
+    respx_mock.get(host="finnhub.io", path="/api/v1/stock/upgrade-downgrade").mock(
+        return_value=httpx.Response(200, json=[])
+    )
 
     args = parse_args(
         [
@@ -119,8 +125,14 @@ async def test_demo_dry_run_writes_outputs(respx_mock: respx.MockRouter, tmp_pat
     digests = json.loads((folder / "digests.json").read_text(encoding="utf-8"))
     text = (folder / "brief.txt").read_text(encoding="utf-8")
     assert DISCLAIMER_LONG in html and "/unsubscribe?token=" in html and "/api/unsubscribe" not in html
-    assert "Apple expands buyback" in text
-    assert ("Why it may matter to you" in text) is (mode == "goal_aware")
+    # brief.txt is the teaser email; the full four-section brief is in digests.json (Story 4.11 AC4).
+    assert "AAPL: Buyback" in text and "Read your full brief" in text
+    full = digests["brief"]
+    assert [h["symbol"] for h in full["holdings"]][0] == "AAPL"
+    sections = full["holdings"][0]["sections"]
+    assert list(sections) == ["company", "sector", "macro", "commentary"]
+    assert sections["commentary"] == []  # COMMENTARY_SECTION_ENABLED is false
+    assert full["email_teaser"]
     assert sms.endswith(SMS_FOOTER)
     assert digests["review_status"] == "passed"
     assert set(digests["ticker_digests"]) == {"AAPL", "MSFT", "VTI", "JNJ", "O"}

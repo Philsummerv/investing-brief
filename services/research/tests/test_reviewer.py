@@ -154,7 +154,10 @@ async def test_review_and_rewrite_follow_personalization_mode(mode: str) -> None
     bad = good_brief()
     bad.items[0].body = "You should buy more before the dividend is paid."
     storage = _storage_with_brief(bad)
-    llm = FakeLLM(_router([PASS], rewrite_output=good_brief().model_dump(mode="json")))
+    note = {"symbol": "AAPL", "text": "Buybacks are one way companies return cash, alongside dividends."}
+    llm = FakeLLM(
+        _router([PASS], rewrite_output=good_brief().model_dump(mode="json") | {"goal_notes": [note]})
+    )
     settings = make_settings(personalization_mode=mode)
 
     assert await review(storage, llm, settings, RUN_DATE, [profile()], use_batch=True) == {
