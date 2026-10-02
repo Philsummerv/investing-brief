@@ -7,7 +7,7 @@ export default function PrivacyPage() {
   return (
     <>
       <h1>Privacy Policy</h1>
-      <p className="text-sm text-stone-500">Version {TERMS_VERSION}</p>
+      <p className="text-sm text-fg-3">Version {TERMS_VERSION}</p>
 
       <h2>Information we collect</h2>
       <ul>

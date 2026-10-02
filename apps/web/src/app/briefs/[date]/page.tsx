@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { BriefDayNotice } from "@/components/brief-status";
 import { BriefView } from "@/components/brief-view";
 import { DisclaimerBanner, DisclaimerLong } from "@/components/disclaimer";
-import { Badge, Card } from "@/components/ui";
+import { Badge, Card, buttonClass } from "@/components/ui";
 import { parseBriefContent } from "@/lib/brief";
 import { briefDayState, nextWeekdayAfter } from "@/lib/brief-state";
 import { loadProfile } from "@/lib/data";
@@ -57,18 +57,18 @@ export default async function BriefPage({ params }: PageProps<"/briefs/[date]">)
   const releasedLate = state.kind === "available" && day?.review_status === "flagged" && day.release_action === "release";
 
   return (
-    <div className="mx-auto max-w-3xl">
-      <Link href="/briefs" className="text-sm text-stone-600 hover:text-stone-900">
+    <div className="mx-auto max-w-4xl">
+      <Link href="/briefs" className="inline-flex min-h-11 items-center text-sm text-fg-3 hover:text-fg">
         ← All briefs
       </Link>
-      <header className="mb-6 mt-3">
-        <p className="text-sm text-stone-600">{formatLongDate(date)}</p>
-        {releasedLate ? <Badge className="mt-2">Delayed for an extra quality check</Badge> : null}
-        <h1 className="text-3xl font-semibold tracking-tight text-stone-900">
+      <header className="mb-6 mt-1">
+        <p className="text-sm text-fg-3">{formatLongDate(date)}</p>
+        {releasedLate ? <Badge className="mt-2 mb-1">Delayed for an extra quality check</Badge> : null}
+        <h1 className="mt-2 text-[30px] font-bold leading-[1.1] tracking-[-0.025em] text-fg sm:text-[40px]">
           {content?.title || title || `Your brief for ${formatLongDate(date)}`}
         </h1>
       </header>
-      <DisclaimerBanner className="mb-8" />
+      <DisclaimerBanner className="mb-10" />
 
       {state.kind !== "available" ? (
         <Card>
@@ -83,16 +83,16 @@ export default async function BriefPage({ params }: PageProps<"/briefs/[date]">)
         <BriefView brief={content} commentaryEnabled={commentaryEnabled()} />
       ) : markdown ? (
         // Fallback for briefs without structured items. Rendered as plain text, never as HTML.
-        <div className="whitespace-pre-wrap rounded-lg border border-stone-200 bg-white p-6 leading-relaxed text-stone-800">
+        <div className="whitespace-pre-wrap rounded-[18px] border border-line bg-card p-6 leading-relaxed text-fg-2">
           {markdown}
         </div>
       ) : (
-        <p className="text-stone-600">This brief has no content.</p>
+        <p className="text-fg-3">This brief has no content.</p>
       )}
 
       {state.kind === "available" ? (
-        <div className="mt-10 text-sm">
-          <Link href="/chat" className="font-medium text-emerald-800 underline underline-offset-2">
+        <div className="mt-12">
+          <Link href="/chat" className={buttonClass("secondary")}>
             Ask about this brief
           </Link>
         </div>

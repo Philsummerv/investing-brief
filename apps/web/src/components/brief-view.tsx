@@ -1,30 +1,41 @@
-import type { BriefContent, BriefHolding, BriefSectionItem } from "@/lib/brief";
+import type { BriefContent, BriefHolding, BriefSectionItem, SectionKey } from "@/lib/brief";
 import {
   COMMENTARY_COMING_SOON,
   SECTION_TITLES,
   hasNews,
   hostname,
   importanceLabel,
-  keyFiguresLine,
+  keyFigures,
   orderedSections,
   safeUrl,
   significanceLabel,
 } from "@/lib/brief";
 import { formatShortDate, isIsoDate } from "@/lib/dates";
-import { cn } from "@/components/ui";
+import { ImportancePill, cn } from "@/components/ui";
 
-function SourceLinks({ urls }: { urls: string[] }) {
+// Separation hierarchy (spec §14.4): stocks are separate cards (strongest), the four categories get a
+// coloured 2px rule + square, and items inside a category get a dotted line.
+
+function SourceLinks({ urls, className }: { urls: string[]; className?: string }) {
   const safe = urls.map(safeUrl).filter((u): u is string => Boolean(u));
   if (safe.length === 0) return null;
   return (
-    <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-stone-500">
+    <span className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-fg-3", className)}>
       <span>Sources:</span>
       {safe.map((url) => (
-        <a key={url} href={url} target="_blank" rel="noopener noreferrer nofollow" className="underline underline-offset-2 hover:text-stone-800">
+        <a
+          key={url}
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer nofollow"
+          className="inline-flex min-h-6 items-center text-link hover:text-link-hover hover:underline"
+        >
           {hostname(url)}
+          <span aria-hidden>&nbsp;↗</span>
+          <span className="sr-only"> (opens in a new tab)</span>
         </a>
       ))}
-    </p>
+    </span>
   );
 }
 
@@ -37,10 +48,10 @@ function SignificanceBadge({ value }: { value: number }) {
   const label = significanceLabel(level);
   if (!label) return null;
   return (
-    <span className="inline-flex items-center gap-2 text-xs text-stone-700">
+    <span className="inline-flex items-center gap-2 text-xs text-fg-2">
       <span aria-hidden className="inline-flex gap-0.5">
         {[1, 2, 3, 4, 5].map((i) => (
-          <span key={i} className={cn("h-2 w-2 rounded-[1px] border border-stone-600", i <= level && "bg-stone-600")} />
+          <span key={i} className={cn("h-2 w-2 rounded-[1px] border border-fg-3", i <= level && "bg-fg-3")} />
         ))}
       </span>
       <span className="sr-only">
@@ -54,31 +65,39 @@ function SignificanceBadge({ value }: { value: number }) {
 const LIMITED_NOTE =
   "Limited coverage today: this is a short summary of the facts we collected (price change, filings, scheduled events), without our usual explanation.";
 
-/** FR43: "Importance n/5" as plain text in one neutral style for every value; no colour, arrows, or icons. */
-function ImportanceLabel({ value }: { value: number | null }) {
-  return <span className="text-xs font-medium text-stone-600">{importanceLabel(value)}</span>;
-}
+/** Category colours: the rule and square use the colour; muted commentary keeps a grey label for contrast. */
+const SECTION_STYLE: Record<SectionKey, { rule: string; square: string; label: string }> = {
+  company: { rule: "border-t-cat-company", square: "bg-cat-company", label: "text-cat-company" },
+  sector: { rule: "border-t-cat-sector", square: "bg-cat-sector", label: "text-cat-sector" },
+  macro: { rule: "border-t-cat-macro", square: "bg-cat-macro", label: "text-cat-macro" },
+  commentary: { rule: "border-t-cat-commentary", square: "bg-cat-commentary", label: "text-fg-3" },
+};
 
-function SectionItemView({ item, section }: { item: BriefSectionItem; section: string }) {
+const emptyNote = "text-[15px] text-fg-4";
+
+function SectionItemView({ item, section }: { item: BriefSectionItem; section: SectionKey }) {
   return (
-    <li className="border-t border-stone-100 pt-3 first:border-t-0 first:pt-0">
-      <p className="font-medium text-stone-900">{item.headline}</p>
-      <ImportanceLabel value={item.importance} />
+    <li className="flex flex-col gap-1.5 border-t border-dotted border-line-dot pt-4 first:border-t-0 first:pt-0">
+      <p className="text-base font-semibold text-fg">{item.headline}</p>
       {item.summary ? (
-        <p className="mt-1 leading-relaxed text-stone-700">
+        <p className="leading-relaxed text-fg-2">
           {section === "commentary" && item.attribution ? (
-            <span className="font-medium text-stone-800">According to {item.attribution}: </span>
+            <span className="font-medium text-fg">According to {item.attribution}: </span>
           ) : null}
           {item.summary}
         </p>
       ) : null}
       {section === "macro" && item.link_to_company ? (
-        <p className="mt-1 text-sm text-stone-600">
-          <span className="font-medium text-stone-800">Link to the company: </span>
+        <p className="text-fg-2">
+          <span className="text-fg-3">Link to the company: </span>
           {item.link_to_company}
         </p>
       ) : null}
-      <SourceLinks urls={item.source_urls} />
+      <div className="mt-0.5 flex flex-wrap items-center gap-x-3.5 gap-y-2">
+        {/* FR43: one neutral style for every value; no colour, arrows, or icons. */}
+        <ImportancePill label={importanceLabel(item.importance)} />
+        <SourceLinks urls={item.source_urls} />
+      </div>
     </li>
   );
 }
@@ -86,42 +105,74 @@ function SectionItemView({ item, section }: { item: BriefSectionItem; section: s
 /** One holding, its four sections in the fixed order (FR42). Headings in order for screen readers (NFR23). */
 function HoldingView({ holding, commentaryEnabled }: { holding: BriefHolding; commentaryEnabled: boolean }) {
   const id = `holding-${holding.symbol}`;
-  const figures = keyFiguresLine(holding.fundamentals);
+  const figures = keyFigures(holding.fundamentals);
   return (
-    <li className="rounded-lg border border-stone-200 bg-white p-5" aria-labelledby={id}>
-      <h3 id={id} className="font-mono text-base font-semibold text-stone-900">
-        {holding.symbol}
-      </h3>
-      {holding.coverage === "limited" ? <p className="mt-1 text-sm text-stone-600">{LIMITED_NOTE}</p> : null}
-      <div className="mt-3 space-y-4">
-        {orderedSections(holding).map(({ key, title, items }) => (
-          <section key={key} aria-labelledby={`${id}-${key}`}>
-            <h4 id={`${id}-${key}`} className="text-sm font-semibold uppercase tracking-wide text-stone-500">
-              {title}
-            </h4>
-            {key === "company" && figures ? (
-              <p className="mt-1 text-sm text-stone-700">
-                <span className="font-medium text-stone-800">Key figures: </span>
-                {figures}
-              </p>
-            ) : null}
-            {key === "commentary" && !commentaryEnabled ? (
-              <p className="mt-1 text-sm text-stone-600">{COMMENTARY_COMING_SOON}</p>
-            ) : items.length === 0 ? (
-              <p className="mt-1 text-sm text-stone-600">Nothing new</p>
-            ) : (
-              <ul className="mt-2 space-y-3">
-                {items.map((item, i) => (
-                  <SectionItemView key={`${key}-${i}`} item={item} section={key} />
-                ))}
-              </ul>
-            )}
-          </section>
-        ))}
+    <li
+      className="overflow-hidden rounded-[18px] border border-t-[6px] border-line-3 border-t-accent bg-card shadow-card"
+      aria-labelledby={id}
+    >
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-b border-line-2 bg-raised px-5 py-5 sm:px-6">
+        <div className="flex min-w-0 items-center gap-3.5">
+          <span
+            aria-hidden
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line-2 bg-hover font-mono text-[13px] font-semibold text-pill-fg"
+          >
+            {holding.symbol.slice(0, 2)}
+          </span>
+          <h3 id={id} className="font-mono text-[22px] font-bold tracking-[-0.01em] text-fg">
+            {holding.symbol}
+          </h3>
+        </div>
+        {holding.coverage === "limited" ? <p className="basis-full text-sm text-fg-3">{LIMITED_NOTE}</p> : null}
+      </div>
+
+      {figures ? (
+        <div className="flex flex-wrap items-baseline gap-x-7 gap-y-2 border-b border-line bg-sunken px-5 py-3.5 text-[13px] sm:px-6">
+          <span className="sr-only">Key figures: </span>
+          <dl className="flex flex-wrap gap-x-7 gap-y-2">
+            {figures.parts.map((p) => (
+              <div key={p.label} className="flex gap-2">
+                <dt className="text-fg-3">{p.label}</dt>
+                <dd className="font-mono text-fg">{p.value}</dd>
+              </div>
+            ))}
+          </dl>
+          {figures.meta ? <span className="text-fg-4 sm:ml-auto">({figures.meta})</span> : null}
+        </div>
+      ) : null}
+
+      <div className="flex flex-col gap-[22px] px-5 pb-6 pt-2.5 sm:px-6">
+        {orderedSections(holding).map(({ key, title, items }) => {
+          const style = SECTION_STYLE[key];
+          return (
+            <section key={key} aria-labelledby={`${id}-${key}`} className={cn("border-t-2 pt-3.5", style.rule)}>
+              <h4
+                id={`${id}-${key}`}
+                className={cn("mb-3.5 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.08em]", style.label)}
+              >
+                <span aria-hidden className={cn("h-2 w-2 rounded-[2px]", style.square)} />
+                {title}
+              </h4>
+              {key === "commentary" && !commentaryEnabled ? (
+                <p className={cn(emptyNote, "italic")}>{COMMENTARY_COMING_SOON}</p>
+              ) : items.length === 0 ? (
+                <p className={emptyNote}>Nothing new</p>
+              ) : (
+                <ul className="flex flex-col gap-4">
+                  {items.map((item, i) => (
+                    <SectionItemView key={`${key}-${i}`} item={item} section={key} />
+                  ))}
+                </ul>
+              )}
+            </section>
+          );
+        })}
       </div>
     </li>
   );
 }
+
+const sectionHeading = "mb-4 text-lg font-semibold text-fg";
 
 /** PRD v0.5 layout (FR27, Story 4.11): holdings with news, then quiet holdings compactly, then unavailable ones. */
 function FourSectionHoldings({ holdings, commentaryEnabled }: { holdings: BriefHolding[]; commentaryEnabled: boolean }) {
@@ -133,31 +184,38 @@ function FourSectionHoldings({ holdings, commentaryEnabled }: { holdings: BriefH
   );
   return (
     <section aria-labelledby="holdings-heading">
-      <h2 id="holdings-heading" className="mb-3 text-sm font-semibold uppercase tracking-wide text-stone-500">
+      <h2 id="holdings-heading" className={sectionHeading}>
         {withNews.length === 0 ? "A quiet day for your holdings." : "Your holdings with news"}
       </h2>
       {withNews.length > 0 ? (
-        <ul className="space-y-4">
+        <ul className="flex flex-col gap-14">
           {withNews.map((h) => (
             <HoldingView key={h.symbol} holding={h} commentaryEnabled={commentaryEnabled} />
           ))}
         </ul>
       ) : null}
       {quiet.length > 0 ? (
-        <div className="mt-4 text-sm text-stone-700">
-          <p className="font-medium">Nothing new today</p>
-          <p className="font-mono">{quiet.map((h) => h.symbol).join(", ")}</p>
-          <p className="text-stone-600">
+        <div className={cn(withNews.length > 0 && "mt-14")}>
+          <h3 className="mb-3 text-base font-semibold text-fg">Nothing new today</h3>
+          <ul className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-2.5">
+            {quiet.map((h) => (
+              <li key={h.symbol} className="rounded-xl border border-line bg-card px-4 py-3.5">
+                <span className="block font-mono font-semibold text-fg">{h.symbol}</span>
+                <span className="block text-xs text-fg-4">Nothing new</span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-3 text-sm text-fg-3">
             Nothing new in {quietSections.join(", ")}.{commentaryEnabled ? "" : ` Market commentary: ${COMMENTARY_COMING_SOON}`}
           </p>
         </div>
       ) : null}
       {unavailable.length > 0 ? (
-        <ul className="mt-3 space-y-1 text-sm text-stone-700">
+        <ul className="mt-4 space-y-1 text-sm text-fg-2">
           {unavailable.map((h) => (
             <li key={h.symbol}>
-              <span className="font-mono">{h.symbol}</span> (coverage unavailable today; we&apos;ll try again next
-              trading day)
+              <span className="font-mono font-semibold text-fg">{h.symbol}</span> (coverage unavailable today; we&apos;ll
+              try again next trading day)
             </li>
           ))}
         </ul>
@@ -166,49 +224,54 @@ function FourSectionHoldings({ holdings, commentaryEnabled }: { holdings: BriefH
   );
 }
 
+const panel = "rounded-[18px] border border-line bg-card p-5 sm:p-6";
+
 export function BriefView({ brief, commentaryEnabled = false }: { brief: BriefContent; commentaryEnabled?: boolean }) {
   return (
-    <article className="space-y-8">
+    <article className="space-y-10">
       {/* Order per spec §4.5: intro, your holdings, market overview, coming up, learn a term. */}
-      {brief.intro ? <p className="text-lg leading-relaxed text-stone-700">{brief.intro}</p> : null}
+      {brief.intro ? <p className="text-lg leading-relaxed text-fg-2">{brief.intro}</p> : null}
 
       {brief.holdings.length > 0 ? (
         <FourSectionHoldings holdings={brief.holdings} commentaryEnabled={commentaryEnabled} />
       ) : (
         <section aria-labelledby="holdings-heading">
-          <h2 id="holdings-heading" className="mb-3 text-sm font-semibold uppercase tracking-wide text-stone-500">
+          <h2 id="holdings-heading" className={sectionHeading}>
             {brief.items.length === 0 ? "A quiet day for your holdings." : "Your holdings with news"}
           </h2>
           {brief.items.length === 0 ? (
-            <p className="text-stone-700">
+            <p className="text-fg-2">
               We didn&apos;t find news, SEC filings, or price moves of 1% or more for any of your{" "}
               {brief.quiet_holdings.length || ""} holdings since the last brief. Most days look like this.
             </p>
           ) : (
-            <ul className="space-y-4">
+            <ul className="flex flex-col gap-6">
               {brief.items.map((item, i) => (
-                <li key={`${item.symbol}-${i}`} className="rounded-lg border border-stone-200 bg-white p-5">
-                  <div className="mb-2 flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-sm font-semibold text-stone-900">{item.symbol}</span>
+                <li
+                  key={`${item.symbol}-${i}`}
+                  className="rounded-[18px] border border-t-4 border-line-3 border-t-accent bg-card p-5 sm:p-6"
+                >
+                  <div className="mb-2 flex flex-wrap items-center gap-3">
+                    <span className="font-mono text-base font-bold text-fg">{item.symbol}</span>
                     <SignificanceBadge value={item.materiality} />
                   </div>
-                  <h3 className="text-base font-semibold text-stone-900">{item.headline}</h3>
-                  {item.body ? <p className="mt-2 leading-relaxed text-stone-700">{item.body}</p> : null}
+                  <h3 className="text-base font-semibold text-fg">{item.headline}</h3>
+                  {item.body ? <p className="mt-2 leading-relaxed text-fg-2">{item.body}</p> : null}
                   {/* Only non-empty in goal_aware mode (parseBriefContent blanks it in format_only). */}
                   {item.relevance_to_goals.trim() ? (
-                    <p className="mt-3 border-l-2 border-emerald-700 pl-3 text-sm text-stone-600">
-                      <span className="font-medium text-stone-800">Why it may matter for your goals: </span>
+                    <p className="mt-3 border-l-2 border-accent pl-3 text-sm text-fg-3">
+                      <span className="font-medium text-fg">Why it may matter for your goals: </span>
                       {item.relevance_to_goals}
                     </p>
                   ) : null}
-                  <SourceLinks urls={item.source_urls} />
+                  <SourceLinks urls={item.source_urls} className="mt-3" />
                 </li>
               ))}
             </ul>
           )}
           {brief.quiet_holdings.length > 0 ? (
-            <div className="mt-4 text-sm text-stone-700">
-              <p className="font-medium">Nothing notable today</p>
+            <div className="mt-6 text-sm text-fg-2">
+              <p className="font-medium text-fg">Nothing notable today</p>
               <p className="font-mono">{brief.quiet_holdings.join(", ")}</p>
             </div>
           ) : null}
@@ -216,26 +279,26 @@ export function BriefView({ brief, commentaryEnabled = false }: { brief: BriefCo
       )}
 
       {brief.market?.summary ? (
-        <section aria-labelledby="market-heading" className="rounded-lg border border-stone-200 bg-white p-5">
-          <h2 id="market-heading" className="mb-2 text-sm font-semibold uppercase tracking-wide text-stone-500">
+        <section aria-labelledby="market-heading" className={panel}>
+          <h2 id="market-heading" className="mb-2 text-xs font-semibold uppercase tracking-[0.08em] text-fg-3">
             Market overview
           </h2>
-          <p className="leading-relaxed text-stone-800">{brief.market.summary}</p>
-          <SourceLinks urls={brief.market.source_urls} />
+          <p className="leading-relaxed text-fg">{brief.market.summary}</p>
+          <SourceLinks urls={brief.market.source_urls} className="mt-3" />
         </section>
       ) : null}
 
       {brief.upcoming.length > 0 ? (
         <section aria-labelledby="upcoming-heading">
-          <h2 id="upcoming-heading" className="mb-3 text-sm font-semibold uppercase tracking-wide text-stone-500">
+          <h2 id="upcoming-heading" className={sectionHeading}>
             Coming up
           </h2>
-          <ul className="divide-y divide-stone-100 rounded-lg border border-stone-200 bg-white">
+          <ul className="divide-y divide-line rounded-[18px] border border-line bg-card">
             {brief.upcoming.map((e, i) => (
-              <li key={`${e.date}-${e.symbol}-${i}`} className="flex flex-wrap gap-x-4 px-5 py-3 text-sm">
-                <span className="w-28 shrink-0 text-stone-500">{isIsoDate(e.date) ? formatShortDate(e.date) : e.date}</span>
-                {e.symbol ? <span className="w-16 shrink-0 font-mono font-semibold">{e.symbol}</span> : null}
-                <span className="text-stone-700">{e.event}</span>
+              <li key={`${e.date}-${e.symbol}-${i}`} className="flex flex-wrap gap-x-4 gap-y-1 px-5 py-3.5 text-sm sm:px-6">
+                <span className="w-28 shrink-0 text-fg-3">{isIsoDate(e.date) ? formatShortDate(e.date) : e.date}</span>
+                {e.symbol ? <span className="w-16 shrink-0 font-mono font-semibold text-fg">{e.symbol}</span> : null}
+                <span className="text-fg-2">{e.event}</span>
               </li>
             ))}
           </ul>
@@ -243,11 +306,11 @@ export function BriefView({ brief, commentaryEnabled = false }: { brief: BriefCo
       ) : null}
 
       {brief.learning_note?.term ? (
-        <section aria-labelledby="learning-heading" className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-5">
-          <h2 id="learning-heading" className="mb-1 text-sm font-semibold uppercase tracking-wide text-emerald-900">
+        <section aria-labelledby="learning-heading" className="rounded-[18px] border border-accent-line bg-accent-soft p-5 sm:p-6">
+          <h2 id="learning-heading" className="mb-1 text-xs font-semibold uppercase tracking-[0.08em] text-link">
             Learn a term: {brief.learning_note.term}
           </h2>
-          <p className="leading-relaxed text-stone-700">{brief.learning_note.explanation}</p>
+          <p className="leading-relaxed text-fg-2">{brief.learning_note.explanation}</p>
         </section>
       ) : null}
     </article>

@@ -74,17 +74,17 @@ export function ChatClient({ initialMessages }: { initialMessages: ChatMessage[]
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="min-h-[18rem] space-y-4 rounded-lg border border-stone-200 bg-white p-4" aria-live="polite">
+      <div className="min-h-[18rem] space-y-4 rounded-[18px] border border-line bg-card p-4 sm:p-5" aria-live="polite">
         {messages.length === 0 ? (
           <div className="py-8 text-center">
-            <p className="mb-4 text-sm text-stone-500">No messages today. Try one of these:</p>
+            <p className="mb-4 text-sm text-fg-3">No messages today. Try one of these:</p>
             <div className="flex flex-wrap justify-center gap-2">
               {SUGGESTIONS.map((s) => (
                 <button
                   key={s}
                   type="button"
                   onClick={() => void send(s)}
-                  className="rounded-full border border-stone-200 px-3 py-1.5 text-sm text-stone-700 hover:bg-stone-50"
+                  className="inline-flex min-h-11 items-center rounded-full border border-line-2 px-4 text-sm text-fg-2 hover:bg-hover hover:text-fg"
                 >
                   {s}
                 </button>
@@ -96,8 +96,8 @@ export function ChatClient({ initialMessages }: { initialMessages: ChatMessage[]
             <div key={m.id} className={cn("flex", m.role === "user" ? "justify-end" : "justify-start")}>
               <div
                 className={cn(
-                  "max-w-[85%] rounded-lg px-4 py-2.5 text-sm leading-relaxed",
-                  m.role === "user" ? "whitespace-pre-wrap bg-emerald-800 text-white" : "bg-stone-100 text-stone-900",
+                  "max-w-[85%] rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed",
+                  m.role === "user" ? "whitespace-pre-wrap bg-accent text-accent-fg" : "border border-line-2 bg-raised text-fg",
                 )}
               >
                 {/* The disclaimer banner above is permanent, and the chat service already prefixes the
@@ -109,7 +109,7 @@ export function ChatClient({ initialMessages }: { initialMessages: ChatMessage[]
         )}
         {sending ? (
           <div className="flex justify-start">
-            <div className="rounded-lg bg-stone-100 px-4 py-2.5 text-sm text-stone-500">Thinking…</div>
+            <div className="rounded-2xl border border-line-2 bg-raised px-4 py-2.5 text-sm text-fg-3">Thinking…</div>
           </div>
         ) : null}
         <div ref={bottomRef} />

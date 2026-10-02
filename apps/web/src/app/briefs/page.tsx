@@ -33,23 +33,23 @@ export default async function BriefsPage() {
   const timeLabel = `${formatTime12h(toHHMM(profile?.delivery_time))} ${timezoneLabel(timezone)}`;
 
   return (
-    <>
+    <div className="mx-auto max-w-4xl">
       <PageHeader title="Brief archive" description="Every brief we've prepared for you." />
       <DisclaimerBanner className="mb-6" />
       {rows.length === 0 ? (
         <Card>
-          <p className="text-stone-700">
+          <p className="text-fg-2">
             No briefs yet. Your first arrives {formatShortDate(nextWeekdayAfter(today))} at {timeLabel}.
           </p>
         </Card>
       ) : (
-        <ul className="divide-y divide-stone-200 overflow-hidden rounded-lg border border-stone-200 bg-white">
+        <ul className="divide-y divide-line overflow-hidden rounded-[18px] border border-line bg-card">
           {rows.map((b) => (
             <li key={b.id}>
-              <Link href={`/briefs/${b.date}`} className="flex items-center justify-between gap-4 px-5 py-4 hover:bg-stone-50">
+              <Link href={`/briefs/${b.date}`} className="flex min-h-16 items-center justify-between gap-4 px-5 py-4 transition-colors hover:bg-hover sm:px-6">
                 <span>
-                  <span className="block text-sm text-stone-600">{formatLongDate(b.date)}</span>
-                  <span className="block font-medium text-stone-900">
+                  <span className="block text-[13px] text-fg-3">{formatLongDate(b.date)}</span>
+                  <span className="block font-medium text-fg">
                     {b.kind === "available"
                       ? titles.get(b.id) || "Daily brief"
                       : b.kind === "delayed"
@@ -57,11 +57,14 @@ export default async function BriefsPage() {
                         : "Unavailable"}
                   </span>
                 </span>
+                <span aria-hidden className="text-fg-4">
+                  →
+                </span>
               </Link>
             </li>
           ))}
         </ul>
       )}
-    </>
+    </div>
   );
 }

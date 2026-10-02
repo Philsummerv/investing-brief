@@ -22,9 +22,9 @@ export function LoginForm({ next }: { next?: string }) {
       <Button type="submit" className="w-full" disabled={pending}>
         {pending ? "Logging in…" : "Log in"}
       </Button>
-      <p className="text-center text-sm text-stone-600">
+      <p className="text-center text-sm text-fg-3">
         New here?{" "}
-        <Link href="/signup" className="font-medium text-emerald-800 underline underline-offset-2">
+        <Link href="/signup" className="font-medium text-link underline underline-offset-2 hover:text-link-hover">
           Create an account
         </Link>
       </p>
@@ -39,7 +39,7 @@ export function SignupForm({ invite }: { invite: string }) {
     return (
       <div className="space-y-4">
         <Alert tone="success">{state.message}</Alert>
-        <Link href="/login" className="text-sm font-medium text-emerald-800 underline underline-offset-2">
+        <Link href="/login" className="text-sm font-medium text-link underline underline-offset-2 hover:text-link-hover">
           Go to log in
         </Link>
       </div>
@@ -77,7 +77,7 @@ export function SignupForm({ invite }: { invite: string }) {
         />
       </Field>
 
-      <div className="rounded-md border border-stone-200 bg-stone-50 p-3 text-sm leading-relaxed text-stone-700">
+      <div className="rounded-xl border border-line bg-raised p-3 text-sm leading-relaxed text-fg-2">
         <p className="mb-1 font-semibold">Disclaimer</p>
         <p>{DISCLAIMER_LONG}</p>
       </div>
@@ -104,7 +104,7 @@ export function SignupForm({ invite }: { invite: string }) {
           }
         />
         {errors.terms ? (
-          <p id="terms-error" className="ml-7 mt-1 text-xs text-red-700">
+          <p id="terms-error" className="ml-7 mt-1 text-xs text-danger">
             {errors.terms}
           </p>
         ) : null}
@@ -127,7 +127,7 @@ export function SignupForm({ invite }: { invite: string }) {
           }
         />
         {errors.disclaimer ? (
-          <p id="disclaimer-error" className="ml-7 mt-1 text-xs text-red-700">
+          <p id="disclaimer-error" className="ml-7 mt-1 text-xs text-danger">
             {errors.disclaimer}
           </p>
         ) : null}
@@ -136,10 +136,10 @@ export function SignupForm({ invite }: { invite: string }) {
       <Button type="submit" className="w-full" disabled={pending}>
         {pending ? "Creating account…" : "Create account"}
       </Button>
-      <p className="text-xs leading-relaxed text-stone-600">{EMAIL_SIGNUP_CONSENT_TEXT}</p>
-      <p className="text-center text-sm text-stone-600">
+      <p className="text-xs leading-relaxed text-fg-3">{EMAIL_SIGNUP_CONSENT_TEXT}</p>
+      <p className="text-center text-sm text-fg-3">
         Already have an account?{" "}
-        <Link href="/login" className="font-medium text-emerald-800 underline underline-offset-2">
+        <Link href="/login" className="font-medium text-link underline underline-offset-2 hover:text-link-hover">
           Log in
         </Link>
       </p>

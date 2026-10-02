@@ -8,7 +8,7 @@ export default function TermsPage() {
   return (
     <>
       <h1>Terms of Service</h1>
-      <p className="text-sm text-stone-500">Version {TERMS_VERSION}</p>
+      <p className="text-sm text-fg-3">Version {TERMS_VERSION}</p>
 
       <h2>1. What Investing Brief is</h2>
       <p>

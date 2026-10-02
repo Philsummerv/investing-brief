@@ -3,7 +3,7 @@ import {
   COMMENTARY_COMING_SOON,
   hasNews,
   importanceLabel,
-  keyFiguresLine,
+  keyFigures,
   orderedSections,
   parseBriefContent,
 } from "@/lib/brief";
@@ -83,14 +83,20 @@ describe("four-section briefs (PRD v0.5)", () => {
     expect(parseBriefContent(odd, "format_only")!.holdings[0].sections.company[0].importance).toBeNull();
   });
 
-  it("formats the key figures line with its as-of date and source", () => {
+  it("formats the key figures with their as-of date and source", () => {
     const aapl = parseBriefContent(v05, "format_only")!.holdings[0];
-    expect(keyFiguresLine(aapl.fundamentals)).toBe(
-      "P/E 35.1 · EPS (12 months) $6.59 · Revenue (12 months) not available · Market cap $3.42T (as of 2026-09-16, source: finnhub)",
-    );
-    expect(keyFiguresLine(null)).toBeNull();
+    expect(keyFigures(aapl.fundamentals)).toEqual({
+      parts: [
+        { label: "P/E", value: "35.1" },
+        { label: "EPS (12 months)", value: "$6.59" },
+        { label: "Revenue (12 months)", value: "not available" },
+        { label: "Market cap", value: "$3.42T" },
+      ],
+      meta: "as of 2026-09-16, source: finnhub",
+    });
+    expect(keyFigures(null)).toBeNull();
     const withRevenue = { ...aapl.fundamentals!, revenue_ttm: 390_857_000_000 };
-    expect(keyFiguresLine(withRevenue)).toContain("Revenue (12 months) $390.86B");
+    expect(keyFigures(withRevenue)!.parts).toContainEqual({ label: "Revenue (12 months)", value: "$390.86B" });
   });
 
   it("reads the commentary switch as off unless the env says true (founder decision 2026-10-01)", () => {

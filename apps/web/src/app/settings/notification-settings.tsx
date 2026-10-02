@@ -12,10 +12,10 @@ type Confirm = null | "email_stop" | "email_start" | "sms_start";
 export function SmsComingSoon() {
   return (
     <div>
-      <p className="font-medium text-stone-900">
-        Text delivery <span className="ml-2 rounded-full border border-stone-300 px-2 py-0.5 text-xs text-stone-700">Coming soon</span>
+      <p className="font-medium text-fg">
+        Text delivery <span className="ml-2 rounded-full border border-line-3 px-2 py-0.5 text-xs text-fg-2">Coming soon</span>
       </p>
-      <p id="sms-coming-soon" className="mt-1 text-sm text-stone-600">
+      <p id="sms-coming-soon" className="mt-1 text-sm text-fg-3">
         We&apos;re finishing carrier registration for text messages. Your brief comes by email for now. We won&apos;t
         sign you up for texts automatically; you&apos;ll choose later.
       </p>
@@ -73,8 +73,8 @@ export function NotificationSettings({
       {saved ? <Alert tone="success">✓ {saved}</Alert> : null}
 
       <div id="email">
-        <p className="font-medium text-stone-900">Daily brief emails</p>
-        <p className="text-sm text-stone-600">
+        <p className="font-medium text-fg">Daily brief emails</p>
+        <p className="text-sm text-fg-3">
           {emailSuppressed
             ? `We couldn't deliver to ${maskedEmail}.`
             : emailSubscribed
@@ -83,13 +83,13 @@ export function NotificationSettings({
         </p>
 
         {emailSuppressed ? (
-          <p className="mt-2 text-sm text-stone-600">
+          <p className="mt-2 text-sm text-fg-3">
             Emails can&apos;t be turned back on here. Contact support to fix your address.
           </p>
         ) : emailSubscribed ? (
           confirm === "email_stop" ? (
-            <div className="mt-4 space-y-3 rounded-md border border-stone-200 bg-stone-50 p-4">
-              <p className="text-sm text-stone-800">{EMAIL_STOP_CONFIRM_TEXT}</p>
+            <div className="mt-4 space-y-3 rounded-xl border border-line bg-raised p-4">
+              <p className="text-sm text-fg">{EMAIL_STOP_CONFIRM_TEXT}</p>
               <div className="flex gap-2">
                 <Button variant="danger" disabled={pending} onClick={() => run(() => setEmailSubscribed(false), "Daily brief emails are off.")}>
                   Stop emails
@@ -105,7 +105,7 @@ export function NotificationSettings({
             </Button>
           )
         ) : confirm === "email_start" ? (
-          <div className="mt-4 space-y-3 rounded-md border border-stone-200 bg-stone-50 p-4">
+          <div className="mt-4 space-y-3 rounded-xl border border-line bg-raised p-4">
             <CheckboxRow label={EMAIL_CONSENT_TEXT} checked={consent} onChange={(e) => setConsent(e.target.checked)} />
             <div className="flex gap-2">
               <Button
@@ -124,16 +124,16 @@ export function NotificationSettings({
             Turn emails back on
           </Button>
         )}
-        <p className="mt-3 text-xs text-stone-600">Account emails, like password resets, always arrive.</p>
+        <p className="mt-3 text-xs text-fg-3">Account emails, like password resets, always arrive.</p>
       </div>
 
-      <div id="text" className="border-t border-stone-100 pt-6">
+      <div id="text" className="border-t border-line pt-6">
         {!smsEnabled() ? (
           <SmsComingSoon />
         ) : (
           <>
-            <p className="font-medium text-stone-900">Text messages</p>
-            <p className="text-sm text-stone-600">
+            <p className="font-medium text-fg">Text messages</p>
+            <p className="text-sm text-fg-3">
               {!phone
                 ? "No mobile number on file. Add one under delivery preferences."
                 : smsSubscribed
@@ -150,7 +150,7 @@ export function NotificationSettings({
                 Stop text messages
               </Button>
             ) : phone && confirm === "sms_start" ? (
-              <div className="mt-4 space-y-3 rounded-md border border-stone-200 bg-stone-50 p-4">
+              <div className="mt-4 space-y-3 rounded-xl border border-line bg-raised p-4">
                 <CheckboxRow label={SMS_CONSENT_TEXT} checked={consent} onChange={(e) => setConsent(e.target.checked)} />
                 <div className="flex gap-2">
                   <Button disabled={!consent || pending} onClick={() => run(() => setSmsSubscribed(true, consent), "Text messages are on.")}>
