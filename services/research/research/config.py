@@ -115,6 +115,11 @@ class Settings(BaseSettings):
     commentary_section_enabled: bool = False
 
     anthropic_api_key: SecretStr | None = None
+    # Workload Identity (Cloud Run): non-secret IDs from the Claude Console. Ignored when ANTHROPIC_API_KEY is set.
+    anthropic_federation_rule_id: str | None = None
+    anthropic_organization_id: str | None = None
+    anthropic_service_account_id: str | None = None
+    anthropic_workspace_id: str | None = None
     model_ticker_analyst: str = DEFAULT_MODEL
     model_macro: str = DEFAULT_MODEL
     model_composer: str = DEFAULT_MODEL

@@ -83,7 +83,7 @@ ANTHROPIC_SERVICE_ACCOUNT_ID=svac_01TL9YuDizXcJqX5jqtjpcZ3
 ANTHROPIC_WORKSPACE_ID=wrkspc_01L6pjSM2VeN3PasDhs56E5Z
 ```
 
-Leave out `ANTHROPIC_API_KEY` entirely. If it's set, even empty, it overrides Workload Identity.
+Leave out `ANTHROPIC_API_KEY` entirely. A key would override Workload Identity, so `deploy.sh` never uploads it anyway. After the deploy, each service's log should say `claude auth: workload identity`. If Claude sign-in fails later, the morning run doesn't crash: affected tickers get reduced-coverage summaries, and the error shows in the job logs.
 
 ## 4. Already done
 
@@ -102,7 +102,7 @@ Leave out `ANTHROPIC_API_KEY` entirely. If it's set, even empty, it overrides Wo
 ## 6. Still to do
 
 1. **Merge the dev PRs:** #6–#8 (one-way email, four sections, brief page), after review.
-2. **Workload Identity code change:** the research and chat services log in to Claude without a key.
+2. ✅ **Workload Identity code change:** done in PR #11 (checks green 2026-10-02). The research and chat services log in to Claude without a key. Merge it before the Google Cloud deploy.
 3. **Google Cloud deploy:** from Cloud Shell, with section 3's `.env.production`. Then add `CHAT_SERVICE_URL` to Vercel and redeploy.
 4. **Full ticker list:** load it (`scripts/seed_securities.py`).
 5. **First brief:** run the research jobs once by hand.

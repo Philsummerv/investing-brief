@@ -19,6 +19,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from chat.assistant import Assistant, sms_notice
+from chat.claude_auth import ClaudeAuth
 from chat.config import Settings, get_settings
 from chat.db import PostgresStorage, Storage
 from chat.keywords import ConsentNotPersistedError, handle_sms_keyword, is_compliance_keyword
@@ -36,13 +37,23 @@ class Services:
     sms_sender: SmsSender | None = None
 
 
+def claude_auth(settings: Settings) -> ClaudeAuth:
+    return ClaudeAuth(
+        api_key=settings.anthropic_api_key,
+        federation_rule_id=settings.anthropic_federation_rule_id,
+        organization_id=settings.anthropic_organization_id,
+        service_account_id=settings.anthropic_service_account_id,
+        workspace_id=settings.anthropic_workspace_id,
+    )
+
+
 def build_services(settings: Settings) -> Services:
     import anthropic
 
     from chat.embeddings import VoyageEmbedder
 
     storage = PostgresStorage(settings.database_url)
-    client = anthropic.Anthropic(api_key=settings.anthropic_api_key or None, timeout=60.0, max_retries=2)
+    client = anthropic.Anthropic(**claude_auth(settings).client_kwargs(), timeout=60.0, max_retries=2)
     embedder = VoyageEmbedder(settings.voyage_api_key, settings.voyage_model) if settings.voyage_api_key else None
     sms_sender = (
         TwilioRestSender(settings.twilio_account_sid, settings.twilio_auth_token, settings.twilio_from_number)
@@ -124,6 +135,10 @@ def create_app(services: Services | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        if state["services"] is None:
+            # Services are built on first request; check the Claude sign-in now so a half-configured
+            # Workload Identity stops the revision from starting.
+            claude_auth(get_settings()).log_mode()
         yield
         executor.shutdown(wait=True, cancel_futures=False)
         svc = state["services"]

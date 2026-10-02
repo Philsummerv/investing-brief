@@ -716,6 +716,14 @@ role (after OTP), or the Python workers, can mark a phone verified.
 
 See `.env.example` at the repo root.
 
+Claude sign-in (research and chat; details in docs/architecture.md#claude-authentication):
+
+| Variable | Kind | Notes |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | secret, local dev only | When non-empty it wins over Workload Identity. Never set in Cloud Run. |
+| `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`, `ANTHROPIC_SERVICE_ACCOUNT_ID` | plain | Workload Identity. All three or none; a partial set stops the service at startup. |
+| `ANTHROPIC_WORKSPACE_ID` | plain, optional | Workload Identity workspace. Alone (without the three above) it is a configuration error. |
+
 ## Change log
 
 | Date | Change | By |
@@ -734,3 +742,4 @@ See `.env.example` at the repo root.
 | 2026-10-01 | Founder decision (replaces PRD D20): Market commentary is switched off for everyone while `COMMENTARY_SECTION_ENABLED` is false: no collection, no LLM research, no quiet-ticker wake-up, `commentary: []` in digests and briefs (all four section keys always present), and the page shows "This part of the brief is coming soon.". No admin exception. §four-sections, §brief, §raw-ticker-data, quiet rule, §beta-access. | Dev (James), per founder via team lead |
 | 2026-10-02 | QA fixes for Stories 3.9/3.10: §pipeline-schedule (macro runs first with soft deadline 05:05, sector step inside analyze with soft deadline 05:15, both settings); §market-digest documents `macro_items` and `SharedItem`; new §sector-digest (`sector_digests` table, `importance` on sector items, founder decision 2026-10-02: only items rated >= `SECTOR_WAKE_MIN_IMPORTANCE`, default 3, wake quiet tickers); quiet rule updated. | Dev (James) |
 | 2026-10-02 | Founder decisions for brief emails: links go straight to the site unless `LINK_TRACKING_ENABLED=true` and `LINK_SIGNING_SECRET` is set (QA B1); the "Report an issue" link is removed from the email until its page exists (both until Story 4.6). §brief-email. | Dev (James) |
+| 2026-10-02 | §Environment variables: Claude sign-in variables (Workload Identity on Cloud Run, API key locally) | Architect (Winston) |

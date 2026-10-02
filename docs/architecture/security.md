@@ -22,7 +22,8 @@
 - **Signed tokens:** unsubscribe and `/r/` links use HMAC-SHA256 with separate secrets and constant-time
   verification. `/r/` only redirects to URLs inside a valid signature, so it can't be an open redirect.
 - **Secrets:** Secret Manager and Vercel env. `.env*` is git-ignored. Rotation is in the runbook. The
-  eval key is separate and budget-capped.
+  eval key is separate and budget-capped. Production holds no Anthropic API key: Cloud Run signs in to
+  Claude with Workload Identity Federation (architecture §11.5, Claude authentication).
 - **PII minimization:**
   - No brokerage credentials, account numbers, or SSNs.
   - CSV files are parsed in memory and not stored.

@@ -32,6 +32,7 @@ Python services are hand-rolled `hatchling` packages.
 | 2026-09-16 | 0.1.3 | Scrum Master doc fixes (po-validation §4): F15 SMS window 08:00–20:45 (§7 C6, §16 row 6); F16 §11.2 no Cloud Run retries for research jobs, with the rationale; F17 §10 source tree adds `20260916020000_delay_notice.sql` and `research/pipeline_runs.py`; F18 §8.4 and §16 row 15 keep `EMAIL_REPLY_UNKNOWN_SENDERS=false` by default (the FR33 reply is opt-in; PM to reword FR33); F19 §8.3, §12 and new §16 row 18 point to CONTRACTS §degraded-digests; F22 counts in CONTRACTS. Shards need re-extraction. | Winston (Architect) |
 | 2026-09-16 | 0.1.4 | QA schema fixes: migration `20260916030000_qa_fixes.sql` (briefs RLS limited to viewable rows + `brief_day_states()`; SMS-001 no-account opt-out consents + `sms_number_opted_out()`); §9 table and RLS matrix, §15, §16 rows 19–21. Shards need re-extraction. | Winston (Architect) |
 | 2026-09-29 | 0.1.5 | Aligned with 338159c (research), 16a6eb3 (chat), 95690ac (web): §16 rows 19–21 done with what is still open; §5.3 model-aware guard retry and SMS keyword normalization; §5.4 and §8.5 number-level opt-out and no-account STOP; §10 source tree (QA migration, `supabase/tests/rls.sql`, new web lib modules, docs layout); §12 collector failures are not quiet (QUIET-001); §14 and §18 RLS test status. Shards in `docs/architecture/` re-extracted from this version. | Winston (Architect) |
+| 2026-10-02 | 0.1.6 | Claude sign-in: Cloud Run uses Anthropic Workload Identity Federation instead of an API key (§6, §11.5 new "Claude authentication", §15). `ANTHROPIC_API_KEY` leaves the Secret Manager allow-lists. | Winston (Architect) |
 
 ---
 
@@ -348,7 +349,7 @@ flowchart TB
 |---|---|---|---|---|
 | **SEC EDGAR** (`sec.gov/cgi-bin`, `data.sec.gov/submissions`, `company_tickers*.json`) | collect, seed script | None; **descriptive `User-Agent` with contact email required** (`SEC_USER_AGENT`) | ≤ 10 req/s total per IP (fair access). One process-wide limiter (`sec_min_interval_seconds=0.11`). | Public-domain government data. Link to filings, don't mirror. |
 | **Finnhub**, behind `MarketDataProvider` (quote, company-news, earnings calendar, dividends, symbol list) | collect, macro index quotes, seed | `X-Finnhub-Token` header | **Free tier: 60 calls/min** (plus a per-second cap). The current client spaces calls 0.05 s apart, which is too fast; use `FINNHUB_MIN_INTERVAL_SECONDS=1.05` with one limiter shared by collect and macro. About 5 calls per symbol means about 180 symbols fit in the 15-minute collect window. Retry 429 with backoff. | **Free tier is personal use and forbids redistribution (brief R2).** Founder-only until `DATA_LICENSE_CONFIRMED=true` (D3). News is summarized and linked, never republished. A commercial vendor adapter is Story 6.3. |
-| **Claude API** (`claude-opus-5`) | analyze, macro, compose, review, chat | `ANTHROPIC_API_KEY` | Organization tier RPM/ITPM/OTPM limits. Bounded by `ANALYST_CONCURRENCY` (6) and `LLM_SYNC_CONCURRENCY` (4). Batches: up to 100k requests per batch; most finish within 1 hour, but they can take up to 24 hours, **so deadlines, not expectations, govern (§8.2)**. | List price $5 per MTok input, $25 per MTok output. Batches cost 50%. Web search is billed per 1,000 searches. Refusal `fallbacks` is rejected by Batches, so refused batch items are retried synchronously (as built). All outputs are stored for recordkeeping (NFR5). |
+| **Claude API** (`claude-opus-5`) | analyze, macro, compose, review, chat | Workload Identity on Cloud Run; `ANTHROPIC_API_KEY` locally (§11.5) | Organization tier RPM/ITPM/OTPM limits. Bounded by `ANALYST_CONCURRENCY` (6) and `LLM_SYNC_CONCURRENCY` (4). Batches: up to 100k requests per batch; most finish within 1 hour, but they can take up to 24 hours, **so deadlines, not expectations, govern (§8.2)**. | List price $5 per MTok input, $25 per MTok output. Batches cost 50%. Web search is billed per 1,000 searches. Refusal `fallbacks` is rejected by Batches, so refused batch items are retried synchronously (as built). All outputs are stored for recordkeeping (NFR5). |
 | **Voyage AI** (`voyage-3.5`) | chat KB ingest + query | `VOYAGE_API_KEY` | Low volume (KB ingest one-off, one embedding per chat search) | Optional. FTS fallback when the key is unset. |
 | **Resend** | deliverer (send), chat (reply send, inbound webhook, events webhook), web (admin/issue alert email) | Bearer `RESEND_API_KEY`; webhooks: Svix signature (`RESEND_WEBHOOK_SECRET`) / inbound shared secret | Default account limit is a few requests per second. The deliverer sends sequentially, which is fine at 25 users. | CAN-SPAM: postal address (D14), working unsubscribe, SPF/DKIM/DMARC on the sending domain, `List-Unsubscribe` + `List-Unsubscribe-Post` (RFC 8058). |
 | **Twilio** | chat (inbound webhook, REST replies), deliverer (brief SMS) | Basic auth SID/token; webhook `X-Twilio-Signature` HMAC-SHA1 | 10DLC campaign throughput. Sole-proprietor brands are limited to about 1 message segment per second and low daily carrier caps (verify at registration). Brief SMS ≤ 5 segments. | **`SMS_ENABLED=false`** until 10DLC approval. STOP/HELP always handled (FCC 2025 revoke-by-any-reasonable-means). Opt-in consent text stored verbatim. |
@@ -748,6 +749,33 @@ signing secrets. Staging data never touches production.
 - **GitHub Actions secrets:** only `ANTHROPIC_API_KEY_EVAL`, a separate low-budget key for the eval job.
   CI otherwise uses dummy values.
 
+#### Claude authentication {#claude-authentication}
+- **Cloud Run (production): Anthropic Workload Identity Federation, no API key.** The research jobs and the
+  chat service run as `ib-runtime`. On each token exchange the service fetches a fresh Google-signed identity
+  token for that account from the metadata server (audience `https://api.anthropic.com`, `format=full` so the
+  `email` claim is present) and the `anthropic` SDK (`WorkloadIdentityCredentials`, SDK >= 1.11) trades it at
+  `POST /v1/oauth/token` for a short-lived (about 10 minutes) Anthropic token. The SDK caches that token and
+  refreshes it before it expires. The federation rule in the Claude Console matches `ib-runtime`'s email and
+  numeric ID. `ib-runtime` needs no extra IAM role to mint its own identity token.
+- **Env vars (plain, not secrets):** `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`,
+  `ANTHROPIC_SERVICE_ACCOUNT_ID` (all three required), `ANTHROPIC_WORKSPACE_ID` (optional; pins the
+  workspace). `deploy.sh` sets them from `CHAT_ENV_KEYS` / `RESEARCH_ENV_KEYS`.
+- **Precedence:** a non-empty `ANTHROPIC_API_KEY` wins over Workload Identity (the SDK's order too), and the
+  service logs a warning when both are present. So production must not set it: `deploy.sh` no longer
+  uploads or mounts it.
+- **Local dev and CI:** `ANTHROPIC_API_KEY`, or the fake LLM seams. Unchanged.
+- **Failure behavior:** each service logs its sign-in mode at startup (IDs only, never a key or token).
+  Setting only some of the three required IDs (or only the workspace) is a configuration error: the
+  research job exits and the chat revision fails to start. With no key and no IDs, research model stages
+  fail with "no Claude credentials" (failed brief rows, as before). A failed sign-in on a model call, either
+  the token exchange (for example a rule mismatch) or the Google identity token (wrapped into the same
+  error), raises `WorkloadIdentityError`. The research client catches every `anthropic.AnthropicError`, not
+  only API errors, so this degrades like any other API error: failed batches fall back to sync calls, and
+  failed calls become degraded digests or failed brief rows, never a crashed stage. Chat answers with its
+  usual error reply. The Console's Workload identity page shows the matching auth events.
+- Code: `services/research/research/claude_auth.py` and `services/chat/chat/claude_auth.py` (one copy per
+  service; services share no imports).
+
 ### 11.6 Founder bootstrap (first invite)
 Signup always needs an invite token (A1, C15). Before any admin exists, create the first invite in the
 **Supabase SQL editor**, which runs as `postgres`. `create_invite` is `security definer` and executable
@@ -870,7 +898,8 @@ Rules specific to this repo. General style is handled by ESLint and ruff.
 - **Signed tokens:** unsubscribe and `/r/` links use HMAC-SHA256 with separate secrets and constant-time
   verification. `/r/` only redirects to URLs inside a valid signature, so it can't be an open redirect.
 - **Secrets:** Secret Manager and Vercel env. `.env*` is git-ignored. Rotation is in the runbook. The
-  eval key is separate and budget-capped.
+  eval key is separate and budget-capped. Production holds no Anthropic API key: Cloud Run signs in to
+  Claude with Workload Identity Federation (§11.5, Claude authentication).
 - **PII minimization:**
   - No brokerage credentials, account numbers, or SSNs.
   - CSV files are parsed in memory and not stored.

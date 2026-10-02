@@ -77,7 +77,8 @@ You can skip this step for an email-only beta. Registration takes a long time, t
 
 | Variable | Where |
 |---|---|
-| `ANTHROPIC_API_KEY` | console.anthropic.com → API keys |
+| `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`, `ANTHROPIC_SERVICE_ACCOUNT_ID`, `ANTHROPIC_WORKSPACE_ID` | Claude Console → Workload identity (federation rule, organization, service account, workspace). Not secrets: deployed as plain env vars. The rule must match the `ib-runtime` service account's email and numeric unique ID. See docs/architecture.md#claude-authentication. |
+| `ANTHROPIC_API_KEY` | **Leave it out of the production env file.** Cloud Run signs in to Claude with Workload Identity; a key would take precedence over it, so `deploy.sh` never uploads or mounts one. Use a key only in your local `.env`. |
 | `FINNHUB_API_KEY` | finnhub.io dashboard. The free plan is personal-use only, so get a commercial license before non-founder users. |
 | `FRED_API_KEY` | fred.stlouisfed.org → My Account → API keys |
 | `SEC_USER_AGENT` | `"InvestingBrief/0.1 you@yourdomain.com"` (SEC requires a contact) |
@@ -107,13 +108,13 @@ ENV_FILE=.env.production ./infra/deploy.sh          # all steps, idempotent
 
 | Step | What it does |
 |---|---|
-| `apis` | Enables Run, Cloud Build, Artifact Registry, Secret Manager, Scheduler, IAM, Logging, and Monitoring. |
+| `apis` | Enables Run, Cloud Build, Artifact Registry, Secret Manager, Scheduler, IAM, IAM Credentials, Logging, and Monitoring. |
 | `registry` | Creates the Docker repository `investing-brief` in `$REGION`. |
 | `accounts` | Creates `ib-runtime` (Secret Manager accessor, log writer) and `ib-scheduler` (Run invoker). |
 | `build` | Runs `gcloud builds submit` with `infra/cloudbuild.yaml`, which builds `services/chat` and `services/research` and pushes `:<timestamp>` and `:latest` tags. |
-| `secrets` | Creates or updates Secret Manager secrets for the keys in `CHAT_SECRET_KEYS` and `RESEARCH_SECRET_KEYS` that have a value in `ENV_FILE`: database URL, API keys, webhook and signing secrets, and `SENTRY_DSN`. It only adds a new version when the value changed. Web-only keys belong in Vercel. |
-| `chat` | Deploys the `chat` Cloud Run service: public, with `--no-cpu-throttling` (needed for slow SMS replies). Secrets are mounted, and the non-secret settings in `CHAT_ENV_KEYS` are set as plain env vars, including `PERSONALIZATION_MODE`, `SMS_ENABLED`, `ADMIN_ALERT_EMAIL`, `CHAT_DAILY_MESSAGE_CAP`, and `CHAT_SMS_DAILY_MESSAGE_CAP`. It prints the webhook URLs. |
-| `jobs` | Deploys four jobs with the `RESEARCH_ENV_KEYS` plain env vars (product flags, `ADMIN_ALERT_EMAIL`, `LLM_DAILY_BUDGET_USD`, `PIPELINE_ENABLED`, `DEADLINE_*_ET`, `BATCH_FALLBACK_MARGIN_MINUTES`, `FINNHUB_MIN_INTERVAL_SECONDS`, ...) and mounted secrets (`LINK_SIGNING_SECRET`, `SENTRY_DSN`, ...). Timeouts follow docs/architecture.md §16, and no job retries, because a retry would start past the stage deadline or re-send messages:<br>• `research-collect`: `--stage collect`, 15 min<br>• `research-analyze`: `--stage analyze,macro`, 60 min<br>• `research-compose`: `--stage compose,review`, 70 min. The deadlines are 06:15 and 06:50; near each one the batch is cancelled and the rest runs synchronously.<br>• `research-deliver`: `--stage deliver`, 10 min |
+| `secrets` | Creates or updates Secret Manager secrets for the keys in `CHAT_SECRET_KEYS` and `RESEARCH_SECRET_KEYS` that have a value in `ENV_FILE`: database URL, API keys (never `ANTHROPIC_API_KEY`), webhook and signing secrets, and `SENTRY_DSN`. It only adds a new version when the value changed. Web-only keys belong in Vercel. |
+| `chat` | Deploys the `chat` Cloud Run service: public, with `--no-cpu-throttling` (needed for slow SMS replies). Secrets are mounted, and the non-secret settings in `CHAT_ENV_KEYS` are set as plain env vars, including `PERSONALIZATION_MODE`, `SMS_ENABLED`, `ADMIN_ALERT_EMAIL`, `CHAT_DAILY_MESSAGE_CAP`, `CHAT_SMS_DAILY_MESSAGE_CAP`, and the `ANTHROPIC_*` Workload Identity IDs. It prints the webhook URLs. |
+| `jobs` | Deploys four jobs with the `RESEARCH_ENV_KEYS` plain env vars (product flags, `ADMIN_ALERT_EMAIL`, `LLM_DAILY_BUDGET_USD`, `PIPELINE_ENABLED`, `DEADLINE_*_ET`, `BATCH_FALLBACK_MARGIN_MINUTES`, `FINNHUB_MIN_INTERVAL_SECONDS`, the `ANTHROPIC_*` Workload Identity IDs, ...) and mounted secrets (`LINK_SIGNING_SECRET`, `SENTRY_DSN`, ...). Timeouts follow docs/architecture.md §16, and no job retries, because a retry would start past the stage deadline or re-send messages:<br>• `research-collect`: `--stage collect`, 15 min<br>• `research-analyze`: `--stage analyze,macro`, 60 min<br>• `research-compose`: `--stage compose,review`, 70 min. The deadlines are 06:15 and 06:50; near each one the batch is cancelled and the rest runs synchronously.<br>• `research-deliver`: `--stage deliver`, 10 min |
 | `scheduler` | Weekdays (PRD D7, America/New_York): 04:30 collect, 04:45 analyze + macro, 05:45 compose + review. Deliver runs every 15 minutes, all day, every day. |
 | `alerts` | Creates an email notification channel and one log-based alert for `research-*` jobs. It fires on any log at `severity>=ERROR`, and on Cloud Run system log lines about task timeouts, failed executions, or non-zero exit codes. A job that hits its `--task-timeout` counts as a failure. The same policy also fires on chat service log lines containing `ALERT ` (for example `ALERT sms_consent_not_persisted`, when an SMS opt-out couldn't be saved). The research service also sends its own deadline alerts (`ops_alerts`); this alert catches crashes that can't send email. |
 | `kb` (optional) | `KB_VERSION=2026-09-16 ./infra/deploy.sh kb` loads `services/chat/chat/kb/corpus` into `kb_chunks` from a one-off job. |
@@ -127,6 +128,8 @@ After the first deploy:
 5. Test alerting by forcing a failure, for example by temporarily setting a bad `DATABASE_URL` secret version and executing `research-collect`. Confirm the email arrives, then restore the secret.
 
 **Notes**
+
+- **Claude sign-in.** Each service logs `claude auth: workload identity (...)` at startup. If it says `api key`, an `ANTHROPIC_API_KEY` reached Cloud Run; remove it. A token-exchange failure (`WorkloadIdentityError`, usually HTTP 401) means the federation rule doesn't match `ib-runtime`; check Claude Console → Workload identity → authentication events. `Could not get a Google identity token` means the metadata server didn't answer. Either way the pipeline keeps going with degraded digests (and failed briefs), and the errors are in the job logs.
 
 - Cloud Build's service account needs `roles/artifactregistry.writer`. It has this by default in most projects; if the build step fails with a permission error, grant it.
 - **Delivery schedule.** Deliver runs every 15 minutes around the clock. Users can pick local delivery times up to 21:00 (PRD D8: email 07:00–21:00, SMS 08:00–21:00 local; SMS defaults to 08:00 local), which is past midnight ET for Pacific and Hawaii. A run with nothing due is a cheap no-op, and each run also acts as the missed-stage watchdog.
