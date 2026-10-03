@@ -36,7 +36,7 @@
   --pill-fg: #c9d0da;
   /* The four brief categories (FR42). */
   --cat-company: #8fb0ff;
-  --cat-sector: #5ee0c8;
+  --cat-sector: #5cc8f0;
   --cat-macro: #f2b45a;
   --cat-commentary: #6e7886;
   /* Form and system messages only; never content, prices, or importance. */
@@ -78,7 +78,7 @@
     --pill-line: #d0d6de;
     --pill-fg: #2f3640;
     --cat-company: #3461d6;
-    --cat-sector: #0b7a68;
+    --cat-sector: #0a6e96;
     --cat-macro: #96590a;
     --cat-commentary: #8a939f;
     --danger: #b42318;

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ComponentProps, ReactNode } from "react";
+import { priceMove } from "@/lib/price";
 
 // Small set of styled primitives. Server-safe (no hooks), usable from client and server components.
 // Colors are the design tokens from globals.css (docs/front-end-spec.md §14).
@@ -46,7 +47,7 @@ export function ButtonLink({
 export const linkClass = "font-medium text-link underline underline-offset-2 hover:text-link-hover";
 
 const fieldBase =
-  "block min-h-11 w-full rounded-[10px] border border-line-3 bg-sunken px-3 py-2 text-[15px] text-fg placeholder:text-fg-4 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:bg-hover disabled:text-fg-3";
+  "block min-h-11 w-full rounded-[10px] border border-line-3 bg-sunken px-3 py-2 text-[15px] text-fg placeholder:text-fg-4 focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:bg-hover disabled:text-fg-3";
 
 export function Input({ className, ...props }: ComponentProps<"input">) {
   return <input className={cn(fieldBase, className)} {...props} />;
@@ -177,15 +178,16 @@ export function ImportancePill({ label, className }: { label: string; className?
 
 /**
  * A price move: the only place green/red appears, always with ▲/▼ and a +/− sign so colour is never the
- * only signal. Unused until the brief contract carries quotes; kept here so the rule lives in one place.
+ * only signal (a move that rounds to 0.00% is grey with no arrow). Unused until the brief contract carries
+ * quotes; kept here so the rule lives in one place.
  */
 export function PriceChange({ percent, className }: { percent: number; className?: string }) {
-  const up = percent >= 0;
-  const text = `${up ? "▲ +" : "▼ −"}${Math.abs(percent).toFixed(2)}%`;
+  const move = priceMove(percent);
+  const tone = { up: "text-up", down: "text-down", flat: "text-fg-3" }[move.direction];
   return (
-    <span className={cn("font-mono tabular-nums", up ? "text-up" : "text-down", className)}>
-      <span aria-hidden>{text}</span>
-      <span className="sr-only">{`${up ? "up" : "down"} ${Math.abs(percent).toFixed(2)} percent`}</span>
+    <span className={cn("font-mono tabular-nums", tone, className)}>
+      <span aria-hidden>{move.text}</span>
+      <span className="sr-only">{move.spoken}</span>
     </span>
   );
 }

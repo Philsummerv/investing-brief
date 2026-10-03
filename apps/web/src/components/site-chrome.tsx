@@ -29,7 +29,9 @@ export async function SiteHeader() {
           className="flex min-h-11 items-center gap-2.5 text-[17px] font-bold tracking-[-0.01em] text-fg"
         >
           <LogoMark />
-          {BRAND_WORDMARK}
+          {/* The wordmark is a placeholder, so screen readers get the product name instead. */}
+          <span aria-hidden>{BRAND_WORDMARK}</span>
+          <span className="sr-only">{APP_NAME} home</span>
         </Link>
         <nav aria-label="Main" className="flex flex-1 flex-wrap items-center gap-1">
           {signedIn ? (

@@ -947,7 +947,7 @@ Dark is the main design. The light set only shows when the reader's device is se
 | `up` / `down` | `#3FCF8E` / `#FF7A6B` | `#13804F` / `#C8372A` | **Price moves only** |
 | `pill-bg` / `pill-line` / `pill-fg` | `#1C2129` / `#2C333D` / `#C9D0DA` | `#F0F2F5` / `#D0D6DE` / `#2F3640` | Importance pill |
 | `cat-company` | `#8FB0FF` | `#3461D6` | Company category |
-| `cat-sector` | `#5EE0C8` | `#0B7A68` | Sector & industry category |
+| `cat-sector` | `#5CC8F0` | `#0A6E96` | Sector & industry category. Cyan, not teal, so green only ever means "price up" (founder, 2026-10-02). Label text: 9.5:1 dark, 5.6:1 light |
 | `cat-macro` | `#F2B45A` | `#96590A` | Macro & policy category |
 | `cat-commentary` | `#6E7886` | `#8A939F` | Market commentary (muted: its label stays `fg-3` for contrast) |
 | `danger`, `warn` (+ `-bg`, `-line`) | salmon / amber | dark red / brown | Form and system messages only |
@@ -961,12 +961,12 @@ Success messages use the accent, not green, because green means "price went up".
 ### 14.3 Components
 | Component | Look |
 |---|---|
-| **Nav** | Logo mark + "[Name]" wordmark on the left, then Dashboard, Briefs, Chat, Settings. The current page has a soft background and `aria-current="page"`. Sign out sits on the right. Every link is at least 44px tall |
+| **Nav** | Logo mark + "[Name]" wordmark on the left (screen readers hear "Investing Brief home"), then Dashboard, Briefs, Chat, Settings. The current page has a soft background and `aria-current="page"`. Sign out sits on the right. Every link is at least 44px tall |
 | **Stock card** | 18px corners, 6px accent top border, 1px `line-3` outline, soft shadow. A lighter header band holds a two-letter monogram and the ticker. Below it, a darker key-figures band lists P/E, EPS, revenue, market cap (mono values) with the as-of date and source on the right |
 | **Section block** | A 2px rule in the category colour, then a small colour square and the uppercase category name. Always the fixed order Company, Sector & industry, Macro & policy, Market commentary |
 | **Item** | Headline, summary, "Link to the company:" line (macro only), then a row with the importance pill and source links (publisher name + ↗) |
 | **Importance pill** | Grey pill, mono text: "Importance 3/5", or "Unable to determine accurate importance rating". Same style at every level |
-| **Price change** | Mono, green or red, always with ▲/▼ and a +/− sign (for example "▲ +1.20%"), plus screen-reader text "up 1.20 percent". Built but not shown yet: the brief data has no quotes today |
+| **Price change** | Mono, green or red, always with ▲/▼ and a +/− sign (for example "▲ +1.20%"), plus screen-reader text "up 1.20 percent". A move that rounds to zero shows "0.00%" in grey with no arrow. Built but not shown yet: the brief data has no quotes today |
 | **Market tile** | Small card: name, value (mono), change (price-change style). In the spec for when market data arrives; not built yet |
 | **Quiet holdings** | Small tiles in a grid: ticker + "Nothing new" |
 | **Buttons and fields** | 44px tall, 10px corners. Primary button is accent with dark text; secondary is outlined |
@@ -990,6 +990,6 @@ All existing copy stays word for word: "Nothing new", "This part of the brief is
 - Content is at most 1200px wide; reading pages (brief, settings, onboarding, archive) are narrower. 16-24px side padding.
 - Cards have 18px corners. Rows wrap on phones and tables scroll inside their own box.
 - Touch targets are at least 44px for buttons, fields, nav and option cards.
-- Every interactive element shows a 2px accent focus ring.
+- Every interactive element, form fields included, shows a 2px accent focus ring. A "Skip to main content" link appears on the first Tab.
 - Text meets WCAG AA contrast in both colour sets. Colour never carries meaning on its own (category names are written out; price moves have arrows and signs).
 - Transitions switch off when the reader asks for reduced motion.
