@@ -251,7 +251,7 @@ Shared pieces:
 ### 5.3 Chat service (`services/chat`, Cloud Run Service)
 
 **Endpoints:**
-- `GET /healthz`.
+- `GET /health` (use this on Cloud Run, which reserves paths ending in "z") and `GET /healthz` (local/compose).
 - `POST /chat`: requires `X-Service-Secret`, compared in constant time.
 - `POST /webhooks/sms`: Twilio signature checked against `CHAT_PUBLIC_BASE_URL` or the forwarded headers.
 - `POST /webhooks/email`: shared secret in the `X-Webhook-Secret` header or HTTP Basic auth.

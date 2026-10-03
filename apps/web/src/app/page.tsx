@@ -164,7 +164,9 @@ function BriefPreview() {
                 <ImportancePill label={`Importance ${4 - i}/5`} className="mt-1" />
               </div>
             ) : (
-              <span className="block text-sm text-fg-4">Nothing new</span>
+              <span className="block text-sm text-fg-4">
+                {s.title === "Market commentary" ? "This part of the brief is coming soon." : "Nothing new"}
+              </span>
             )}
           </div>
         ))}

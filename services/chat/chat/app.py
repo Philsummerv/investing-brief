@@ -154,6 +154,9 @@ def create_app(services: Services | None = None) -> FastAPI:
         if not _secret_matches(get_services().settings.chat_service_shared_secret, x_service_secret):
             raise HTTPException(status_code=403, detail="forbidden")
 
+    # Cloud Run reserves paths ending in "z" (its front end answers /healthz with 404), so /health is the
+    # one to use there; /healthz stays for docker-compose and local checks.
+    @app.get("/health")
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
         return {"status": "ok"}

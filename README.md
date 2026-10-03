@@ -49,7 +49,7 @@ investing-brief/
   apps/web/                 Next.js + Tailwind: signup, onboarding, dashboard, briefs, chat, settings, legal
   services/research/        Python pipeline: research/collect, research/agents, research/deliver, research/run.py
     fixtures/demo.json      demo data for dry runs (maintained with the research service)
-  services/chat/            FastAPI: /webhooks/sms, /chat, /healthz
+  services/chat/            FastAPI: /webhooks/sms, /chat, /health
     chat/policy.py          disclaimers, system prompt, output guard
     chat/tools.py           get_todays_brief, get_holdings, get_ticker_digest, search_knowledge_base
     chat/kb/                knowledge-base ingest + curated markdown corpus
