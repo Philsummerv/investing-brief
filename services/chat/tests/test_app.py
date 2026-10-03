@@ -21,7 +21,9 @@ def signed_sms(client, settings, body, from_phone=PHONE, headers=None):
 
 def test_healthz(storage, settings):
     app, _ = make_app(storage, settings, FakeClaude())
-    assert TestClient(app).get("/healthz").json() == {"status": "ok"}
+    client = TestClient(app)
+    assert client.get("/healthz").json() == {"status": "ok"}
+    assert client.get("/health").json() == {"status": "ok"}
 
 
 def test_chat_requires_service_secret(storage, settings):

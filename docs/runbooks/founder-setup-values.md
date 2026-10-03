@@ -128,13 +128,21 @@ After the deploy, each service's log should say `claude auth: workload identity`
 - **Supabase Auth URL configuration:** Site URL and redirect set to the Vercel address.
 - **Founder account:** created with a one-time invite (`select public.create_invite('<email>', 14, 'founder');` in the SQL Editor) and email confirmed.
 
-## 6. Still to do
+## 6. Status and still to do
 
-1. ✅ **Dev PRs merged:** #6–#8 and #11 are in `main` (2026-10-02). The live database has every migration through `20261001020000`.
-2. ✅ **Workload Identity:** code merged (PR #11) and the Console rule tested.
-3. **Google Cloud deploy (in progress):**
-   - Done: Cloud Shell has the repo, and `.env.production` is filled in and verified.
-   - First attempt (2026-10-02): failed at the build step with a 403, because new projects give the Cloud Build account no roles. Fixed by granting that account three roles; `deploy.sh` now grants them itself.
-   - Next: rerun the deploy (section 3). Then add `CHAT_SERVICE_URL` to Vercel and redeploy.
-4. **Full ticker list:** load it (`scripts/seed_securities.py`).
-5. **First brief:** run the research jobs once by hand.
+**Checkpoint `checkpoint-2026-10-03-live` (2026-10-03):** everything under "Done" is live.
+
+Done:
+- ✅ Website on Vercel with the v2 redesign: https://investing-brief.vercel.app (`CHAT_SERVICE_URL` set).
+- ✅ Google Cloud deploy, 2026-10-03 00:18 UTC (image tag `20261003-001816`):
+  - chat service at https://chat-qf4ckcogha-ue.a.run.app, logged in to Claude by Workload Identity (log line `claude auth: workload identity`);
+  - the 4 research jobs, the weekday schedule and the failure alerts.
+  - Health check: `GET /health` (Cloud Run answers `/healthz` itself with 404).
+- ✅ Live database at migration `20261003000000`; the security advisor is clean apart from accepted items.
+- ✅ Founder account created and confirmed.
+
+Still to do:
+1. **Full ticker list:** in Cloud Shell, load the venv, export `DATABASE_URL`, `FINNHUB_API_KEY` and `SEC_USER_AGENT` from `.env.production`, then run `python scripts/seed_securities.py --dry-run` followed by the real run.
+2. **Holdings:** add your real holdings on the website.
+3. **First brief:** run the four research jobs once by hand. Manual reruns after the soft deadlines need `--ignore-deadlines`.
+4. **Before inviting anyone:** PRD Story 6.4 AC6 lists every gate.

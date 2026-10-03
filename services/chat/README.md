@@ -6,7 +6,8 @@ FastAPI service behind the educational chat assistant. Users reach it through th
 |---|---|---|
 | `POST /webhooks/sms` | Twilio "A message comes in" webhook (form-encoded) | `X-Twilio-Signature` (HMAC-SHA1 over the public URL + sorted params) |
 | `POST /chat` | `apps/web` `/api/chat` route | `X-Service-Secret: $CHAT_SERVICE_SHARED_SECRET` |
-| `GET /healthz` | Cloud Run / compose | none |
+| `GET /health` | Cloud Run (it reserves `/healthz` and answers it with 404) | none |
+| `GET /healthz` | docker-compose / local | none |
 
 ## How a message is handled
 
