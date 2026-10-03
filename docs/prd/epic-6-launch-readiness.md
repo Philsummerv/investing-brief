@@ -1,12 +1,13 @@
 # Epic 6: Launch readiness
 
-> Re-sharded by the PO ("Sarah") on 2026-10-02 from `docs/prd.md` v0.6 (first sharded 2026-09-16 from v0.3). **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
-> Precedence: product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F20) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > architecture > plan.
+> Re-sharded by the PO ("Sarah") on 2026-10-03 from `docs/prd.md` v0.7 (first sharded 2026-09-16 from v0.3). **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
+> Precedence: product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F25) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > architecture > plan.
 
 ## Sharding notes (PO)
 - **Covers:** FR37, FR38, NFR3, NFR7, NFR13, NFR20–NFR22, and the launch gates: data license (D3), counsel, postal address (D14), 10DLC, soak.
 - **Depends on:** E1–E5. Story 6.6 no longer builds the `/r/` redirect or the report form (moved to 4.6). It computes metrics and adds the weekly survey.
 - **Suggested order:** 6.1 → 6.2 → 6.3 → 6.6 → 6.4 → 6.7.
+- **v0.7 (2026-10-03, F21/F25):** Story 6.6 gains AC5, the beta success measures (day-28 retention of daily opens from first-party `/briefs/[date]` page views, the weekly survey average and response rate, cost per user-day with the D23 trigger). Story 11.4 (E11) later turns SMS on for real users on top of 6.5.
   - Story 6.5 (SMS) waits on the business-entity and 10DLC decision. It isn't required for the email-only beta go-live.
 - **External or founder work:**
   - Counsel engagement (6.4; A4/A5 retention).
@@ -69,6 +70,7 @@ As the founder, I want the success metrics computed so that I can judge the beta
 2. The weekly 1-question survey (GET shows, POST writes) stores responses; together with the Report-issue form from Story 4.6 they are viewable in `/admin` (FR38).
 3. An admin metrics view covers on-time %, pipeline success %, click-through (including teaser → full brief opens; *v0.6, F15:* counted only once Story 4.6's tracked links are switched on), web chat usage (share of active users who ask at least one chat question per week; replaces "reply rate", F8), retention, flag rate, citation coverage, and cost per user-day (brief §5).
 4. The citation link-checker job (HTTP status + allowed domain) runs daily on delivered briefs.
+5. *(v0.7, F21/F25)* The metrics view shows the §1.6 beta success measures: **day-28 retention of daily opens** (share of users signed up ≥ 28 days ago who opened their full brief page on ≥ 3 of the last 5 trading days, counted from first-party page views of `/briefs/[date]`, so it works while email links are untracked, F15), the **weekly survey average and response rate**, and **cost per active user-day** (7-day average) against the $0.25 target, with the D23 trigger (two weeks over target) highlighted.
 
 **Story 6.7: Staging soak & go-live gate**
 As the founder, I want a full trading week of founder-only operation so that I invite users only once delivery is proven.
