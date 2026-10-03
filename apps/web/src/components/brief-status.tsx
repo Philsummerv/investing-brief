@@ -19,10 +19,10 @@ export function BriefDayNotice({ state, timeLabel, nextDate, archive = false }: 
     case "held":
       return (
         <div>
-          <p className="text-lg font-semibold text-stone-900">
+          <p className="text-lg font-semibold text-fg">
             {archive ? "This brief is unavailable" : "Today's brief is unavailable"}
           </p>
-          <p className="mt-1 text-stone-700">
+          <p className="mt-1 text-fg-2">
             Our quality check held this brief back, so it wasn&apos;t sent. Your holdings will be covered again in the next
             brief.
             {state.mayStillArrive ? " If it passes review before noon, it will arrive later this morning." : ""}
@@ -30,23 +30,23 @@ export function BriefDayNotice({ state, timeLabel, nextDate, archive = false }: 
         </div>
       );
     case "pending":
-      return <p className="text-stone-700">Today&apos;s brief arrives at {timeLabel}.</p>;
+      return <p className="text-fg-2">Today&apos;s brief arrives at {timeLabel}.</p>;
     case "market_closed":
       return (
-        <p className="text-stone-700">
+        <p className="text-fg-2">
           {archive ? "Markets were closed on this day, so there's no brief." : "Markets are closed today."} Your next brief
           arrives {formatShortDate(nextDate)} at {timeLabel}.
         </p>
       );
     case "future":
-      return <p className="text-stone-700">This brief hasn&apos;t been written yet.</p>;
+      return <p className="text-fg-2">This brief hasn&apos;t been written yet.</p>;
     case "none":
       return (
         <div>
-          <p className="text-lg font-semibold text-stone-900">No brief for this day</p>
-          <p className="mt-1 text-stone-700">
+          <p className="text-lg font-semibold text-fg">No brief for this day</p>
+          <p className="mt-1 text-fg-2">
             Markets may have been closed (for example, a market holiday), or your account didn&apos;t have holdings yet.{" "}
-            <Link href="/briefs" className="font-medium text-emerald-800 underline underline-offset-2">
+            <Link href="/briefs" className="font-medium text-link underline underline-offset-2 hover:text-link-hover">
               See all briefs
             </Link>
           </p>

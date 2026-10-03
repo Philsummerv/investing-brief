@@ -157,20 +157,23 @@ function money(value: number): string {
   return `$${(value / div).toFixed(2)}${suffix}`;
 }
 
-/** The Company section's "Key figures" line (FR42): data with its as-of date and source, never model-written. */
-export function keyFiguresLine(figures: KeyFigures | null): string | null {
+/** The Company section's key figures (FR42): data with its as-of date and source, never model-written. */
+export function keyFigures(
+  figures: KeyFigures | null,
+): { parts: { label: string; value: string }[]; meta: string } | null {
   if (!figures) return null;
-  const parts: string[] = [];
-  if (figures.pe_ratio !== null) parts.push(`P/E ${figures.pe_ratio.toFixed(1)}`);
-  if (figures.eps_ttm !== null) parts.push(`EPS (12 months) ${money(figures.eps_ttm)}`);
+  const parts: { label: string; value: string }[] = [];
+  if (figures.pe_ratio !== null) parts.push({ label: "P/E", value: figures.pe_ratio.toFixed(1) });
+  if (figures.eps_ttm !== null) parts.push({ label: "EPS (12 months)", value: money(figures.eps_ttm) });
   // Finnhub gives no revenue total; research derives it from market cap and P/S, or leaves it null (QA S5).
-  parts.push(
-    figures.revenue_ttm !== null ? `Revenue (12 months) ${money(figures.revenue_ttm)}` : "Revenue (12 months) not available",
-  );
-  if (figures.market_cap !== null) parts.push(`Market cap ${money(figures.market_cap)}`);
+  parts.push({
+    label: "Revenue (12 months)",
+    value: figures.revenue_ttm !== null ? money(figures.revenue_ttm) : "not available",
+  });
+  if (figures.market_cap !== null) parts.push({ label: "Market cap", value: money(figures.market_cap) });
   if (parts.length === 1 && figures.revenue_ttm === null) return null; // nothing but "not available"
   const meta = [figures.as_of ? `as of ${figures.as_of}` : "", figures.source ? `source: ${figures.source}` : ""]
     .filter(Boolean)
     .join(", ");
-  return meta ? `${parts.join(" · ")} (${meta})` : parts.join(" · ");
+  return { parts, meta };
 }

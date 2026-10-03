@@ -14,7 +14,7 @@ export function OnboardingHoldings(props: Omit<HoldingsEditorProps, "onChange">)
       <HoldingsEditor {...props} onChange={(counts) => setHoldingCount(counts.holdings)} />
       <div className="mt-8 flex items-center justify-end gap-4">
         {!canContinue ? (
-          <p id="continue-reason" className="text-sm text-stone-600">
+          <p id="continue-reason" className="text-sm text-fg-3">
             Add at least one holding to continue. Watchlist tickers alone aren&apos;t enough for a brief.
           </p>
         ) : null}

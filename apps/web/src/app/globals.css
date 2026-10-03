@@ -1,18 +1,157 @@
 @import "tailwindcss";
 
+/*
+ * Visual design v2 (docs/front-end-spec.md §14). Dark first; the light set below has matching contrast
+ * and only applies when the reader's device asks for light mode. Components use the semantic Tailwind
+ * colors from @theme (bg-card, text-fg-3, border-line ...), never raw hex.
+ */
 :root {
-  --background: #fafaf9;
-  --foreground: #1c1917;
+  color-scheme: dark;
+  --page: #0a0c0f;
+  --card: #12151a;
+  --raised: #151920; /* stock-card header band */
+  --sunken: #0f1216; /* key-figures band, inset panels */
+  --hover: #161a20;
+  --line: #1f242c;
+  --line-2: #262c35;
+  --line-3: #2e3540;
+  --line-dot: #39414c;
+  --fg: #edeff2;
+  --fg-2: #c2c9d3;
+  --fg-3: #a3acb9;
+  --fg-4: #8b95a3;
+  --accent: #7aa2ff;
+  --accent-fg: #0a0c0f;
+  --accent-strong: #94b4ff;
+  --accent-soft: #16203a;
+  --accent-line: #2b3b66;
+  --link: #9db8ff;
+  --link-hover: #c7d6ff;
+  /* Price moves only. Always paired with ▲/▼ and a +/− sign. */
+  --up: #3fcf8e;
+  --down: #ff7a6b;
+  /* Importance pill: one neutral style for every value (FR43). */
+  --pill-bg: #1c2129;
+  --pill-line: #2c333d;
+  --pill-fg: #c9d0da;
+  /* The four brief categories (FR42). */
+  --cat-company: #8fb0ff;
+  --cat-sector: #5cc8f0;
+  --cat-macro: #f2b45a;
+  --cat-commentary: #6e7886;
+  /* Form and system messages only; never content, prices, or importance. */
+  --danger: #ffa198;
+  --danger-bg: #2a1517;
+  --danger-line: #5c2b2b;
+  --warn: #f2c77a;
+  --warn-bg: #261e10;
+  --warn-line: #4f3d1e;
+  --card-shadow: 0 18px 40px rgb(0 0 0 / 0.45);
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --page: #f5f6f8;
+    --card: #ffffff;
+    --raised: #f1f3f6;
+    --sunken: #f7f8fa;
+    --hover: #eceff3;
+    --line: #e1e5ea;
+    --line-2: #d5dae1;
+    --line-3: #b9c1cc;
+    --line-dot: #aab3bf;
+    --fg: #12161c;
+    --fg-2: #3a424d;
+    --fg-3: #4d5764;
+    --fg-4: #5c6673;
+    --accent: #3461d6;
+    --accent-fg: #ffffff;
+    --accent-strong: #2a50b5;
+    --accent-soft: #eaf0ff;
+    --accent-line: #bccbf5;
+    --link: #2c56c4;
+    --link-hover: #1f3f99;
+    --up: #13804f;
+    --down: #c8372a;
+    --pill-bg: #f0f2f5;
+    --pill-line: #d0d6de;
+    --pill-fg: #2f3640;
+    --cat-company: #3461d6;
+    --cat-sector: #0a6e96;
+    --cat-macro: #96590a;
+    --cat-commentary: #8a939f;
+    --danger: #b42318;
+    --danger-bg: #fef1f0;
+    --danger-line: #f5c2bd;
+    --warn: #8a5a00;
+    --warn-bg: #fff7e6;
+    --warn-line: #f0d9a6;
+    --card-shadow: 0 10px 28px rgb(16 24 40 / 0.1);
+  }
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
+  --color-page: var(--page);
+  --color-card: var(--card);
+  --color-raised: var(--raised);
+  --color-sunken: var(--sunken);
+  --color-hover: var(--hover);
+  --color-line: var(--line);
+  --color-line-2: var(--line-2);
+  --color-line-3: var(--line-3);
+  --color-line-dot: var(--line-dot);
+  --color-fg: var(--fg);
+  --color-fg-2: var(--fg-2);
+  --color-fg-3: var(--fg-3);
+  --color-fg-4: var(--fg-4);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-strong: var(--accent-strong);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-line: var(--accent-line);
+  --color-link: var(--link);
+  --color-link-hover: var(--link-hover);
+  --color-up: var(--up);
+  --color-down: var(--down);
+  --color-pill-bg: var(--pill-bg);
+  --color-pill-line: var(--pill-line);
+  --color-pill-fg: var(--pill-fg);
+  --color-cat-company: var(--cat-company);
+  --color-cat-sector: var(--cat-sector);
+  --color-cat-macro: var(--cat-macro);
+  --color-cat-commentary: var(--cat-commentary);
+  --color-danger: var(--danger);
+  --color-danger-bg: var(--danger-bg);
+  --color-danger-line: var(--danger-line);
+  --color-warn: var(--warn);
+  --color-warn-bg: var(--warn-bg);
+  --color-warn-line: var(--warn-line);
+  --shadow-card: var(--card-shadow);
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
+@layer base {
+  body {
+    background: var(--page);
+    color: var(--fg);
+    font-size: 15px;
+    line-height: 1.5;
+  }
+
+  /* Visible focus on every interactive element, links included (spec §7). */
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      transition: none !important;
+      scroll-behavior: auto !important;
+    }
+  }
 }

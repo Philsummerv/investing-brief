@@ -127,10 +127,10 @@ export function TickerSearch({
         <ul
           id={listId}
           role="listbox"
-          className="absolute z-20 mt-1 max-h-72 w-full overflow-auto rounded-md border border-stone-200 bg-white py-1 shadow-lg"
+          className="absolute z-20 mt-1.5 max-h-72 w-full overflow-auto rounded-xl border border-line-2 bg-card p-1.5 shadow-card"
         >
           {options.length === 0 ? (
-            <li className="px-3 py-2 text-sm text-stone-500">{loading ? "Searching…" : "No matches"}</li>
+            <li className="px-3 py-2 text-sm text-fg-3">{loading ? "Searching…" : "No matches"}</li>
           ) : (
             options.map((option, i) => (
               <li
@@ -144,15 +144,15 @@ export function TickerSearch({
                 }}
                 onMouseEnter={() => setActive(i)}
                 className={cn(
-                  "flex cursor-pointer items-center justify-between gap-3 px-3 py-2 text-sm",
-                  i === active && "bg-stone-100",
+                  "flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 text-sm",
+                  i === active && "bg-hover",
                 )}
               >
                 <span className="min-w-0">
-                  <span className="font-mono font-semibold text-stone-900">{option.symbol}</span>{" "}
-                  <span className="truncate text-stone-600">{option.name}</span>
+                  <span className="font-mono font-semibold text-fg">{option.symbol}</span>{" "}
+                  <span className="truncate text-fg-3">{option.name}</span>
                 </span>
-                <span className="shrink-0 text-xs text-stone-500">
+                <span className="shrink-0 text-xs text-fg-3">
                   {securityTypeLabel(option.type)}
                   {option.exchange ? ` · ${option.exchange}` : ""}
                 </span>

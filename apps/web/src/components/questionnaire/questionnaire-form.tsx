@@ -283,7 +283,7 @@ export function QuestionnaireForm({ mode, initialDraft, initialDelivery, current
           <div className="space-y-5">
             {RISK_QUESTIONS.map((question, qi) => (
               <div key={question} role="radiogroup" aria-label={question}>
-                <p className="mb-2 text-sm text-stone-800">
+                <p className="mb-2 text-sm text-fg">
                   {qi + 1}. {question}
                 </p>
                 <div className="grid grid-cols-5 gap-1">
@@ -294,8 +294,8 @@ export function QuestionnaireForm({ mode, initialDraft, initialDelivery, current
                       <label
                         key={label}
                         className={cn(
-                          "flex cursor-pointer flex-col items-center gap-1 rounded-md border px-1 py-2 text-center text-xs",
-                          checked ? "border-emerald-700 bg-emerald-50/60 text-stone-900" : "border-stone-200 text-stone-600 hover:border-stone-300",
+                          "flex cursor-pointer flex-col items-center gap-1 rounded-xl border px-1 py-2 text-center text-xs",
+                          checked ? "border-accent bg-accent-soft text-fg" : "border-line text-fg-3 hover:border-line-3",
                         )}
                       >
                         <input
@@ -304,7 +304,7 @@ export function QuestionnaireForm({ mode, initialDraft, initialDelivery, current
                           value={value}
                           checked={checked}
                           onChange={() => set("risk_answers", draft.risk_answers.map((a, i) => (i === qi ? value : a)))}
-                          className="h-4 w-4 accent-emerald-800"
+                          className="h-4 w-4 accent-accent"
                         />
                         {label}
                       </label>
@@ -326,8 +326,8 @@ export function QuestionnaireForm({ mode, initialDraft, initialDelivery, current
           />
         </Fieldset>
         {riskScore ? (
-          <p className="text-sm text-stone-600">
-            Your risk comfort score: <strong className="text-stone-900">{riskScore} / 5</strong> ({riskScoreLabel(riskScore)}).
+          <p className="text-sm text-fg-3">
+            Your risk comfort score: <strong className="text-fg">{riskScore} / 5</strong> ({riskScoreLabel(riskScore)}).
             We use this only to frame explanations. It never decides what anyone should buy or sell.
           </p>
         ) : null}
@@ -411,7 +411,7 @@ export function QuestionnaireForm({ mode, initialDraft, initialDelivery, current
             columns={3}
           />
           {!sms ? (
-            <p className="text-sm text-stone-600">
+            <p className="text-sm text-fg-3">
               We&apos;re finishing carrier registration for text messages. Your brief comes by email for now.
             </p>
           ) : null}
@@ -447,7 +447,7 @@ export function QuestionnaireForm({ mode, initialDraft, initialDelivery, current
         {/* Weekend recap is hidden in the MVP (PRD D6); the stored value is passed through unchanged. */}
 
         {sms && usesSms(delivery.delivery_channel) ? (
-          <div className="space-y-4 rounded-md border border-stone-200 bg-stone-50 p-4">
+          <div className="space-y-4 rounded-xl border border-line bg-raised p-4">
             <Field
               label="Mobile number"
               htmlFor="phone"
@@ -462,7 +462,7 @@ export function QuestionnaireForm({ mode, initialDraft, initialDelivery, current
                 onChange={(e) => setDel("phone", e.target.value)}
               />
             </Field>
-            <p className="text-xs text-stone-600">
+            <p className="text-xs text-fg-3">
               Phone verification is coming soon. Until your number is verified, we&apos;ll keep sending your brief by
               email and won&apos;t send texts.
             </p>
@@ -477,7 +477,7 @@ export function QuestionnaireForm({ mode, initialDraft, initialDelivery, current
                 />
               </>
             ) : (
-              <p className="text-xs text-stone-600">You&apos;ve already agreed to receive texts at this number.</p>
+              <p className="text-xs text-fg-3">You&apos;ve already agreed to receive texts at this number.</p>
             )}
           </div>
         ) : null}
@@ -490,13 +490,13 @@ export function QuestionnaireForm({ mode, initialDraft, initialDelivery, current
       <div className="space-y-6">
         {steps.map((step) => (
           <Card key={step.id}>
-            <h3 className="mb-6 text-base font-semibold text-stone-900">{step.title}</h3>
+            <h3 className="mb-6 text-base font-semibold text-fg">{step.title}</h3>
             {sections[step.id]}
           </Card>
         ))}
-        <div className="sticky bottom-4 flex items-center justify-end gap-4 rounded-lg border border-stone-200 bg-white/95 p-3 shadow-sm backdrop-blur">
-          {error ? <p className="text-sm text-red-700" role="alert">{error}</p> : null}
-          {saved ? <p className="text-sm text-emerald-800" role="status">Saved.</p> : null}
+        <div className="sticky bottom-4 flex items-center justify-end gap-4 rounded-2xl border border-line bg-card/95 p-3 shadow-sm backdrop-blur">
+          {error ? <p className="text-sm text-danger" role="alert">{error}</p> : null}
+          {saved ? <p className="text-sm text-link" role="status">Saved.</p> : null}
           <Button onClick={submit} disabled={pending}>
             {pending ? "Saving…" : "Save preferences"}
           </Button>
@@ -509,10 +509,10 @@ export function QuestionnaireForm({ mode, initialDraft, initialDelivery, current
   const isLast = stepIndex === steps.length - 1;
   return (
     <Card>
-      <p className="mb-1 text-xs font-medium uppercase tracking-wide text-stone-500">
+      <p className="mb-1 text-xs font-medium uppercase tracking-wide text-fg-3">
         Step {stepIndex + 1} of {steps.length}
       </p>
-      <h2 className="mb-6 text-xl font-semibold text-stone-900">{step.title}</h2>
+      <h2 className="mb-6 text-xl font-semibold text-fg">{step.title}</h2>
       {sections[step.id]}
       {error ? (
         <Alert tone="error" className="mt-6">

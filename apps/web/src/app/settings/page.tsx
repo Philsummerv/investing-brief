@@ -25,11 +25,11 @@ export default async function SettingsPage() {
   const numberOptedOut = await isSmsNumberOptedOut(profile.phone_e164);
 
   return (
-    <div className="space-y-12">
+    <div className="mx-auto max-w-4xl space-y-12">
       <PageHeader title="Settings" description={profile.email ?? user.email ?? undefined} />
 
       <section id="notifications" aria-labelledby="notifications-heading" className="scroll-mt-8">
-        <h2 id="notifications-heading" className="mb-4 text-lg font-semibold">
+        <h2 id="notifications-heading" className="mb-4 text-xl font-semibold tracking-[-0.01em] text-fg">
           Notifications
         </h2>
         <NotificationSettings
@@ -43,7 +43,7 @@ export default async function SettingsPage() {
       </section>
 
       <section id="preferences" aria-labelledby="preferences-heading" className="scroll-mt-8">
-        <h2 id="preferences-heading" className="mb-4 text-lg font-semibold">
+        <h2 id="preferences-heading" className="mb-4 text-xl font-semibold tracking-[-0.01em] text-fg">
           Profile, brief and delivery preferences
         </h2>
         <QuestionnaireForm
@@ -67,7 +67,7 @@ export default async function SettingsPage() {
       </section>
 
       <section id="holdings" aria-labelledby="holdings-heading" className="scroll-mt-8">
-        <h2 id="holdings-heading" className="mb-4 text-lg font-semibold">
+        <h2 id="holdings-heading" className="mb-4 text-xl font-semibold tracking-[-0.01em] text-fg">
           Holdings and watchlist
         </h2>
         <HoldingsEditor

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { BriefDayNotice } from "@/components/brief-status";
 import { DisclaimerBanner } from "@/components/disclaimer";
-import { Alert, Badge, ButtonLink, Card, PageHeader } from "@/components/ui";
+import { Alert, Badge, ButtonLink, Card, PageHeader, linkClass } from "@/components/ui";
 import { parseBriefContent } from "@/lib/brief";
 import { briefDayState, nextWeekdayAfter } from "@/lib/brief-state";
 import { loadHoldingsData, loadProfile } from "@/lib/data";
@@ -57,115 +57,159 @@ export default async function DashboardPage() {
   const emailOff = (profile.email_unsubscribed || Boolean(profile.email_suppressed_at)) && !smsEnabled();
 
   return (
-    <div className="space-y-6">
-      <PageHeader title="Today" description={formatLongDate(today)} />
+    <div className="space-y-7">
+      <PageHeader
+        title="Today"
+        description={formatLongDate(today)}
+        actions={
+          <ButtonLink href="/settings#holdings" variant="secondary">
+            Edit holdings
+          </ButtonLink>
+        }
+      />
       <DisclaimerBanner />
 
       {emailOff ? (
         <Alert tone="info">
           You&apos;re not receiving briefs by email. They&apos;re still saved in your archive each trading day.{" "}
-          <Link href="/settings#email" className="font-medium underline underline-offset-2">
+          <Link href="/settings#email" className={linkClass}>
             Turn emails back on
           </Link>
         </Alert>
       ) : null}
 
-      <Card>
-        <h2 className="mb-1 text-sm font-semibold uppercase tracking-wide text-stone-600">Today&apos;s brief</h2>
-        {state.kind !== "available" ? (
-          firstBriefPending ? (
-            <p className="text-stone-700">
-              {/* Holdings added today are covered from the next trading day (D10). */}
-              Your first brief arrives {formatShortDate(nextWeekdayAfter(today))} at {timeLabel}.
-            </p>
+      <Card className="flex flex-wrap items-start gap-5 sm:p-7">
+        <span aria-hidden className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[14px] bg-accent-soft text-accent">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M4 6h16M4 12h16M4 18h10" />
+          </svg>
+        </span>
+        <div className="min-w-0 flex-1 basis-72">
+          <h2 className="mb-1 text-xs font-semibold uppercase tracking-[0.08em] text-fg-3">Today&apos;s brief</h2>
+          {state.kind !== "available" ? (
+            firstBriefPending ? (
+              <p className="text-fg-2">
+                {/* Holdings added today are covered from the next trading day (D10). */}
+                Your first brief arrives {formatShortDate(nextWeekdayAfter(today))} at {timeLabel}.
+              </p>
+            ) : (
+              <BriefDayNotice state={state} timeLabel={timeLabel} nextDate={nextWeekdayAfter(today)} />
+            )
           ) : (
-            <BriefDayNotice state={state} timeLabel={timeLabel} nextDate={nextWeekdayAfter(today)} />
-          )
-        ) : (
-          <div>
-            <p className="text-xl font-semibold text-stone-900">
-              {content && content.items.length === 0 ? "A quiet day for your holdings." : content?.title || briefTitle || "Your brief"}
-            </p>
-            {content?.intro ? <p className="mt-2 text-stone-700">{content.intro}</p> : null}
-            {content && content.items.length > 0 ? (
-              <ul className="mt-4 space-y-2">
-                {content.items.slice(0, 3).map((item, i) => (
-                  <li key={`${item.symbol}-${i}`} className="text-sm text-stone-700">
-                    <span className="mr-2 font-mono font-semibold text-stone-900">{item.symbol}</span>
-                    {item.headline}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            <ButtonLink href={`/briefs/${today}`} className="mt-5">
-              Read today&apos;s brief
-            </ButtonLink>
-          </div>
-        )}
+            <div>
+              <p className="text-xl font-semibold text-fg">
+                {content && content.items.length === 0 ? "A quiet day for your holdings." : content?.title || briefTitle || "Your brief"}
+              </p>
+              {content?.intro ? <p className="mt-1.5 text-fg-3">{content.intro}</p> : null}
+              {content && content.items.length > 0 ? (
+                <ul className="mt-4 space-y-2">
+                  {content.items.slice(0, 3).map((item, i) => (
+                    <li key={`${item.symbol}-${i}`} className="text-sm text-fg-2">
+                      <span className="mr-2 font-mono font-semibold text-fg">{item.symbol}</span>
+                      {item.headline}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              <ButtonLink href={`/briefs/${today}`} className="mt-5">
+                Read today&apos;s brief
+              </ButtonLink>
+            </div>
+          )}
+        </div>
       </Card>
 
-      <div className="grid gap-6 md:grid-cols-2">
-        <Card>
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-sm font-semibold uppercase tracking-wide text-stone-500">Holdings</h2>
-            <Link href="/settings#holdings" className="text-sm text-emerald-800 underline underline-offset-2">
-              Edit
-            </Link>
+      <div className="flex flex-wrap items-start gap-6">
+        <section
+          aria-labelledby="holdings-title"
+          className="min-w-0 flex-[999_1_560px] overflow-hidden rounded-[18px] border border-line bg-card"
+        >
+          <div className="flex items-center justify-between gap-4 border-b border-line px-5 py-4 sm:px-6">
+            <h2 id="holdings-title" className="text-[17px] font-semibold text-fg">
+              Holdings
+            </h2>
+            <span className="text-[13px] text-fg-4">
+              {holdings.length} {holdings.length === 1 ? "position" : "positions"}
+            </span>
           </div>
           {holdings.length === 0 ? (
-            <p className="text-sm text-stone-500">No holdings yet.</p>
+            <p className="px-5 py-4 text-sm text-fg-3 sm:px-6">No holdings yet.</p>
           ) : (
-            <ul className="divide-y divide-stone-100">
-              {holdings.map((h) => (
-                <li key={h.id} className="flex items-center justify-between gap-3 py-2 text-sm">
-                  <span className="min-w-0">
-                    <span className="font-mono font-semibold">{h.symbol}</span>{" "}
-                    <span className="truncate text-stone-500">{names[h.symbol]}</span>
-                  </span>
-                  <span className="flex shrink-0 items-center gap-2">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[420px] border-collapse text-sm">
+                <thead>
+                  <tr className="text-left text-xs uppercase tracking-[0.06em] text-fg-3">
+                    <th scope="col" className="px-5 py-3 font-semibold sm:px-6">
+                      Symbol
+                    </th>
                     {personalizationMode() === "goal_aware" ? (
-                      <span className="tabular-nums text-stone-700">
-                        {h.shares != null ? `${Number(h.shares).toLocaleString("en-US")} sh` : h.weight_pct != null ? `${h.weight_pct}%` : ""}
-                      </span>
+                      <th scope="col" className="px-2 py-3 text-right font-semibold">
+                        Size
+                      </th>
                     ) : null}
-                    <Badge>{LABELS.account_types[h.account_type]}</Badge>
-                  </span>
-                </li>
-              ))}
-            </ul>
+                    <th scope="col" className="px-5 py-3 font-semibold sm:px-6">
+                      Account
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {holdings.map((h) => (
+                    <tr key={h.id} className="border-t border-line">
+                      <th scope="row" className="px-5 py-3.5 text-left font-normal sm:px-6">
+                        <span className="block font-mono font-semibold text-fg">{h.symbol}</span>
+                        {names[h.symbol] ? <span className="block text-xs text-fg-4">{names[h.symbol]}</span> : null}
+                      </th>
+                      {personalizationMode() === "goal_aware" ? (
+                        <td className="px-2 py-3.5 text-right font-mono tabular-nums text-fg-2">
+                          {h.shares != null ? `${Number(h.shares).toLocaleString("en-US")} sh` : h.weight_pct != null ? `${h.weight_pct}%` : ""}
+                        </td>
+                      ) : null}
+                      <td className="px-5 py-3.5 sm:px-6">
+                        <Badge>{LABELS.account_types[h.account_type]}</Badge>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
           {watchlist.length > 0 ? (
-            <p className="mt-4 text-sm text-stone-600">
-              Watching: <span className="font-mono">{watchlist.join(", ")}</span>
+            <p className="border-t border-line px-5 py-3.5 text-sm text-fg-3 sm:px-6">
+              Watching: <span className="font-mono text-fg-2">{watchlist.join(", ")}</span>
             </p>
           ) : null}
-        </Card>
+        </section>
 
-        <Card>
-          <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-stone-500">Shortcuts</h2>
-          <ul className="space-y-3 text-sm">
-            <li>
-              <Link href="/briefs" className="font-medium text-emerald-800 underline underline-offset-2">
+        <section
+          aria-labelledby="shortcuts-title"
+          className="min-w-0 flex-[1_1_320px] rounded-[18px] border border-line bg-card px-5 py-4 sm:px-6"
+        >
+          <h2 id="shortcuts-title" className="mb-2 text-[17px] font-semibold text-fg">
+            Shortcuts
+          </h2>
+          <ul className="text-sm">
+            <li className="border-t border-line py-3">
+              <Link href="/briefs" className={linkClass}>
                 Brief archive
               </Link>
-              <p className="text-stone-500">Every brief you&apos;ve received, by date.</p>
+              <p className="text-fg-4">Every brief you&apos;ve received, by date.</p>
             </li>
-            <li>
-              <Link href="/chat" className="font-medium text-emerald-800 underline underline-offset-2">
+            <li className="border-t border-line py-3">
+              <Link href="/chat" className={linkClass}>
                 Ask about today&apos;s news
               </Link>
-              <p className="text-stone-500">Get plain-English explanations of concepts and events.</p>
+              <p className="text-fg-4">Get plain-English explanations of concepts and events.</p>
             </li>
-            <li>
-              <Link href="/settings" className="font-medium text-emerald-800 underline underline-offset-2">
+            <li className="border-t border-line pt-3">
+              <Link href="/settings" className={linkClass}>
                 Settings
               </Link>
-              <p className="text-stone-500">
+              <p className="text-fg-4">
                 Delivery: {CHANNEL_LABELS[profile.delivery_channel]} at {deliveryTime}
               </p>
             </li>
           </ul>
-        </Card>
+        </section>
       </div>
     </div>
   );

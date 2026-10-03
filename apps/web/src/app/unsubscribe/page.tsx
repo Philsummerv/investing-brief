@@ -13,42 +13,42 @@ export default async function UnsubscribePage({ searchParams }: PageProps<"/unsu
   const value = typeof token === "string" ? token : "";
   const state = await inspectUnsubscribeToken(value);
   const manageLink = (
-    <Link href="/settings#email" className="text-sm font-medium text-emerald-800 underline underline-offset-2">
+    <Link href="/settings#email" className="text-sm font-medium text-link underline underline-offset-2 hover:text-link-hover">
       Log in to manage your email settings
     </Link>
   );
 
   return (
-    <div className="mx-auto max-w-md">
+    <div className="mx-auto max-w-md pt-4 sm:pt-10">
       <Card>
         {state.kind === "invalid" ? (
           <>
-            <h1 className="mb-2 text-xl font-semibold">This link can&apos;t be used</h1>
-            <p className="mb-4 text-stone-700">It may be incomplete or out of date. Log in to manage your email settings.</p>
+            <h1 className="mb-2 text-xl font-semibold text-fg">This link can&apos;t be used</h1>
+            <p className="mb-4 text-fg-2">It may be incomplete or out of date. Log in to manage your email settings.</p>
             {manageLink}
           </>
         ) : state.kind === "already" ? (
           <>
-            <h1 className="mb-2 text-xl font-semibold">You&apos;re already unsubscribed from the daily brief email.</h1>
-            <p className="mb-4 text-stone-700">You can turn emails back on in Settings.</p>
+            <h1 className="mb-2 text-xl font-semibold text-fg">You&apos;re already unsubscribed from the daily brief email.</h1>
+            <p className="mb-4 text-fg-2">You can turn emails back on in Settings.</p>
             {manageLink}
           </>
         ) : (
           <>
-            <h1 className="mb-2 text-xl font-semibold">{EMAIL_UNSUBSCRIBE_TEXT}</h1>
+            <h1 className="mb-2 text-xl font-semibold text-fg">{EMAIL_UNSUBSCRIBE_TEXT}</h1>
             {error ? (
               <Alert tone="error" className="mb-4">
                 We couldn&apos;t process that just now. Nothing changed. Try again.
               </Alert>
             ) : null}
-            <p className="mb-6 text-stone-700">
+            <p className="mb-6 text-fg-2">
               You&apos;ll stop receiving Investing Brief by email{state.masked ? ` at ${state.masked}` : ""}. Your account
               and archive stay as they are, and you can turn emails back on in Settings.
             </p>
             <form method="post" action="/api/unsubscribe" className="flex flex-wrap items-center gap-4">
               <input type="hidden" name="token" value={value} />
               <Button type="submit">{error ? "Try again" : "Unsubscribe"}</Button>
-              <Link href="/" className="text-sm font-medium text-emerald-800 underline underline-offset-2">
+              <Link href="/" className="text-sm font-medium text-link underline underline-offset-2 hover:text-link-hover">
                 Keep my emails
               </Link>
             </form>

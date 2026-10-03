@@ -127,7 +127,7 @@ export function CsvImport({ onImported }: { onImported: (rows: HoldingRow[]) => 
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-stone-600">
+      <p className="text-sm text-fg-3">
         Export your positions as CSV from Fidelity, Schwab, Robinhood or another broker. The file is read in your
         browser; only the matched symbols{goalAware ? " and share counts" : ""} are saved. We never ask for brokerage
         logins.
@@ -137,16 +137,16 @@ export function CsvImport({ onImported }: { onImported: (rows: HoldingRow[]) => 
         accept=".csv,text/csv"
         aria-label="Broker CSV file"
         onChange={(e) => handleFile(e.target.files?.[0])}
-        className="block w-full text-sm text-stone-700 file:mr-3 file:rounded-md file:border file:border-stone-300 file:bg-white file:px-3 file:py-1.5 file:text-sm file:font-medium hover:file:bg-stone-50"
+        className="block w-full text-sm text-fg-2 file:mr-3 file:rounded-xl file:border file:border-line-3 file:bg-card file:px-3 file:py-1.5 file:text-sm file:font-medium hover:file:bg-hover"
       />
-      {matching ? <p className="text-sm text-stone-500">Matching symbols…</p> : null}
+      {matching ? <p className="text-sm text-fg-3">Matching symbols…</p> : null}
       {error ? <Alert tone="error">{error}</Alert> : null}
       {success ? <Alert tone="success">{success}</Alert> : null}
 
       {preview ? (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-2 text-sm text-stone-600">
-            <span className="font-medium text-stone-800">{preview.fileName}</span>
+          <div className="flex flex-wrap items-center gap-2 text-sm text-fg-3">
+            <span className="font-medium text-fg">{preview.fileName}</span>
             <Badge>{BROKER_LABELS[preview.broker]} format</Badge>
             <span>
               Column: “{preview.symbolColumn}”
@@ -154,9 +154,9 @@ export function CsvImport({ onImported }: { onImported: (rows: HoldingRow[]) => 
             </span>
           </div>
 
-          <div className="overflow-x-auto rounded-md border border-stone-200">
+          <div className="overflow-x-auto rounded-xl border border-line">
             <table className="w-full text-left text-sm">
-              <thead className="bg-stone-50 text-xs uppercase tracking-wide text-stone-500">
+              <thead className="bg-raised text-xs uppercase tracking-wide text-fg-3">
                 <tr>
                   <th className="px-3 py-2">Import</th>
                   <th className="px-3 py-2">Symbol</th>
@@ -164,21 +164,21 @@ export function CsvImport({ onImported }: { onImported: (rows: HoldingRow[]) => 
                   {goalAware ? <th className="px-3 py-2 text-right">Shares</th> : null}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-stone-100">
+              <tbody className="divide-y divide-line">
                 {preview.rows.map((r) => (
-                  <tr key={r.symbol} className={r.dbSymbol ? "" : "bg-amber-50/60"}>
+                  <tr key={r.symbol} className={r.dbSymbol ? "" : "bg-warn-bg"}>
                     <td className="px-3 py-2">
                       <input
                         type="checkbox"
                         aria-label={`Import ${r.symbol}`}
-                        className="h-4 w-4 accent-emerald-800"
+                        className="h-4 w-4 accent-accent"
                         checked={r.include}
                         disabled={!r.dbSymbol}
                         onChange={() => toggle(r.symbol)}
                       />
                     </td>
                     <td className="px-3 py-2 font-mono font-semibold">{r.dbSymbol ?? r.rawSymbol}</td>
-                    <td className="px-3 py-2 text-stone-600">{r.name ?? <span className="text-amber-800">Not found</span>}</td>
+                    <td className="px-3 py-2 text-fg-3">{r.name ?? <span className="text-warn">Not found</span>}</td>
                     {goalAware ? <td className="px-3 py-2 text-right tabular-nums">{r.shares ?? "—"}</td> : null}
                   </tr>
                 ))}
@@ -196,7 +196,7 @@ export function CsvImport({ onImported }: { onImported: (rows: HoldingRow[]) => 
             </Alert>
           ) : null}
           {preview.skipped.length > 0 ? (
-            <details className="text-sm text-stone-600">
+            <details className="text-sm text-fg-3">
               <summary className="cursor-pointer">
                 {preview.skipped.length} row{preview.skipped.length === 1 ? "" : "s"} skipped (cash, totals, etc.)
               </summary>

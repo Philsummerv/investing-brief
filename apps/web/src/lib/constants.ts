@@ -45,3 +45,9 @@ export const EMAIL_UNSUBSCRIBE_TEXT = "Stop the daily brief email?";
 export const SMS_OPT_OUT_TEXT = "Opted out of Investing Brief text messages from account settings.";
 
 export const APP_NAME = "Investing Brief";
+
+/**
+ * Placeholder wordmark shown next to the logo in the site header (visual design v2). The brand is
+ * undecided, so page titles, legal pages and consent text keep APP_NAME.
+ */
+export const BRAND_WORDMARK = "[Name]";

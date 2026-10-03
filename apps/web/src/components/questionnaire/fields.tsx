@@ -6,8 +6,8 @@ import { cn } from "@/components/ui";
 export function Fieldset({ legend, description, children }: { legend: string; description?: ReactNode; children: ReactNode }) {
   return (
     <fieldset className="space-y-3">
-      <legend className="text-sm font-semibold text-stone-900">{legend}</legend>
-      {description ? <p className="-mt-1 text-sm text-stone-600">{description}</p> : null}
+      <legend className="text-sm font-semibold text-fg">{legend}</legend>
+      {description ? <p className="-mt-1 text-sm text-fg-3">{description}</p> : null}
       {children}
     </fieldset>
   );
@@ -15,8 +15,8 @@ export function Fieldset({ legend, description, children }: { legend: string; de
 
 const optionClass = (checked: boolean) =>
   cn(
-    "flex cursor-pointer items-start gap-3 rounded-md border px-3 py-2.5 text-sm transition-colors",
-    checked ? "border-emerald-700 bg-emerald-50/60 text-stone-900" : "border-stone-200 bg-white text-stone-700 hover:border-stone-300",
+    "flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border px-3.5 py-3 text-sm transition-colors",
+    checked ? "border-accent bg-accent-soft text-fg" : "border-line-2 bg-sunken text-fg-2 hover:border-line-3",
   );
 
 export function RadioCards<T extends string>({
@@ -43,7 +43,7 @@ export function RadioCards<T extends string>({
         return (
           <label
             key={option}
-            className={cn(optionClass(value === option), disabled && "cursor-not-allowed bg-stone-50 text-stone-400 hover:border-stone-200")}
+            className={cn(optionClass(value === option), disabled && "cursor-not-allowed bg-raised text-fg-4 hover:border-line-2")}
           >
             <input
               type="radio"
@@ -52,7 +52,7 @@ export function RadioCards<T extends string>({
               checked={value === option}
               disabled={disabled}
               onChange={() => onChange(option)}
-              className="mt-0.5 h-4 w-4 accent-emerald-800"
+              className="mt-0.5 h-4 w-4 accent-accent"
             />
             <span>{labels[option]}</span>
           </label>
@@ -90,7 +90,7 @@ export function CheckboxCards<T extends string>({
             value={option}
             checked={value.includes(option)}
             onChange={() => toggle(option)}
-            className="mt-0.5 h-4 w-4 accent-emerald-800"
+            className="mt-0.5 h-4 w-4 accent-accent"
           />
           <span>{labels[option]}</span>
         </label>

@@ -13,7 +13,7 @@ function InlineContent({ parts }: { parts: Inline[] }) {
             return <em key={i}>{part.value}</em>;
           case "code":
             return (
-              <code key={i} className="rounded bg-stone-200/70 px-1 font-mono text-[0.85em]">
+              <code key={i} className="rounded bg-line-2 px-1 font-mono text-[0.85em]">
                 {part.value}
               </code>
             );

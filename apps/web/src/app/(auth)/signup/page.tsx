@@ -11,9 +11,9 @@ export default async function SignupPage({ searchParams }: PageProps<"/signup">)
   const token = normalizeInviteToken(invite);
 
   return (
-    <div className="mx-auto max-w-md">
-      <h1 className="text-center text-2xl font-semibold tracking-tight">Create your account</h1>
-      <p className="mb-6 mt-2 text-center text-sm text-stone-600">
+    <div className="mx-auto max-w-md pt-4 sm:pt-10">
+      <h1 className="text-center text-[28px] font-bold tracking-[-0.02em] text-fg">Create your account</h1>
+      <p className="mb-6 mt-2 text-center text-sm text-fg-3">
         Investing Brief is in a small private beta. You&apos;ll need an invite link to sign up.
       </p>
       <Card>
@@ -24,9 +24,9 @@ export default async function SignupPage({ searchParams }: PageProps<"/signup">)
             <Alert tone="info">
               {typeof invite === "string" && invite ? INVITE_MESSAGES.not_found : INVITE_MESSAGES.missing}
             </Alert>
-            <p className="text-sm text-stone-600">
+            <p className="text-sm text-fg-3">
               Already have an account?{" "}
-              <Link href="/login" className="font-medium text-emerald-800 underline underline-offset-2">
+              <Link href="/login" className="font-medium text-link underline underline-offset-2 hover:text-link-hover">
                 Log in
               </Link>
             </p>

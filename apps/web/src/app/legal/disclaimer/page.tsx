@@ -7,9 +7,9 @@ export default function DisclaimerPage() {
   return (
     <>
       <h1>Disclaimer</h1>
-      <p className="text-sm text-stone-500">Version {DISCLAIMER_VERSION}</p>
+      <p className="text-sm text-fg-3">Version {DISCLAIMER_VERSION}</p>
 
-      <p className="rounded-md border border-stone-200 bg-white p-4 font-medium text-stone-900">{DISCLAIMER_LONG}</p>
+      <p className="rounded-xl border border-line bg-card p-4 font-medium text-fg">{DISCLAIMER_LONG}</p>
 
       <h2>Educational information only</h2>
       <p>

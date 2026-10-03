@@ -7,11 +7,11 @@ export const metadata: Metadata = { title: "Log in" };
 export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   const { next, error } = await searchParams;
   return (
-    <div className="mx-auto max-w-sm">
-      <h1 className="mb-6 text-center text-2xl font-semibold tracking-tight">Log in</h1>
+    <div className="mx-auto max-w-sm pt-4 sm:pt-10">
+      <h1 className="mb-6 text-center text-[28px] font-bold tracking-[-0.02em] text-fg">Log in</h1>
       <Card>
         {error === "confirm" ? (
-          <p className="mb-4 text-sm text-red-700">That confirmation link is invalid or has expired.</p>
+          <p className="mb-4 text-sm text-danger">That confirmation link is invalid or has expired.</p>
         ) : null}
         <LoginForm next={typeof next === "string" ? next : undefined} />
       </Card>

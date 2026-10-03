@@ -26,11 +26,11 @@ export default async function UnsubscribedPage({ searchParams }: PageProps<"/uns
   const copy = COPY[key];
 
   return (
-    <div className="mx-auto max-w-md">
+    <div className="mx-auto max-w-md pt-4 sm:pt-10">
       <Card>
-        <h1 className="mb-2 text-xl font-semibold">{copy.title}</h1>
-        <p className="text-stone-700">{copy.body}</p>
-        <Link href="/settings#email" className="mt-4 inline-block text-sm font-medium text-emerald-800 underline underline-offset-2">
+        <h1 className="mb-2 text-xl font-semibold text-fg">{copy.title}</h1>
+        <p className="text-fg-2">{copy.body}</p>
+        <Link href="/settings#email" className="mt-4 inline-block text-sm font-medium text-link underline underline-offset-2 hover:text-link-hover">
           Manage email settings
         </Link>
       </Card>
