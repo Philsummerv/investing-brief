@@ -35,6 +35,7 @@ Python services are hand-rolled `hatchling` packages.
 | 2026-10-02 | 0.1.6 | Claude sign-in: Cloud Run uses Anthropic Workload Identity Federation instead of an API key (§6, §11.5 new "Claude authentication", §15). `ANTHROPIC_API_KEY` leaves the Secret Manager allow-lists. | Winston (Architect) |
 | 2026-10-03 | 0.1.7 | QA L1: migration `20261003000000_digest_read_scope.sql` limits `ticker_digests` reads to the caller's own holdings and watchlist (§9 RLS matrix; CONTRACTS §digest-access). §11.2: manual reruns after a deadline need `--ignore-deadlines`. | Winston (Architect) |
 | 2026-10-04 | 0.1.8 | Web search domains: `SEARCH_DOMAINS` (web_search `allowed_domains`) split from `SOURCE_DOMAINS` (citation allow-list) after production 400s for crawler-blocked sites; one narrowed retry (§5.2). | Winston (Architect) |
+| 2026-10-04 | 0.1.9 | Brief writing on Haiku 4.5 (F7 amended): `MODEL_COMPOSER` defaults to `claude-haiku-4-5`; request building is model-aware via `MODEL_CAPABILITIES` (§3 LLM model row). | Winston (Architect) |
 
 ---
 
@@ -158,7 +159,7 @@ The Python services have **no lockfile yet** (see Next Steps).
 | Node runtime | Node.js | 22 (CI, devcontainer) | Build and Vercel runtime | |
 | Python runtime | CPython | 3.12 (`python:3.12-slim`) | Both services | |
 | LLM SDK | `anthropic` | >=1.6,<2 (research), >=1.6 (chat) | Claude Messages, Batches, web search | Official SDK |
-| LLM model | `claude-opus-5` | per-agent env `MODEL_*` | All agents | PO decision; adaptive thinking; `fallbacks: "default"` with beta `server-side-fallback-2026-07-01` |
+| LLM model | `claude-opus-5` (founder testing: `claude-sonnet-5` for research and the reviewer verdict, `claude-haiku-4-5` for brief writing, i.e. the composer and the reviewer's rewrite) | per-agent env `MODEL_*` | All agents | PO decision (F7, amended 2026-10-04); adaptive thinking and `output_config.effort`, except where `MODEL_CAPABILITIES` in `config.py` says a model lacks them (Haiku 4.5: no adaptive thinking, no `effort`, so neither is sent; structured outputs and Batches still work); `fallbacks: "default"` with beta `server-side-fallback-2026-07-01`, only for `FALLBACK_MODELS` |
 | HTTP (Python) | httpx | >=0.28,<1 (research), >=0.27 (chat) | EDGAR, Finnhub, Resend, Twilio REST | No vendor SDKs |
 | Settings | pydantic / pydantic-settings | >=2.9 / >=2.6 (research); >=2.7 / >=2.4 (chat) | Models + env config | |
 | DB driver | psycopg[binary] (+ psycopg-pool in chat) | >=3.2 | Direct Postgres (service role) | |

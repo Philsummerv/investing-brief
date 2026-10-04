@@ -309,3 +309,44 @@ def test_reuters_still_a_valid_citation() -> None:
     sources = [Source(id=3, title="Reuters", url=url, publisher="Reuters")]
     kept, _ = clean_sources(sources, known_urls=set(), allowed_domains=make_settings().source_domains)
     assert [s.url for s in kept] == [url]
+
+
+SCHEMA = {"type": "object", "properties": {}, "additionalProperties": False}
+
+
+@pytest.mark.parametrize("model", ["claude-haiku-4-5", "claude-haiku-4-5-20251001"])
+def test_haiku_requests_omit_adaptive_thinking_and_effort(model: str) -> None:
+    params = req(model=model, effort="medium", output_schema=SCHEMA).base_params()
+    assert "thinking" not in params
+    assert params["output_config"] == {
+        "format": {"type": "json_schema", "schema": SCHEMA}
+    }  # structured output kept
+    assert "output_config" not in req(model=model, effort="medium").base_params()
+
+
+@pytest.mark.parametrize("model", ["claude-sonnet-5", "claude-opus-5", "some-future-model"])
+def test_other_models_keep_adaptive_thinking_and_effort(model: str) -> None:
+    params = req(model=model, effort="medium", output_schema=SCHEMA).base_params()
+    assert params["thinking"] == {"type": "adaptive"}
+    assert params["output_config"] == {
+        "effort": "medium",
+        "format": {"type": "json_schema", "schema": SCHEMA},
+    }
+
+
+async def test_haiku_call_is_streamed_without_thinking_and_recorded_at_haiku_prices() -> None:
+    from decimal import Decimal
+
+    from research.ops.usage import cost_usd
+
+    rows = []
+    sdk_messages = FakeMessages([message("end_turn", [text("{}")], model="claude-haiku-4-5")])
+    sdk = NS(beta=NS(messages=sdk_messages), messages=NS(batches=FakeBatches(())))
+    client = ClaudeClient(make_settings(), client=sdk, recorder=NS(record=rows.append))
+
+    await client.complete(req(model="claude-haiku-4-5", effort="medium"), tag="compose:u1")
+
+    sent = sdk_messages.requests[0]
+    assert "thinking" not in sent and "output_config" not in sent and "fallbacks" not in sent
+    assert rows[0].model == "claude-haiku-4-5"
+    assert rows[0].cost_usd == cost_usd("claude-haiku-4-5", 10, 5) == Decimal("0.000035")  # $1/$5 per MTok

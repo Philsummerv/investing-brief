@@ -206,3 +206,25 @@ def test_format_only_reviewer_and_rewrite_prompts_have_no_goal_language() -> Non
         text = _normalized(req.system + " " + req.user)
         assert "goal" not in text
     assert "stated goals" in _normalized(reviewer_system("goal_aware"))
+
+
+def test_brief_writing_defaults_to_haiku_and_the_reviewer_verdict_stays_on_sonnet() -> None:
+    """Founder decision 2026-10-04: composer and rewrite on Haiku 4.5, research and the verdict on Sonnet."""
+    from research.agents.composer import compose_request
+
+    prof = profile()
+    ctx = build_context(seeded_storage(prof), prof, RUN_DATE, mode="format_only")
+    brief = good_brief()
+    violation = Violation(rule="timing_call", field="items[0].body", excerpt="x", explanation="Timing.")
+    settings = make_settings()
+
+    compose = compose_request(ctx, settings)
+    rewrite = rewrite_request(brief, [violation], ctx, settings)
+    verdict = review_request(brief, ctx, settings)
+    assert compose.model == rewrite.model == "claude-haiku-4-5"
+    assert verdict.model == settings.model_ticker_analyst == settings.model_macro == "claude-sonnet-5"
+    for r in (compose, rewrite):
+        params = r.base_params()
+        assert "thinking" not in params and "effort" not in params.get("output_config", {})
+        assert params["output_config"]["format"]["type"] == "json_schema"
+    assert verdict.base_params()["thinking"] == {"type": "adaptive"}

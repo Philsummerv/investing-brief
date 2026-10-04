@@ -15,6 +15,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # Founder-testing default (2026-09-29): Sonnet 5 costs 60% less than Opus 5. Switch back to claude-opus-5
 # (or set MODEL_* per agent) before inviting other users.
 DEFAULT_MODEL = "claude-sonnet-5"
+# Founder decision (2026-10-04): research and the compliance reviewer stay on Sonnet; the per-user brief writing
+# (composer and the reviewer's rewrite, both MODEL_COMPOSER) uses Haiku 4.5 to cut the per-user cost.
+DEFAULT_COMPOSER_MODEL = "claude-haiku-4-5"
 
 
 @dataclass(frozen=True)
@@ -56,6 +59,32 @@ FALLBACK_BETA = "server-side-fallback-2026-07-01"
 FALLBACK_MODELS = frozenset({"claude-opus-5", "claude-opus-5-5", "claude-fable-5", "claude-fable-5-1"})
 
 WEB_SEARCH_TOOL_TYPE = "web_search_20260209"
+
+
+@dataclass(frozen=True)
+class ModelCapabilities:
+    """Request features that differ by model. Defaults are the Sonnet 5 / Opus 5 behaviour."""
+
+    adaptive_thinking: bool = True  # sends thinking={"type": "adaptive"}; otherwise no thinking at all
+    effort: bool = True  # sends output_config.effort
+
+
+# Claude API docs, checked 2026-10-04. Haiku 4.5 has no adaptive thinking (only budget_tokens, which the composer
+# doesn't need) and rejects `effort`; it does support structured outputs and Batches. It also lacks
+# web_search_20260209, so don't point the web-search agents (MODEL_TICKER_ANALYST, MODEL_MACRO) at it.
+# Unlisted models get the defaults.
+MODEL_CAPABILITIES: dict[str, ModelCapabilities] = {
+    "claude-haiku-4-5": ModelCapabilities(adaptive_thinking=False, effort=False),
+}
+
+
+def model_capabilities(model: str) -> ModelCapabilities:
+    """Matches dated snapshots too (claude-haiku-4-5-20251001)."""
+    for name, caps in MODEL_CAPABILITIES.items():
+        if model == name or model.startswith(f"{name}-"):
+            return caps
+    return ModelCapabilities()
+
 
 # Citation allow-list (digest_utils.clean_sources, reviewer): collected URLs from these sites are valid sources.
 SOURCE_DOMAINS: tuple[str, ...] = (
@@ -140,7 +169,7 @@ class Settings(BaseSettings):
     anthropic_workspace_id: str | None = None
     model_ticker_analyst: str = DEFAULT_MODEL
     model_macro: str = DEFAULT_MODEL
-    model_composer: str = DEFAULT_MODEL
+    model_composer: str = DEFAULT_COMPOSER_MODEL
     model_reviewer: str = DEFAULT_MODEL
 
     effort_research: Effort = "medium"

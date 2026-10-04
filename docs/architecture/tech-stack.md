@@ -19,7 +19,7 @@ The Python services have **no lockfile yet** (see Next Steps).
 | Node runtime | Node.js | 22 (CI, devcontainer) | Build and Vercel runtime | |
 | Python runtime | CPython | 3.12 (`python:3.12-slim`) | Both services | |
 | LLM SDK | `anthropic` | >=1.6,<2 (research), >=1.6 (chat) | Claude Messages, Batches, web search | Official SDK |
-| LLM model | `claude-opus-5` | per-agent env `MODEL_*` | All agents | PO decision; adaptive thinking; `fallbacks: "default"` with beta `server-side-fallback-2026-07-01` |
+| LLM model | `claude-opus-5` (founder testing: `claude-sonnet-5` for research and the reviewer verdict, `claude-haiku-4-5` for brief writing, i.e. the composer and the reviewer's rewrite) | per-agent env `MODEL_*` | All agents | PO decision (F7, amended 2026-10-04); adaptive thinking and `output_config.effort`, except where `MODEL_CAPABILITIES` in `config.py` says a model lacks them (Haiku 4.5: no adaptive thinking, no `effort`, so neither is sent; structured outputs and Batches still work); `fallbacks: "default"` with beta `server-side-fallback-2026-07-01`, only for `FALLBACK_MODELS` |
 | HTTP (Python) | httpx | >=0.28,<1 (research), >=0.27 (chat) | EDGAR, Finnhub, Resend, Twilio REST | No vendor SDKs |
 | Settings | pydantic / pydantic-settings | >=2.9 / >=2.6 (research); >=2.7 / >=2.4 (chat) | Models + env config | |
 | DB driver | psycopg[binary] (+ psycopg-pool in chat) | >=3.2 | Direct Postgres (service role) | |
