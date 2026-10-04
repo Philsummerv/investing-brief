@@ -19,7 +19,7 @@ from pydantic import BaseModel
 
 from research.calendar_utils import market_today
 from research.claude_auth import ClaudeAuth
-from research.config import FALLBACK_BETA, FALLBACK_MODELS, WEB_SEARCH_TOOL_TYPE, Settings
+from research.config import FALLBACK_BETA, FALLBACK_MODELS, WEB_SEARCH_TOOL_TYPE, Settings, model_capabilities
 from research.ops.usage import Outcome, UsageRecorder, UsageRow, cost_usd, stage_from_tag
 
 log = logging.getLogger(__name__)
@@ -83,19 +83,21 @@ class LLMRequest:
     user_id: str | None = None
 
     def base_params(self) -> dict[str, Any]:
+        caps = model_capabilities(self.model)
         output_config: dict[str, Any] = {}
-        if self.effort:
+        if self.effort and caps.effort:
             output_config["effort"] = self.effort
         if self.output_schema is not None:
             output_config["format"] = {"type": "json_schema", "schema": self.output_schema}
         params: dict[str, Any] = {
             "model": self.model,
             "max_tokens": self.max_tokens,
-            "thinking": {"type": "adaptive"},
             # The system prompt is the stable prefix; per-request data goes in the user turn.
             "system": [{"type": "text", "text": self.system, "cache_control": {"type": "ephemeral"}}],
             "messages": [{"role": "user", "content": self.user}],
         }
+        if caps.adaptive_thinking:
+            params["thinking"] = {"type": "adaptive"}
         if output_config:
             params["output_config"] = output_config
         if self.tools:

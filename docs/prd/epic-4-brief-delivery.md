@@ -1,6 +1,6 @@
 # Epic 4: Brief composition, compliance review & delivery
 
-> Re-sharded by the PO ("Sarah") on 2026-10-04 from `docs/prd.md` v0.7.1 (first sharded 2026-09-16 from v0.3). **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
+> Re-sharded by the PO ("Sarah") on 2026-10-04 from `docs/prd.md` v0.7.2 (first sharded 2026-09-16 from v0.3). **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
 > Precedence: product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F26) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > architecture > plan.
 
 ## Sharding notes (PO)
@@ -27,6 +27,7 @@
   - **4.10 Sunday week-ahead brief** (F2, FR40–FR41). After 3.8, 4.4, and 4.9. It owns the Settings switch (**default on, founder to confirm**), the dashboard's Sunday next-delivery, and the archive "Week ahead" label, so 2.5, 2.7, and 4.6 are not reopened.
   - **Waits on the Architect:** CONTRACTS entries for the adjudicator verdict, the `borderline` flag, and the week-ahead brief; schema for the corpus store, verdict log, and brief kind (PRD §4.4, §8.3). The corpus stays "draft pending counsel review" until Story 6.4.
   - **Models (F7):** `MODEL_COMPLIANCE_ADJUDICATOR` follows the founder-testing default `claude-sonnet-5` until the pre-invite model gate (6.7 AC5).
+  - **Models (F7, amended 2026-10-04):** the composer and the reviewer's rewrite (`MODEL_COMPOSER`) default to `claude-haiku-4-5`; the reviewer verdict (`MODEL_REVIEWER`) stays on `claude-sonnet-5`.
 - **v0.5 (2026-09-30), F8 one-way email and F9 four sections:**
   - **Story 4.11 (new):** composer builds per-holding four sections and `email_teaser`; the commentary gate (`COMMENTARY_SECTION_ENABLED`, default false; founder-only while false, hidden for others, D20); the web brief page `/briefs/[date]` becomes the full brief; the email becomes a teaser. After 3.10, 4.1, 4.3, and 4.6.
   - **Amended:** 4.1 AC5, 4.2 AC5 (importance, macro-link, commentary checks), 4.3 AC1 (teaser, no reply wording), 4.4 AC2 (**no-reply `EMAIL_FROM`, no Reply-To**), 4.6 AC1 (note), 4.10 AC5 (week-ahead email is a teaser too).

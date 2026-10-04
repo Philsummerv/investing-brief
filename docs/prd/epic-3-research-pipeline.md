@@ -1,6 +1,6 @@
 # Epic 3: Morning research pipeline
 
-> Re-sharded by the PO ("Sarah") on 2026-10-04 from `docs/prd.md` v0.7.1 (first sharded 2026-09-16 from v0.3). **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
+> Re-sharded by the PO ("Sarah") on 2026-10-04 from `docs/prd.md` v0.7.2 (first sharded 2026-09-16 from v0.3). **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
 > Precedence: product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F26) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > architecture > plan.
 
 ## Sharding notes (PO)
@@ -19,7 +19,7 @@
 - **v0.4 (2026-09-29):**
   - **Story 3.8 (new, F2):** the Sunday `week_ahead` calendar collection (FR40). Story 3.1 AC2 now lets this one stage run on Sundays. Waits on the Architect's CONTRACTS entry for week-ahead raw data and the schedule change in CONTRACTS §pipeline-schedule. Do it after 3.1, 3.2, and 3.6.
   - **NFR16 clarified:** a failed `news:`, `filings:`, or `collect:` source gives "coverage unavailable", never quiet (CONTRACTS QUIET-001); mutual funds are the exception (D9). This matches Story 3.3's existing QA fix.
-  - **Models (F7):** every agent defaults to `claude-sonnet-5` during founder-only testing. `fallbacks="default"` is sent only to the Opus 5/5.5 and Fable 5/5.1 models. Code is on branch `feat/sonnet-test-models` (e48f094).
+  - **Models (F7):** every research agent defaults to `claude-sonnet-5` during founder-only testing (brief writing uses `claude-haiku-4-5` since 2026-10-04, E4). `fallbacks="default"` is sent only to the Opus 5/5.5 and Fable 5/5.1 models. Code is on branch `feat/sonnet-test-models` (e48f094).
 - **v0.5 (2026-09-30), F9 four-section research:**
   - **Story 3.9 (new):** collect adds the SEC SIC industry code, key figures (P/E, EPS, revenue, market cap) from the `MarketDataProvider`, and provider commentary items (analyst rating changes); shared sector items are gathered once per SIC industry. New error prefixes `industry:`, `fundamentals:`, `commentary:` never block the quiet shortcut. After 3.2 and 3.6.
   - **Story 3.10 (new):** the analyst fills four sections (`company`, `sector`, `macro`, `commentary`) with an importance rating 1–5 on every item (FR42–FR43; rubric in CONTRACTS §four-sections). `materiality` becomes the highest item importance. After 3.4, 3.5, and 3.9.

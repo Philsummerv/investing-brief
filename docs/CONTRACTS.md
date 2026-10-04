@@ -756,6 +756,17 @@ Claude sign-in (research and chat; details in docs/architecture.md#claude-authen
 | `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`, `ANTHROPIC_SERVICE_ACCOUNT_ID` | plain | Workload Identity. All three or none; a partial set stops the service at startup. |
 | `ANTHROPIC_WORKSPACE_ID` | plain, optional | Workload Identity workspace. Alone (without the three above) it is a configuration error. |
 
+Models (research service; `research/config.py`; founder decisions F7 and its 2026-10-04 amendment):
+
+| Variable | Default | Used by |
+|---|---|---|
+| `MODEL_TICKER_ANALYST`, `MODEL_MACRO` | `claude-sonnet-5` | analyst, sector, macro (web search) |
+| `MODEL_COMPOSER` | `claude-haiku-4-5` | composer and the reviewer's rewrite (brief writing) |
+| `MODEL_REVIEWER` | `claude-sonnet-5` | reviewer verdict (compliance) |
+
+Haiku 4.5 gets no `thinking` and no `output_config.effort` (it supports neither); `EFFORT_COMPOSER` is ignored for it.
+Don't point the web-search agents at Haiku 4.5: it lacks the `web_search_20260209` tool.
+
 ## Change log
 
 | Date | Change | By |
@@ -777,3 +788,4 @@ Claude sign-in (research and chat; details in docs/architecture.md#claude-authen
 | 2026-10-02 | §Environment variables: Claude sign-in variables (Workload Identity on Cloud Run, API key locally) | Architect (Winston) |
 | 2026-10-03 | QA L1: new §digest-access (`ticker_digests` readable only for the caller's own holdings and watchlist; `market_digests` stays readable; `sector_digests` service role only; no API writes). QA L3: §brief rewrite refs are checked against the brief under review. QA NIT: macro `SharedItem.importance` is always null after finalize. | Architect (Winston) / Dev (James) |
 | 2026-10-04 | New §source-domains: `SEARCH_DOMAINS` (web search) vs `SOURCE_DOMAINS` (citations), automatic removal of crawler-blocked domains, seven candidate sources | Architect (Winston) |
+| 2026-10-04 | §Environment variables: model defaults table (`MODEL_COMPOSER` = `claude-haiku-4-5` for brief writing; research and reviewer stay `claude-sonnet-5`) | Architect (Winston) |

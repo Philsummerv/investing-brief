@@ -116,6 +116,8 @@ After the deploy, each service's log should say `claude auth: workload identity`
 
 If the logs show `web_search dropped crawler-blocked domains: <sites>`, those news sites block Claude's web search. The run retries without them and carries on. Prune them: add them to `CRAWLER_BLOCKED_DOMAINS` in `services/research/research/config.py` to stop the extra retry. Expect this for some of the seven sources added 2026-10-04.
 
+**AI models:** brief writing uses the cheaper `claude-haiku-4-5`; research and the compliance check stay on `claude-sonnet-5`. To switch brief writing back, add `MODEL_COMPOSER=claude-sonnet-5` to `.env.production` and run `bash infra/deploy.sh jobs`.
+
 ## 4. Already done
 
 - **Supabase:** tables, security fixes and the starter ticker list.
