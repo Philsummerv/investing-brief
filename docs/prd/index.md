@@ -1,11 +1,11 @@
 # Investing Brief PRD: Sharded Epics
 
-> Re-sharded by the PO ("Sarah") on 2026-10-03 from `docs/prd.md` v0.7 for the Scrum Master (first sharded 2026-09-16 from v0.3).
+> Re-sharded by the PO ("Sarah") on 2026-10-04 from `docs/prd.md` v0.7.1 for the Scrum Master (first sharded 2026-09-16 from v0.3).
 > **`docs/prd.md` stays the source of truth.** Goals, settled decisions, FR/NFR text, UI goals, technical assumptions, and the PM checklist live only there. Edit the PRD, then re-shard.
 > PO validation, follow-ups, and pending founder decisions: `docs/po-validation.md`.
 
 ## Precedence
-Product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F25) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > `docs/architecture.md` > the plan.
+Product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F26) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > `docs/architecture.md` > the plan.
 
 ## Epics
 

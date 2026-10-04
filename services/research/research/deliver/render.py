@@ -1,8 +1,9 @@
 """Render a brief to email HTML, plain text, and SMS. Disclaimers are always inserted here.
 
 PRD v0.5 (F8, FR45): the email is a one-way teaser (title, `email_teaser`, the holdings with something new, a
-"Read your full brief" link, an "Ask a question in chat" link, and the footer). The full four-section brief is
-only on the web brief page (docs/CONTRACTS.md#brief-email).
+"Read your full brief online" link, an "Ask a question in chat" link, and the footer). The full four-section
+brief is only on the web brief page (docs/CONTRACTS.md#brief-email); the website is the product, the email is
+an optional notification (PRD F26).
 """
 
 from __future__ import annotations

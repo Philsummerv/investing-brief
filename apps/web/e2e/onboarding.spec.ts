@@ -159,10 +159,10 @@ test("invited user can sign up, add holdings, set preferences and unsubscribe", 
     await page.getByRole("button", { name: "Next" }).click();
   });
 
-  await test.step("delivery", async () => {
+  await test.step("notifications", async () => {
     // Weekend recap is hidden in the MVP (D6).
     await expect(page.getByText("Send a weekend recap")).toHaveCount(0);
-    const time = page.getByLabel("Delivery time");
+    const time = page.getByLabel("Summary time");
 
     if (SMS_ENABLED) {
       await page.getByLabel("Email and SMS").check();
@@ -194,12 +194,12 @@ test("invited user can sign up, add holdings, set preferences and unsubscribe", 
 
   await test.step("dashboard first-brief state and archive", async () => {
     await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
-    await expect(page.getByText(/Your first brief arrives/)).toBeVisible();
+    await expect(page.getByText(/Your first brief will be ready/)).toBeVisible();
     await expect(page.getByText("Educational information only — not investment, tax, or legal advice.").first()).toBeVisible();
 
     await page.getByRole("link", { name: "Brief archive" }).click();
     await expect(page).toHaveURL(/\/briefs$/);
-    await expect(page.getByText(/No briefs yet. Your first arrives/)).toBeVisible();
+    await expect(page.getByText(/No briefs yet. Your first will be ready/)).toBeVisible();
 
     // A past weekend day without a brief shows a state, not a 404.
     await page.goto("/briefs/2026-09-12");

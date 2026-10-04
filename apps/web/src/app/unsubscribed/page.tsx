@@ -8,7 +8,7 @@ export const metadata: Metadata = { title: "Unsubscribe", robots: { index: false
 const COPY = {
   success: {
     title: "You're unsubscribed",
-    body: "You won't receive the daily brief by email anymore. This takes effect before your next scheduled brief. Account emails, like password resets, may still arrive.",
+    body: "You won't get the daily brief email anymore. This takes effect before your next scheduled email. Your briefs are still on the site whenever you log in. Account emails, like password resets, may still arrive.",
   },
   invalid: {
     title: "This link can't be used",

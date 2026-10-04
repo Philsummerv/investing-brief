@@ -9,7 +9,7 @@ import { briefDayState, nextWeekdayAfter } from "@/lib/brief-state";
 import { loadHoldingsData, loadProfile } from "@/lib/data";
 import { formatLongDate, formatShortDate, localDate, localTime, timezoneLabel } from "@/lib/dates";
 import { personalizationMode, smsEnabled } from "@/lib/flags";
-import { CHANNEL_LABELS, formatTime12h, toHHMM } from "@/lib/delivery";
+import { CHANNEL_LABELS, formatTime12h, toHHMM, usesEmail } from "@/lib/delivery";
 import { LABELS } from "@/lib/questionnaire";
 import { requireUser } from "@/lib/supabase/server";
 
@@ -54,7 +54,9 @@ export default async function DashboardPage() {
   const deliveryTime = formatTime12h(toHHMM(profile.delivery_time));
   const timeLabel = `${deliveryTime} ${timezoneLabel(profile.timezone)}`;
   const firstBriefPending = state.kind !== "available" && state.kind !== "held" && !anyViewableRes.count;
-  const emailOff = (profile.email_unsubscribed || Boolean(profile.email_suppressed_at)) && !smsEnabled();
+  const emailBlocked = profile.email_unsubscribed || Boolean(profile.email_suppressed_at);
+  const emailOff = emailBlocked && !smsEnabled();
+  const sendsEmailSummary = !emailBlocked && usesEmail(profile.delivery_channel);
 
   return (
     <div className="space-y-7">
@@ -71,9 +73,9 @@ export default async function DashboardPage() {
 
       {emailOff ? (
         <Alert tone="info">
-          You&apos;re not receiving briefs by email. They&apos;re still saved in your archive each trading day.{" "}
+          Email summaries are off. Your brief is still here on the site each trading day.{" "}
           <Link href="/settings#email" className={linkClass}>
-            Turn emails back on
+            Turn email summaries back on
           </Link>
         </Alert>
       ) : null}
@@ -90,7 +92,8 @@ export default async function DashboardPage() {
             firstBriefPending ? (
               <p className="text-fg-2">
                 {/* Holdings added today are covered from the next trading day (D10). */}
-                Your first brief arrives {formatShortDate(nextWeekdayAfter(today))} at {timeLabel}.
+                Your first brief will be ready {formatShortDate(nextWeekdayAfter(today))} by {timeLabel}.
+                {sendsEmailSummary ? " We'll also email you a short summary." : ""}
               </p>
             ) : (
               <BriefDayNotice state={state} timeLabel={timeLabel} nextDate={nextWeekdayAfter(today)} />
@@ -192,7 +195,7 @@ export default async function DashboardPage() {
               <Link href="/briefs" className={linkClass}>
                 Brief archive
               </Link>
-              <p className="text-fg-4">Every brief you&apos;ve received, by date.</p>
+              <p className="text-fg-4">Every brief we&apos;ve prepared for you, by date.</p>
             </li>
             <li className="border-t border-line py-3">
               <Link href="/chat" className={linkClass}>
@@ -205,7 +208,7 @@ export default async function DashboardPage() {
                 Settings
               </Link>
               <p className="text-fg-4">
-                Delivery: {CHANNEL_LABELS[profile.delivery_channel]} at {deliveryTime}
+                {emailOff ? "Notifications: off" : `Notifications: ${CHANNEL_LABELS[profile.delivery_channel]} at ${deliveryTime}`}
               </p>
             </li>
           </ul>

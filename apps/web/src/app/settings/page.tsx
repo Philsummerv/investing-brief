@@ -44,7 +44,7 @@ export default async function SettingsPage() {
 
       <section id="preferences" aria-labelledby="preferences-heading" className="scroll-mt-8">
         <h2 id="preferences-heading" className="mb-4 text-xl font-semibold tracking-[-0.01em] text-fg">
-          Profile, brief and delivery preferences
+          Profile, brief and notification preferences
         </h2>
         <QuestionnaireForm
           mode="settings"

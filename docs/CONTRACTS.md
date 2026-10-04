@@ -292,9 +292,10 @@ PRD F8, FR45 (2026-09-30). Every brief email (daily, week-ahead, and the delay n
   normal footer (`DISCLAIMER_LONG`, postal address, unsubscribe link), plus the line
   "This mailbox isn't monitored. To stop these emails, use the unsubscribe link.";
 - daily brief body: title → `email_teaser` → holdings with something new (symbol + that holding's top
-  headline, at most 5, derived by code from `holdings`) → "Read your full brief" (to the brief URL) → "Ask a
-  question in chat" (to `${APP_BASE_URL}/chat`) → footer. The full four-section brief is only on the web brief
-  page.
+  headline, at most 5, derived by code from `holdings`) → "Read your full brief online" (to the brief URL) → "Ask a
+  question in chat" (to `${APP_BASE_URL}/chat`) → footer (which also says "Your briefs live on the website"). The
+  full four-section brief is only on the web brief page; the website is the product and the email is an optional
+  notification (PRD F26, 2026-10-04).
 - **Founder decisions 2026-10-02:** (1) the links go **straight to the site** until click tracking (Story 4.6)
   exists: they become signed `/r/` links (`k = "brief"` / `"chat"`, #engagement) only when
   `LINK_TRACKING_ENABLED=true` **and** `LINK_SIGNING_SECRET` is set (default `false`; the secret alone changes

@@ -39,7 +39,7 @@ export default async function BriefsPage() {
       {rows.length === 0 ? (
         <Card>
           <p className="text-fg-2">
-            No briefs yet. Your first arrives {formatShortDate(nextWeekdayAfter(today))} at {timeLabel}.
+            No briefs yet. Your first will be ready {formatShortDate(nextWeekdayAfter(today))} by {timeLabel}.
           </p>
         </Card>
       ) : (
