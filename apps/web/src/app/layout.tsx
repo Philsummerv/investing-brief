@@ -17,7 +17,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: { default: APP_NAME, template: `%s · ${APP_NAME}` },
   description:
-    "A short morning brief on the stocks and funds you own, summarized in plain English with sources. Educational information only.",
+    "A web app with a short morning brief on the stocks and funds you own, summarized in plain English with sources, plus an archive and chat. Educational information only.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

@@ -22,6 +22,16 @@
 - **Honest states.** Loading, empty, degraded, and failed states say what happened and what happens next.
 - **Ask only what we use.** In `format_only`, the UI collects nothing that suggests suitability (no goals, risk, or drawdown questions).
 
+### 1.2.1 Positioning: web-first (2026-10-04)
+Founder decision (PRD F26): **the website is the product; email and SMS are optional notification add-ons.** The daily brief lives on the site (dashboard, full brief pages, archive, chat). Email is a short teaser that links to the web brief; SMS is "coming soon". Nothing about delivery behaviour changed, only wording and emphasis. Copy principles:
+- **Say where the brief lives.** "Your first brief will be ready {date} by {time}", "Ready on your dashboard every trading day". Not "arrives", "delivered", or "in your inbox".
+- **Email is a heads-up, not the brief.** Call it a "short summary" or "email summary" that links to the full brief ("Read your full brief online"). In onboarding: "Also send me a short summary by". In Settings the section is "Notifications".
+- **Turning email off loses nothing.** Unsubscribe and "emails off" copy always says the briefs stay on the site.
+- **SMS stays "coming soon"** until Story 6.5; never promise a date.
+- **Don't change consent strings casually.** Text stored in `consents` rows (signup email consent, "Stop daily brief emails?", "Stop the daily brief email?", resubscribe) stays verbatim until counsel approves a new version.
+- Compliance copy is unchanged: no promises of returns, nothing that reads as advice, disclaimers stay where they are.
+- The email/SMS-first wording in older flows and wireframes below (e.g. §3.4 "Email arrives at chosen time", §1.1 goal 1) describes the notification, which still exists; where it conflicts with this section, this section wins.
+
 ### 1.3 Target personas (from `docs/brief.md` §4)
 | Persona | Needs from the UI | Stress test |
 |---|---|---|
@@ -35,6 +45,7 @@
 | 2026-09-16 | 0.1 | Initial spec: IA, 9 flows, wireframes, design system, compliance copy, gap analysis vs `apps/web` | Sally (UX) |
 | 2026-09-16 | 0.2 | PO alignment with adopted decisions: delay notice + "delayed" states (O1); invite link tokens in 3.1/3.9/11.6 (O2); shares/weight only in `goal_aware` (O3); email-reply opt-out confirmation copy (O4); email order decided, holdings first (O5); SMS 8:00 AM–9:00 PM (O6); report/survey routes aligned to CONTRACTS (`/briefs/[date]/report`, `/feedback/weekly`); §13.1 decisions marked resolved; gaps G33–G36 added | Sarah (PO) |
 | 2026-09-16 | 0.2.1 | F15: §3.3 flow F3 SMS delivery window is 8:00 AM-8:45 PM (TCPA margin, matches CONTRACTS). One-line fix by the Architect at the lead's request. | Winston (Architect) |
+| 2026-10-04 | 0.3.1 | §1.2.1 Positioning: web-first (PRD F26). Copy in §3.3 flow and wireframe, §3.7 edge case, §4.4 states, §11.4 and §11.6 updated to "will be ready … by", "email summary", "Notifications"; holdings step drops "Share counts are optional" in `format_only`. | Sally (UX) |
 | 2026-10-02 | 0.3 | §14 Visual design v2 (founder-approved "modern finance app" look): dark-first tokens, Geist type, stock-card separation hierarchy, category colours, price-move colours. Supersedes the web parts of §5.1 and §6 where they conflict. Email (§4.10) is unchanged. | Sally (UX) |
 
 ---
@@ -151,7 +162,7 @@ flowchart TD
   F3 --> S{"Finish"}
   S -- "invalid" --> E1["Error summary lists every problem; links jump to the sub-step + field"]
   S -- "server error" --> E2["Answers kept; 'Couldn't save. Try again.'"]
-  S -- ok --> DB["/dashboard: 'Your first brief arrives Wed, Sep 17 at 7:00 AM ET'"]
+  S -- ok --> DB["/dashboard: 'Your first brief will be ready Wed, Sep 17 by 7:00 AM ET'"]
 ```
 Edge cases:
 - In `format_only`, goal, risk, and drawdown fields are **not rendered, not required, and not submitted**. The copy never mentions goals.
@@ -227,7 +238,7 @@ flowchart TD
   T -- false --> T1["Coming soon card (§4.11). No phone field, no switch"]
   T -- true --> T2["Phone → OTP → SMS consent → double opt-in (Story 6.5)"]
 ```
-Edge case: if a user unsubscribes from email and SMS is off, the dashboard shows a persistent notice: "You're not receiving briefs by email. They're still saved in your archive each trading day."
+Edge case: if a user unsubscribes from email and SMS is off, the dashboard shows a persistent notice: "Email summaries are off. Your brief is still here on the site each trading day."
 
 ### 3.8 Admin: reviewing a flagged brief
 ```mermaid
@@ -351,14 +362,15 @@ CSV preview (expanded):
 │                                                │
 │ [ ← Back ]                      [ Next → ]     │
 └────────────────────────────────────────────────┘
-Step 3 of 3 · Delivery
-│ Send my brief by                                │
+Step 3 of 3 · Notifications
+│ Also send me a short summary by                 │
+│ Your full brief is always on your dashboard.    │
 │ (•) Email                                       │
 │ ( ) Text message   Coming soon  (disabled)      │
-│ Time [ 7:00 AM ▾ ] (7:00 AM–9:00 PM)            │
+│ Summary time [ 7:00 AM ▾ ] (7:00 AM–9:00 PM)    │
 │ Timezone [ Eastern (New York) ▾ ]               │
-│ Briefs arrive on trading days (no weekends or   │
-│ market holidays).                               │
+│ Sent on trading days (no weekends or market     │
+│ holidays).                                      │
 ```
 
 ### 4.4 Dashboard ("Today")
@@ -383,8 +395,8 @@ Step 3 of 3 · Delivery
 │ └──────────────────────────────────────┘│
 └────────────────────────────────────────┘
 States for the "Today's brief" card:
- • not yet (before delivery): "Today's brief arrives at 7:00 AM ET."
- • first day: "Your first brief arrives Thu, Sep 17 at 7:00 AM ET."
+ • not yet (before delivery): "Today's brief will be ready by 7:00 AM ET."
+ • first day: "Your first brief will be ready Thu, Sep 17 by 7:00 AM ET." (+ " We'll also email you a short summary." when email is on)
  • weekend/holiday: "Markets are closed today. Next brief: Mon, Sep 21."
  • quiet day: "A quiet day: nothing notable for your 9 holdings."
  • delayed (flagged, still releasable): "Today's brief is delayed for a quality check." (§11.4)
@@ -679,7 +691,7 @@ Spacing on a 4px base: `4 8 12 16 24 32 48`. Radius: `4` inputs/chips, `8` cards
 | Where | Empty | Loading | Error |
 |---|---|---|---|
 | Dashboard brief card | See 4.4 variants | Static skeleton lines (no shimmer) | "We couldn't load today's brief. Refresh to try again." |
-| Archive | "No briefs yet. Your first arrives {date} at {time}." | Skeleton rows | Page-level error + Retry |
+| Archive | "No briefs yet. Your first will be ready {date} by {time}." | Skeleton rows | Page-level error + Retry |
 | Archive row, unavailable day | Row shows date + "Unavailable" text label, links to detail | — | — |
 | Autocomplete | "No matches for 'XYZ'" (live region) | "Searching…" announced after 500 ms | "Search isn't working right now" + Retry |
 | Holdings list | "No holdings yet. Add one above or import a file." | — | Inline per-row error on remove, with the row restored |
@@ -800,14 +812,14 @@ Tone rules: no apology spirals, no "great question", no judgment of the user's h
 | Funds note (D9) | Under quiet list if a fund is present | "Funds rarely have daily company news." |
 | Limited coverage (D4) | Per item | "Limited coverage today: this is a short summary of the facts we collected (price change, filings, scheduled events), without our usual explanation." (No mention of budgets or costs.) |
 | Coverage unavailable (NFR16) | In quiet list | "{SYMBOL} (coverage unavailable today; we'll try again next trading day)" |
-| Delayed (flagged, still releasable before noon, O1) | Archive row ("Delayed") + detail + dashboard | Title "Today's brief is delayed for a quality check". Body: "If it's cleared, it will arrive before noon your time. If not, your holdings will be covered in the next brief." |
+| Delayed (flagged, still releasable before noon, O1) | Archive row ("Delayed") + detail + dashboard | Title "Today's brief is delayed for a quality check". Body: "If it's cleared, it will appear here before noon your time. If not, your holdings will be covered in the next brief." |
 | Delay notice email (O1) | Email | See §4.10.1 and CONTRACTS §brief-release (exact strings) |
-| Unavailable (discarded, past noon, or never composed/reviewed) | Archive row + detail + dashboard | Title "Today's brief is unavailable". Body: "Our quality check held this brief back, so it wasn't sent. Your holdings will be covered again in the next brief." (For a brief that was never composed or reviewed: "We couldn't prepare today's brief. Your holdings will be covered again in the next brief.") |
+| Unavailable (discarded, past noon, or never composed/reviewed) | Archive row + detail + dashboard | Title "Today's brief is unavailable". Body: "Our quality check held this brief back, so it wasn't published. Your holdings will be covered again in the next brief." (For a brief that was never composed or reviewed: "We couldn't prepare today's brief. Your holdings will be covered again in the next brief.") |
 | Released late | Detail badge + email subject | "Delayed for an extra quality check" |
-| Not ready yet | Dashboard | "Today's brief arrives at {7:00 AM ET}." |
-| First brief pending | Dashboard, archive | "Your first brief arrives {Thu, Sep 17} at {7:00 AM ET}." |
-| Market closed | Dashboard | "Markets are closed today. Your next brief arrives {Mon, Sep 21} at {7:00 AM ET}." |
-| Email off, SMS unavailable | Dashboard notice | "You're not receiving briefs by email. They're still saved in your archive each trading day. [Turn emails back on]" |
+| Not ready yet | Dashboard | "Today's brief will be ready by {7:00 AM ET}." |
+| First brief pending | Dashboard, archive | "Your first brief will be ready {Thu, Sep 17} by {7:00 AM ET}." Dashboard adds "We'll also email you a short summary." when email is on. |
+| Market closed | Dashboard | "Markets are closed today. Your next brief will be ready {Mon, Sep 21} by {7:00 AM ET}." |
+| Email off, SMS unavailable | Dashboard notice | "Email summaries are off. Your brief is still here on the site each trading day. [Turn email summaries back on]" |
 
 ### 11.5 Chat system states
 | State | Copy |
@@ -834,9 +846,9 @@ Tone rules: no apology spirals, no "great question", no judgment of the user's h
 | Invite revoked (`revoked`) | "This invitation is no longer active." |
 | Admin: invite created | "Invite link created. Copy it now; it won't be shown again." [Copy link] |
 | Email reply opt-out (O4) | "You're unsubscribed from the Investing Brief daily email. Changed your mind? [Turn emails back on]" (link → `/settings#email`) |
-| Unsubscribe confirm | Title "Stop the daily brief email?" Body "You'll stop receiving Investing Brief by email at {masked}. Your account and archive stay as they are, and you can turn emails back on in Settings." Buttons "Unsubscribe" / "Keep my emails" |
-| Unsubscribed | Title "You're unsubscribed". Body "You won't receive the daily brief by email anymore. This takes effect before your next scheduled brief. Account emails, like password resets, may still arrive." Link "Manage email settings" |
-| Already unsubscribed | "You're already unsubscribed from the daily brief email." |
+| Unsubscribe confirm | Title "Stop the daily brief email?" Body "You'll stop getting the daily brief email at {masked}. Your account and your briefs stay on the site, and you can turn emails back on in Settings." Buttons "Unsubscribe" / "Keep my emails" |
+| Unsubscribed | Title "You're unsubscribed". Body "You won't get the daily brief email anymore. This takes effect before your next scheduled email. Your briefs are still on the site whenever you log in. Account emails, like password resets, may still arrive." Link "Manage email settings" |
+| Already unsubscribed | "You're already unsubscribed from the daily brief email." Body "Your briefs are still on the site, and you can turn emails back on in Settings." |
 | Invalid link | Title "This link can't be used". Body "It may be incomplete or out of date. Log in to manage your email settings." |
 | Settings stop confirm | "Stop daily brief emails? You'll still be able to read briefs in your archive." [Stop emails] [Cancel] |
 | Delete account | "Delete your account? This permanently deletes your profile, holdings, briefs, and chat history. We keep a record of your consent and opt-out choices, as the law requires, without your name or email. Type DELETE to confirm." |

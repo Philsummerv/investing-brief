@@ -74,13 +74,13 @@ function useBrowserTimezone(): string | null {
 }
 
 type StepId = "goals" | "risk" | "experience" | "preferences" | "delivery";
-// Spec §3.3: format_only is 3 sub-steps (About you, Your brief and chat, Delivery); goal_aware adds 2 first.
+// Spec §3.3: format_only is 3 sub-steps (About you, Your brief and chat, Notifications); goal_aware adds 2 first.
 const ALL_STEPS: { id: StepId; title: string }[] = [
   { id: "goals", title: "Goals" },
   { id: "risk", title: "Risk" },
   { id: "experience", title: "About you" },
   { id: "preferences", title: "Your brief and chat" },
-  { id: "delivery", title: "Delivery" },
+  { id: "delivery", title: "Notifications" },
 ];
 /** Steps that collect goal/risk fields; only shown in goal_aware mode. */
 const GOAL_STEPS: StepId[] = ["goals", "risk"];
@@ -400,7 +400,10 @@ export function QuestionnaireForm({ mode, initialDraft, initialDelivery, current
     ),
     delivery: (
       <div className="space-y-8">
-        <Fieldset legend="Send my brief by">
+        <Fieldset
+          legend="Also send me a short summary by"
+          description="Your full brief is always on your dashboard. The summary links to it."
+        >
           <RadioCards
             name="delivery_channel"
             options={DELIVERY_CHANNELS}
@@ -412,15 +415,15 @@ export function QuestionnaireForm({ mode, initialDraft, initialDelivery, current
           />
           {!sms ? (
             <p className="text-sm text-fg-3">
-              We&apos;re finishing carrier registration for text messages. Your brief comes by email for now.
+              We&apos;re finishing carrier registration for text messages. Email summaries are available now.
             </p>
           ) : null}
         </Fieldset>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field
-            label="Delivery time"
+            label="Summary time"
             htmlFor="delivery-time"
-            hint={`${formatTime12h(earliestDeliveryTime(delivery.delivery_channel))}–${formatTime12h(latestDeliveryTime(delivery.delivery_channel))}, in your timezone. Briefs arrive on trading days (no weekends or market holidays).`}
+            hint={`${formatTime12h(earliestDeliveryTime(delivery.delivery_channel))}–${formatTime12h(latestDeliveryTime(delivery.delivery_channel))}, in your timezone. Sent on trading days (no weekends or market holidays).`}
           >
             <Select
               id="delivery-time"
@@ -463,7 +466,7 @@ export function QuestionnaireForm({ mode, initialDraft, initialDelivery, current
               />
             </Field>
             <p className="text-xs text-fg-3">
-              Phone verification is coming soon. Until your number is verified, we&apos;ll keep sending your brief by
+              Phone verification is coming soon. Until your number is verified, we&apos;ll keep sending your summary by
               email and won&apos;t send texts.
             </p>
             {needsSmsConsent ? (

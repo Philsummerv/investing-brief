@@ -30,7 +30,7 @@ export default async function UnsubscribePage({ searchParams }: PageProps<"/unsu
         ) : state.kind === "already" ? (
           <>
             <h1 className="mb-2 text-xl font-semibold text-fg">You&apos;re already unsubscribed from the daily brief email.</h1>
-            <p className="mb-4 text-fg-2">You can turn emails back on in Settings.</p>
+            <p className="mb-4 text-fg-2">Your briefs are still on the site, and you can turn emails back on in Settings.</p>
             {manageLink}
           </>
         ) : (
@@ -42,8 +42,8 @@ export default async function UnsubscribePage({ searchParams }: PageProps<"/unsu
               </Alert>
             ) : null}
             <p className="mb-6 text-fg-2">
-              You&apos;ll stop receiving Investing Brief by email{state.masked ? ` at ${state.masked}` : ""}. Your account
-              and archive stay as they are, and you can turn emails back on in Settings.
+              You&apos;ll stop getting the daily brief email{state.masked ? ` at ${state.masked}` : ""}. Your account and
+              your briefs stay on the site, and you can turn emails back on in Settings.
             </p>
             <form method="post" action="/api/unsubscribe" className="flex flex-wrap items-center gap-4">
               <input type="hidden" name="token" value={value} />

@@ -110,7 +110,7 @@ def test_brief_sms_is_rendered_with_link() -> None:
 
 
 def test_teaser_layout_order_and_no_full_brief_content() -> None:
-    """FR45: title, teaser, holdings with something new, "Read your full brief", chat link, then the footer."""
+    """FR45: title, teaser, holdings with something new, "Read your full brief online", chat link, then the footer."""
     brief = good_brief(
         email_teaser="Something new today for AAPL.",
         quiet_holdings=["MSFT", "VTI"],
@@ -118,7 +118,8 @@ def test_teaser_layout_order_and_no_full_brief_content() -> None:
     )
     rendered = render_brief(brief, profile(), RUN_DATE, make_settings())
     markers = ["Your brief for Wed, Sep 16", "Something new today for AAPL.", "Apple expands buyback",
-               "Read your full brief", "Ask a question in chat", DISCLAIMER_LONG, MAILBOX_NOTICE]  # fmt: skip
+               "Read your full brief online", "Ask a question in chat", DISCLAIMER_LONG,
+               "Your briefs live on the website", MAILBOX_NOTICE]  # fmt: skip
     for body in (html.unescape(rendered.html), rendered.text):
         positions = [body.index(m) for m in markers]
         assert positions == sorted(positions), positions
@@ -136,13 +137,16 @@ def test_links_are_signed_r_links_only_when_tracking_is_enabled_and_the_secret_i
         make_settings(link_tracking_enabled=True),  # flag on, no secret
     ):
         direct = render_brief(good_brief(), profile(), RUN_DATE, settings, brief_id="b-1")
-        assert f"Read your full brief: {BRIEF_URL}" in direct.text and "/r/" not in direct.text + direct.html
+        assert (
+            f"Read your full brief online: {BRIEF_URL}" in direct.text
+            and "/r/" not in direct.text + direct.html
+        )
     assert make_settings().link_tracking_enabled is False
 
     settings = make_settings(link_signing_secret="link-secret", link_tracking_enabled=True)
     signed = render_brief(good_brief(), profile(), RUN_DATE, settings, brief_id="b-1")
     token = link_token("link-secret", "b-1", "brief", BRIEF_URL)
-    assert f"Read your full brief: https://app.example.com/r/{token}" in signed.text
+    assert f"Read your full brief online: https://app.example.com/r/{token}" in signed.text
     payload = json.loads(base64.urlsafe_b64decode(token.split(".")[0] + "=="))
     assert payload == {"v": 1, "b": "b-1", "k": "brief", "u": BRIEF_URL}
     chat = link_token("link-secret", "b-1", "chat", "https://app.example.com/chat")

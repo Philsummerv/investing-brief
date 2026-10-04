@@ -20,7 +20,7 @@ export default function Home() {
     },
     {
       title: "Read your brief each morning",
-      body: "At the time you choose, get a short summary of news, filings, and upcoming events for your holdings.",
+      body: "Your brief is ready on your dashboard each trading morning, with news, filings, and upcoming events for your holdings. Past briefs stay in your archive.",
     },
   ];
 
@@ -35,15 +35,12 @@ export default function Home() {
       title: "Sources on every item",
       body: "Each summary links to the filing, press release, or article it's based on, so you can check the details yourself.",
     },
-    sms
-      ? {
-          title: "Email or text",
-          body: "Choose your delivery time and channel. Ask follow-up questions in plain English in the web chat.",
-        }
-      : {
-          title: "In your inbox",
-          body: "Choose your delivery time. Ask follow-up questions in plain English in the web chat. Text delivery is coming soon.",
-        },
+    {
+      title: "Everything in one place",
+      body: sms
+        ? "Read today's brief, look back through past briefs, and ask follow-up questions in chat. Want a heads-up? Get an optional short summary by email or text."
+        : "Read today's brief, look back through past briefs, and ask follow-up questions in chat. Want a heads-up? Get an optional short summary by email. Text alerts are coming soon.",
+    },
     {
       title: "Explanations at your level",
       body: "Beginners get the terms defined; experienced investors get straight to the point.",
@@ -62,7 +59,8 @@ export default function Home() {
           </h1>
           <p className="mt-5 max-w-xl text-lg text-fg-3">
             News, SEC filings, and upcoming events for your holdings, summarized in plain English with a source for
-            every item. Delivered by {sms ? "email or text" : "email"} on trading days.
+            every item. Ready on your dashboard every trading day, with an optional{" "}
+            {sms ? "email or text" : "email"} heads-up.
           </p>
           <div className="mt-7 flex flex-wrap gap-3">
             <ButtonLink href="/signup" className="px-6 text-base">

@@ -13,8 +13,8 @@ export default function TermsPage() {
       <h2>1. What Investing Brief is</h2>
       <p>
         Investing Brief (&quot;we&quot;, &quot;us&quot;) is a publisher of general educational information and news
-        summaries about securities you tell us you hold or follow. We send a daily brief by email and/or text message
-        and offer an educational chat assistant. {DISCLAIMER_SHORT}
+        summaries about securities you tell us you hold or follow. We publish a daily brief on our website, can notify
+        you by email and/or text message when it&apos;s ready, and offer an educational chat assistant. {DISCLAIMER_SHORT}
       </p>
 
       <h2>2. What Investing Brief is not</h2>

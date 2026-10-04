@@ -13,11 +13,11 @@ export function SmsComingSoon() {
   return (
     <div>
       <p className="font-medium text-fg">
-        Text delivery <span className="ml-2 rounded-full border border-line-3 px-2 py-0.5 text-xs text-fg-2">Coming soon</span>
+        Text alerts <span className="ml-2 rounded-full border border-line-3 px-2 py-0.5 text-xs text-fg-2">Coming soon</span>
       </p>
       <p id="sms-coming-soon" className="mt-1 text-sm text-fg-3">
-        We&apos;re finishing carrier registration for text messages. Your brief comes by email for now. We won&apos;t
-        sign you up for texts automatically; you&apos;ll choose later.
+        We&apos;re finishing carrier registration for text messages. Your brief is always here on the site, and email
+        summaries are available now. We won&apos;t sign you up for texts automatically; you&apos;ll choose later.
       </p>
     </div>
   );
@@ -74,12 +74,13 @@ export function NotificationSettings({
 
       <div id="email">
         <p className="font-medium text-fg">Daily brief emails</p>
-        <p className="text-sm text-fg-3">
+        <p className="text-sm text-fg-3">A short summary on trading days, with a link to your full brief on the site.</p>
+        <p className="mt-1 text-sm text-fg-3">
           {emailSuppressed
             ? `We couldn't deliver to ${maskedEmail}.`
             : emailSubscribed
               ? `On · to ${maskedEmail}`
-              : `Off · briefs are still saved in your archive.`}
+              : `Off · your briefs are still here on the site.`}
         </p>
 
         {emailSuppressed ? (
