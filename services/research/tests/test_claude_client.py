@@ -2,6 +2,8 @@
 
 from types import SimpleNamespace as NS
 
+import anthropic
+import httpx2
 import pytest
 
 from research.agents.claude_client import (
@@ -10,10 +12,11 @@ from research.agents.claude_client import (
     LLMRequest,
     RefusalError,
     TruncatedError,
+    blocked_search_domains,
     fallback_kwargs,
     web_search_tool,
 )
-from research.config import FALLBACK_BETA
+from research.config import CRAWLER_BLOCKED_DOMAINS, FALLBACK_BETA, SEARCH_DOMAINS, SOURCE_DOMAINS
 from tests.helpers import make_settings
 
 
@@ -46,6 +49,8 @@ class _Stream:
         return False
 
     async def get_final_message(self):
+        if isinstance(self._msg, Exception):
+            raise self._msg
         return self._msg
 
 
@@ -192,3 +197,100 @@ def test_fallback_kwargs_only_for_documented_models():
     assert fallback_kwargs("claude-opus-5") == {"fallbacks": "default", "betas": [FALLBACK_BETA]}
     assert fallback_kwargs("claude-sonnet-5") == {}
     assert fallback_kwargs("claude-haiku-4-5") == {}
+
+
+BLOCKED_MESSAGE = (
+    "The following domains are not accessible to our user agent: "
+    "['apnews.com', 'barrons.com', 'ft.com', 'marketwatch.com', 'reuters.com', 'wsj.com']"
+)
+
+
+def blocked_400(message: str = BLOCKED_MESSAGE) -> anthropic.BadRequestError:
+    body = {"type": "error", "error": {"type": "invalid_request_error", "message": message}}
+    response = httpx2.Response(
+        400, json=body, request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    )
+    return anthropic.BadRequestError(f"Error code: 400 - {body}", response=response, body=body)
+
+
+def test_search_domains_exclude_crawler_blocked_sites_but_sources_keep_them() -> None:
+    settings = make_settings()
+    assert not CRAWLER_BLOCKED_DOMAINS & set(settings.search_domains)
+    assert set(settings.search_domains) | CRAWLER_BLOCKED_DOMAINS == set(SOURCE_DOMAINS)
+    assert settings.search_domains == SEARCH_DOMAINS and "sec.gov" in SEARCH_DOMAINS
+    assert {"reuters.com", "apnews.com", "wsj.com"} <= set(settings.source_domains)
+    assert settings.reputable_domains == settings.source_domains
+
+
+def test_blocked_domains_parsed_from_the_400_message() -> None:
+    assert blocked_search_domains(str(blocked_400())) == CRAWLER_BLOCKED_DOMAINS
+    assert blocked_search_domains("some other invalid request") == set()
+
+
+async def test_blocked_domains_are_dropped_and_the_call_retried_once() -> None:
+    rows = []
+    sdk_messages = FakeMessages(
+        [
+            blocked_400("The following domains are not accessible to our user agent: ['nasdaq.com']"),
+            message("end_turn", [text("ok")]),
+        ]
+    )
+    sdk = NS(beta=NS(messages=sdk_messages), messages=NS(batches=FakeBatches(())))
+    client = ClaudeClient(make_settings(), client=sdk, recorder=NS(record=rows.append))
+
+    tool = web_search_tool(3, ("sec.gov", "nasdaq.com"))
+    result = await client.complete(req(tools=[tool]), tag="analyst:AAPL:research")
+
+    assert result.text == "ok"
+    sent = [r["tools"][0]["allowed_domains"] for r in sdk_messages.requests]
+    assert sent == [["sec.gov", "nasdaq.com"], ["sec.gov"]]
+    assert len(rows) == 1  # the rejected request used no tokens; the retry is recorded as usual
+
+
+async def test_blocked_domains_retry_happens_only_once() -> None:
+    again = blocked_400("The following domains are not accessible to our user agent: ['finance.yahoo.com']")
+    client, messages, _ = client_with(
+        [blocked_400("The following domains are not accessible to our user agent: ['nasdaq.com']"), again]
+    )
+    tool = web_search_tool(3, ("sec.gov", "nasdaq.com", "finance.yahoo.com"))
+    with pytest.raises(LLMError, match="BadRequestError"):
+        await client.complete(req(tools=[tool]), tag="t")
+    assert len(messages.requests) == 2
+
+
+async def test_never_retries_with_an_unrestricted_search() -> None:
+    client, messages, _ = client_with(
+        [blocked_400("The following domains are not accessible to our user agent: ['reuters.com']")]
+    )
+    with pytest.raises(LLMError):
+        await client.complete(req(tools=[web_search_tool(3, ("reuters.com",))]), tag="t")
+    assert len(messages.requests) == 1
+
+    client, messages, _ = client_with([blocked_400()])  # none of the named sites are in the list
+    with pytest.raises(LLMError):
+        await client.complete(req(tools=[web_search_tool(3, ("sec.gov",))]), tag="t")
+    assert len(messages.requests) == 1
+
+
+async def test_blocked_domain_batch_item_is_retried_sync_without_them() -> None:
+    errored = NS(
+        custom_id="a",
+        result=NS(type="errored", error=NS(error=NS(type="invalid_request_error", message=BLOCKED_MESSAGE))),
+    )
+    client, messages, _ = client_with(
+        [blocked_400(), message("end_turn", [text("ok")])], batch_results=[errored]
+    )
+    out = await client.run_batch({"a": req(tools=[web_search_tool(3, ("sec.gov", "reuters.com"))])}, tag="b")
+    assert out["a"].text == "ok"
+    assert messages.requests[-1]["tools"][0]["allowed_domains"] == ["sec.gov"]
+
+
+def test_reuters_still_a_valid_citation() -> None:
+    """Crawler-blocked sites leave the search list only: their URLs still pass the citation allow-list."""
+    from research.agents.digest_utils import clean_sources
+    from research.models import Source
+
+    url = "https://www.reuters.com/markets/us/stocks-2026-10-04/"
+    sources = [Source(id=3, title="Reuters", url=url, publisher="Reuters")]
+    kept, _ = clean_sources(sources, known_urls=set(), allowed_domains=make_settings().source_domains)
+    assert [s.url for s in kept] == [url]

@@ -114,7 +114,7 @@ def fallback_market_digest(indices: list[IndexMove]) -> MarketDigest:
 
 def finalize_market_digest(digest: MarketDigest, known_urls: set[str], settings: Settings) -> MarketDigest:
     sources, remap = clean_sources(
-        digest.sources, known_urls=known_urls, allowed_domains=settings.reputable_domains
+        digest.sources, known_urls=known_urls, allowed_domains=settings.source_domains
     )
     themes = [
         t.model_copy(update={"source_ids": ids})
@@ -200,7 +200,7 @@ async def _macro_with_model(
                 user=f"Date: {run_date.isoformat()} ({run_date.strftime('%A')})\n\nIndex ETF quotes:\n{dumps(quotes)}",
                 max_tokens=settings.max_tokens_research,
                 effort=settings.effort_research,
-                tools=[web_search_tool(settings.macro_web_search_max_uses, settings.reputable_domains)],
+                tools=[web_search_tool(settings.macro_web_search_max_uses, settings.search_domains)],
             ),
             tag="macro:research",
         )

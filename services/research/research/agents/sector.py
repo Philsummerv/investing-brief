@@ -89,7 +89,7 @@ def finalize_sector_digest(
     industry: Industry, narrative: SectorNarrative, known_urls: set[str], settings: Settings
 ) -> SectorDigest:
     sources, remap = clean_sources(
-        narrative.sources, known_urls=known_urls, allowed_domains=settings.reputable_domains
+        narrative.sources, known_urls=known_urls, allowed_domains=settings.source_domains
     )
     items = [
         item.model_copy(
@@ -123,7 +123,7 @@ async def research_industry(
                 user=f"Date: {run_date.isoformat()} ({run_date.strftime('%A')})\nIndustry: {label}",
                 max_tokens=settings.max_tokens_research,
                 effort=settings.effort_research,
-                tools=[web_search_tool(settings.sector_web_search_max_uses, settings.reputable_domains)],
+                tools=[web_search_tool(settings.sector_web_search_max_uses, settings.search_domains)],
             ),
             tag=f"sector:{industry.sic_code}:research",
         )

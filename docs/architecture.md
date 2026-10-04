@@ -34,6 +34,7 @@ Python services are hand-rolled `hatchling` packages.
 | 2026-09-29 | 0.1.5 | Aligned with 338159c (research), 16a6eb3 (chat), 95690ac (web): §16 rows 19–21 done with what is still open; §5.3 model-aware guard retry and SMS keyword normalization; §5.4 and §8.5 number-level opt-out and no-account STOP; §10 source tree (QA migration, `supabase/tests/rls.sql`, new web lib modules, docs layout); §12 collector failures are not quiet (QUIET-001); §14 and §18 RLS test status. Shards in `docs/architecture/` re-extracted from this version. | Winston (Architect) |
 | 2026-10-02 | 0.1.6 | Claude sign-in: Cloud Run uses Anthropic Workload Identity Federation instead of an API key (§6, §11.5 new "Claude authentication", §15). `ANTHROPIC_API_KEY` leaves the Secret Manager allow-lists. | Winston (Architect) |
 | 2026-10-03 | 0.1.7 | QA L1: migration `20261003000000_digest_read_scope.sql` limits `ticker_digests` reads to the caller's own holdings and watchlist (§9 RLS matrix; CONTRACTS §digest-access). §11.2: manual reruns after a deadline need `--ignore-deadlines`. | Winston (Architect) |
+| 2026-10-04 | 0.1.8 | Web search domains: `SEARCH_DOMAINS` (web_search `allowed_domains`) split from `SOURCE_DOMAINS` (citation allow-list) after production 400s for crawler-blocked sites; one narrowed retry (§5.2). | Winston (Architect) |
 
 ---
 
@@ -233,7 +234,7 @@ The CLI entry point is `python -m research.run --stage {collect,analyze,macro,co
 | Stage | Module | Model use | Output |
 |---|---|---|---|
 | Collect | `collect/collector.py`, `edgar.py` (≤ 10 req/s global limiter, `SEC_USER_AGENT`), `market_data.py` (`MarketDataProvider` protocol), `finnhub.py` | none | `raw_ticker_data` |
-| Analyze | `agents/ticker_analyst.py` | Research call with `web_search_20260209` (`allowed_domains` = `REPUTABLE_DOMAINS`, `max_uses` 5), then a structuring call with JSON schema output. Quiet tickers and funds skip the LLM. | `ticker_digests` |
+| Analyze | `agents/ticker_analyst.py` | Research call with `web_search_20260209` (`allowed_domains` = `SEARCH_DOMAINS`, `max_uses` 5; sector and macro search the same list). `SEARCH_DOMAINS` is `SOURCE_DOMAINS` minus `CRAWLER_BLOCKED_DOMAINS` (sites that block Anthropic's crawler; web search rejects a request that lists one). If the API still names a blocked site, the call is retried once without it and a WARNING names it; it never retries with an unrestricted search. `SOURCE_DOMAINS`, which keeps those sites, is the citation allow-list (`clean_sources`, reviewer), then a structuring call with JSON schema output. Quiet tickers and funds skip the LLM. | `ticker_digests` |
 | Macro | `agents/macro.py` | One research + structure call. Index proxies SPY/QQQ/DIA/IWM. | `market_digests` |
 | Compose | `agents/composer.py` | Message Batches (sync with `--no-batch` or the deadline fallback). Mode-aware context. | `briefs` (draft) |
 | Review | `agents/reviewer.py`, `policy.py` | Regex pre-check, then an LLM verdict. One rewrite, then flag. Render check (disclaimer, footer, unsubscribe). | `briefs` ready or flagged |

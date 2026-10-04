@@ -23,7 +23,7 @@ from research.agents.claude_client import (
 )
 from research.agents.composer import ComposeContext, composer_system, context_for, finalize_brief
 from research.agents.digest_utils import domain_allowed, dumps
-from research.config import REPUTABLE_DOMAINS, PersonalizationMode, Settings
+from research.config import SOURCE_DOMAINS, PersonalizationMode, Settings
 from research.db import Storage
 from research.deliver.render import render_brief, unsubscribe_token
 from research.models import (
@@ -219,7 +219,7 @@ def _four_section_checks(brief: Brief, ctx: ComposeContext) -> list[Violation]:
                 if not item.source_urls:
                     add("missing_source", f"{where}.source_urls", item.headline, "Item has no source URL")
                 elif not all(
-                    u in ctx.allowed_urls or domain_allowed(u, REPUTABLE_DOMAINS) for u in item.source_urls
+                    u in ctx.allowed_urls or domain_allowed(u, SOURCE_DOMAINS) for u in item.source_urls
                 ):
                     add(
                         "unverified_source",

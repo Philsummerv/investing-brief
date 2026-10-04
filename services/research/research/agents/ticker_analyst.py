@@ -534,7 +534,7 @@ def research_request(
         user=user,
         max_tokens=settings.max_tokens_research,
         effort=settings.effort_research,
-        tools=[web_search_tool(settings.analyst_web_search_max_uses, settings.reputable_domains)],
+        tools=[web_search_tool(settings.analyst_web_search_max_uses, settings.search_domains)],
         symbol=raw.symbol,
     )
 
@@ -649,7 +649,7 @@ async def analyze_symbol(
         raw,
         run_date,
         known_urls=raw_urls(raw) | set(research.source_urls) | (shared.urls() if shared else set()),
-        allowed_domains=settings.reputable_domains,
+        allowed_domains=settings.source_domains,
     )
     return (
         digest,
