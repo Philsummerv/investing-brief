@@ -77,6 +77,15 @@ SOURCE_DOMAINS: tuple[str, ...] = (
     "businesswire.com",
     "prnewswire.com",
     "globenewswire.com",
+    # Added 2026-10-04 (founder) to make up for the crawler-blocked wires above. If one of these starts blocking
+    # Anthropic's crawler, the web_search retry drops it and logs a WARNING; prune it here when that happens.
+    "axios.com",
+    "fortune.com",
+    "morningstar.com",
+    "investing.com",
+    "benzinga.com",
+    "techcrunch.com",
+    "fiercebiotech.com",
 )
 REPUTABLE_DOMAINS = SOURCE_DOMAINS
 # Sites that block Anthropic's crawler. web_search rejects the whole request (400 "domains are not accessible to
