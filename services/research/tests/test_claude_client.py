@@ -215,6 +215,15 @@ def blocked_400(message: str = BLOCKED_MESSAGE) -> anthropic.BadRequestError:
 
 def test_search_domains_exclude_crawler_blocked_sites_but_sources_keep_them() -> None:
     settings = make_settings()
+    candidates = {
+        "axios.com",
+        "fortune.com",
+        "morningstar.com",
+        "investing.com",
+        "benzinga.com",
+        "techcrunch.com",
+    }
+    assert candidates | {"fiercebiotech.com"} <= set(settings.search_domains) & set(settings.source_domains)
     assert not CRAWLER_BLOCKED_DOMAINS & set(settings.search_domains)
     assert set(settings.search_domains) | CRAWLER_BLOCKED_DOMAINS == set(SOURCE_DOMAINS)
     assert settings.search_domains == SEARCH_DOMAINS and "sec.gov" in SEARCH_DOMAINS
@@ -227,11 +236,15 @@ def test_blocked_domains_parsed_from_the_400_message() -> None:
     assert blocked_search_domains("some other invalid request") == set()
 
 
-async def test_blocked_domains_are_dropped_and_the_call_retried_once() -> None:
+async def test_blocked_domains_are_dropped_and_the_call_retried_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     rows = []
     sdk_messages = FakeMessages(
         [
-            blocked_400("The following domains are not accessible to our user agent: ['nasdaq.com']"),
+            blocked_400(
+                "The following domains are not accessible to our user agent: ['nasdaq.com', 'ft.com']"
+            ),
             message("end_turn", [text("ok")]),
         ]
     )
@@ -244,6 +257,8 @@ async def test_blocked_domains_are_dropped_and_the_call_retried_once() -> None:
     assert result.text == "ok"
     sent = [r["tools"][0]["allowed_domains"] for r in sdk_messages.requests]
     assert sent == [["sec.gov", "nasdaq.com"], ["sec.gov"]]
+    warning = next(r for r in caplog.records if r.levelname == "WARNING")
+    assert "dropped crawler-blocked domains: nasdaq.com;" in warning.getMessage()  # only what was in the list
     assert len(rows) == 1  # the rejected request used no tokens; the retry is recorded as usual
 
 

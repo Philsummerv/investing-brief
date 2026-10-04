@@ -278,8 +278,10 @@ class ClaudeClient:
                 narrowed = without_search_domains(req, blocked) if blocked else None
                 if narrowed is None:
                     raise
-                log.warning("llm tag=%s web_search can't reach %s; retrying once without them (update "
-                            "CRAWLER_BLOCKED_DOMAINS)", tag, ", ".join(sorted(blocked)))  # fmt: skip
+                dropped = sorted(blocked & {d for t in req.tools or [] for d in t.get("allowed_domains", [])})
+                log.warning("llm tag=%s web_search dropped crawler-blocked domains: %s; retrying once without "
+                            "them. Prune them from the search list (add to CRAWLER_BLOCKED_DOMAINS in "
+                            "research/config.py)", tag, ", ".join(dropped))  # fmt: skip
                 return await self._complete_growing(narrowed, tag=tag)
         except anthropic.AnthropicError as exc:
             raise LLMError(f"{tag}: {exc.__class__.__name__}: {exc}") from exc
