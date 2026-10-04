@@ -57,7 +57,8 @@ FALLBACK_MODELS = frozenset({"claude-opus-5", "claude-opus-5-5", "claude-fable-5
 
 WEB_SEARCH_TOOL_TYPE = "web_search_20260209"
 
-REPUTABLE_DOMAINS: tuple[str, ...] = (
+# Citation allow-list (digest_utils.clean_sources, reviewer): collected URLs from these sites are valid sources.
+SOURCE_DOMAINS: tuple[str, ...] = (
     "sec.gov",
     "reuters.com",
     "apnews.com",
@@ -76,7 +77,24 @@ REPUTABLE_DOMAINS: tuple[str, ...] = (
     "businesswire.com",
     "prnewswire.com",
     "globenewswire.com",
+    # Added 2026-10-04 (founder) to make up for the crawler-blocked wires above. If one of these starts blocking
+    # Anthropic's crawler, the web_search retry drops it and logs a WARNING; prune it here when that happens.
+    "axios.com",
+    "fortune.com",
+    "morningstar.com",
+    "investing.com",
+    "benzinga.com",
+    "techcrunch.com",
+    "fiercebiotech.com",
 )
+REPUTABLE_DOMAINS = SOURCE_DOMAINS
+# Sites that block Anthropic's crawler. web_search rejects the whole request (400 "domains are not accessible to
+# our user agent") if `allowed_domains` lists one, so they are citations only, never search targets.
+CRAWLER_BLOCKED_DOMAINS: frozenset[str] = frozenset(
+    {"apnews.com", "barrons.com", "ft.com", "marketwatch.com", "reuters.com", "wsj.com"}
+)
+# The web_search tool's `allowed_domains`.
+SEARCH_DOMAINS: tuple[str, ...] = tuple(d for d in SOURCE_DOMAINS if d not in CRAWLER_BLOCKED_DOMAINS)
 
 # EDGAR form types worth surfacing to retail investors.
 MATERIAL_FORMS: frozenset[str] = frozenset(
@@ -206,8 +224,16 @@ class Settings(BaseSettings):
     sec_fixtures_dir: Path | None = None  # read EDGAR JSON from this folder instead of sec.gov
 
     @property
+    def search_domains(self) -> tuple[str, ...]:
+        return SEARCH_DOMAINS
+
+    @property
+    def source_domains(self) -> tuple[str, ...]:
+        return SOURCE_DOMAINS
+
+    @property
     def reputable_domains(self) -> tuple[str, ...]:
-        return REPUTABLE_DOMAINS
+        return SOURCE_DOMAINS
 
 
 @lru_cache

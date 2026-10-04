@@ -114,6 +114,8 @@ ENV_FILE=.env.production bash infra/deploy.sh
 
 After the deploy, each service's log should say `claude auth: workload identity`. If Claude sign-in fails later, the morning run doesn't crash: affected tickers get reduced-coverage summaries, and the error shows in the job logs.
 
+If the logs show `web_search dropped crawler-blocked domains: <sites>`, those news sites block Claude's web search. The run retries without them and carries on. Prune them: add them to `CRAWLER_BLOCKED_DOMAINS` in `services/research/research/config.py` to stop the extra retry. Expect this for some of the seven sources added 2026-10-04.
+
 ## 4. Already done
 
 - **Supabase:** tables, security fixes and the starter ticker list.

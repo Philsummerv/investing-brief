@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -147,6 +148,32 @@ def web_search_tool(max_uses: int, allowed_domains: tuple[str, ...] | list[str])
     }
 
 
+_BLOCKED_DOMAINS_RE = re.compile(r"domains are not accessible to our user agent: \[([^\]]*)\]")
+
+
+def blocked_search_domains(message: str) -> set[str]:
+    """Domains named by web_search's 400 "The following domains are not accessible to our user agent: [...]"."""
+    match = _BLOCKED_DOMAINS_RE.search(message)
+    return set(re.findall(r"[\w.-]+\.[a-z]{2,}", match.group(1))) if match else set()
+
+
+def without_search_domains(req: LLMRequest, blocked: set[str]) -> LLMRequest | None:
+    """`req` with `blocked` dropped from every web_search `allowed_domains`, or None when nothing was dropped or
+    no domain would be left (we never search unrestricted)."""
+    tools: list[dict[str, Any]] = []
+    dropped = False
+    for tool in req.tools or []:
+        allowed = tool.get("allowed_domains")
+        if tool.get("type") == WEB_SEARCH_TOOL_TYPE and allowed:
+            kept = [d for d in allowed if d not in blocked]
+            if not kept:
+                return None
+            dropped = dropped or len(kept) < len(allowed)
+            tool = {**tool, "allowed_domains": kept}
+        tools.append(tool)
+    return replace(req, tools=tools) if dropped else None
+
+
 def _collect_urls(blocks: list[Any]) -> list[str]:
     urls: list[str] = []
     for block in blocks:
@@ -243,15 +270,32 @@ class ClaudeClient:
     async def _complete_with_retry(self, req: LLMRequest, *, tag: str) -> LLMResult:
         try:
             try:
-                return await self._complete(req, tag=tag)
-            except TruncatedError:
-                if req.max_tokens >= self._settings.max_tokens_ceiling:
+                return await self._complete_growing(req, tag=tag)
+            except anthropic.BadRequestError as exc:
+                # Safety net for SEARCH_DOMAINS: a site that starts blocking Anthropic's crawler fails the whole
+                # request. Retry once without the sites named; a second failure is final.
+                blocked = blocked_search_domains(str(exc))
+                narrowed = without_search_domains(req, blocked) if blocked else None
+                if narrowed is None:
                     raise
-                bigger = min(req.max_tokens * 2, self._settings.max_tokens_ceiling)
-                log.warning("llm tag=%s hit max_tokens=%d; retrying with %d", tag, req.max_tokens, bigger)
-                return await self._complete(_with_max_tokens(req, bigger), tag=tag)
+                dropped = sorted(blocked & {d for t in req.tools or [] for d in t.get("allowed_domains", [])})
+                log.warning("llm tag=%s web_search dropped crawler-blocked domains: %s; retrying once without "
+                            "them. Prune them from the search list (add to CRAWLER_BLOCKED_DOMAINS in "
+                            "research/config.py)", tag, ", ".join(dropped))  # fmt: skip
+                return await self._complete_growing(narrowed, tag=tag)
         except anthropic.AnthropicError as exc:
             raise LLMError(f"{tag}: {exc.__class__.__name__}: {exc}") from exc
+
+    async def _complete_growing(self, req: LLMRequest, *, tag: str) -> LLMResult:
+        """One call, retried once with a bigger max_tokens if it was truncated."""
+        try:
+            return await self._complete(req, tag=tag)
+        except TruncatedError:
+            if req.max_tokens >= self._settings.max_tokens_ceiling:
+                raise
+            bigger = min(req.max_tokens * 2, self._settings.max_tokens_ceiling)
+            log.warning("llm tag=%s hit max_tokens=%d; retrying with %d", tag, req.max_tokens, bigger)
+            return await self._complete(_with_max_tokens(req, bigger), tag=tag)
 
     async def _complete(self, req: LLMRequest, *, tag: str) -> LLMResult:
         params = req.base_params()
@@ -480,7 +524,10 @@ class ClaudeClient:
         elif (
             outcome.type == "errored" and getattr(outcome.error.error, "type", "") == "invalid_request_error"
         ):
-            results[cid] = LLMError(f"invalid request: {outcome.error.error.message}")
+            message = outcome.error.error.message
+            results[cid] = LLMError(f"invalid request: {message}")
+            if blocked_search_domains(message):
+                retry.append(cid)  # the sync call retries without the blocked sites
         else:
             results[cid] = LLMError(f"batch item {outcome.type}")
             retry.append(cid)

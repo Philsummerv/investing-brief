@@ -732,6 +732,18 @@ and the preference columns stay user-writable; opt-out and opt-in changes must c
 `email` and `email_verified` are synced from Supabase Auth by trigger. Only server code using the service
 role (after OTP), or the Python workers, can mark a phone verified.
 
+## Research source domains {#source-domains}
+
+`services/research/research/config.py`:
+
+- `SOURCE_DOMAINS`: reputable news and primary sources (SEC, Fed, BLS, BEA, wire services, financial press). A
+  model-cited URL is kept when it was collected or its host is on this list (`clean_sources`, reviewer).
+- `SEARCH_DOMAINS`: the web_search tool's `allowed_domains`, which is `SOURCE_DOMAINS` minus
+  `CRAWLER_BLOCKED_DOMAINS`. The search list is reputable news and primary sources; a domain that blocks the
+  crawler is removed automatically (one retry without it, with a WARNING `web_search dropped crawler-blocked
+  domains: ...`) and should be pruned from config by adding it to `CRAWLER_BLOCKED_DOMAINS`. Its URLs stay
+  valid citations.
+
 ## Environment variables
 
 See `.env.example` at the repo root.
@@ -764,3 +776,4 @@ Claude sign-in (research and chat; details in docs/architecture.md#claude-authen
 | 2026-10-02 | Founder decisions for brief emails: links go straight to the site unless `LINK_TRACKING_ENABLED=true` and `LINK_SIGNING_SECRET` is set (QA B1); the "Report an issue" link is removed from the email until its page exists (both until Story 4.6). §brief-email. | Dev (James) |
 | 2026-10-02 | §Environment variables: Claude sign-in variables (Workload Identity on Cloud Run, API key locally) | Architect (Winston) |
 | 2026-10-03 | QA L1: new §digest-access (`ticker_digests` readable only for the caller's own holdings and watchlist; `market_digests` stays readable; `sector_digests` service role only; no API writes). QA L3: §brief rewrite refs are checked against the brief under review. QA NIT: macro `SharedItem.importance` is always null after finalize. | Architect (Winston) / Dev (James) |
+| 2026-10-04 | New §source-domains: `SEARCH_DOMAINS` (web search) vs `SOURCE_DOMAINS` (citations), automatic removal of crawler-blocked domains, seven candidate sources | Architect (Winston) |

@@ -105,7 +105,8 @@ async def test_research_then_structure_with_source_hygiene() -> None:
     def handler(req, tag):
         if tag.endswith(":research"):
             assert req.tools and req.tools[0]["type"] == "web_search_20260209"
-            assert "reuters.com" in req.tools[0]["allowed_domains"]
+            allowed = req.tools[0]["allowed_domains"]
+            assert "sec.gov" in allowed and "reuters.com" not in allowed  # Reuters blocks the search crawler
             assert req.output_schema is None
             return LLMResult(
                 text="PRICE: up 2.25% on iPhone reviews. Source: " + REUTERS_URL,
