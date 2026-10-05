@@ -1,0 +1,2 @@
+# Build backend for `pip install --no-build-isolation .`, hash-locked with the runtime deps.
+hatchling>=1.25

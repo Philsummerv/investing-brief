@@ -26,6 +26,13 @@ def test_healthz(storage, settings):
     assert client.get("/health").json() == {"status": "ok"}
 
 
+def test_api_docs_are_hidden(storage, settings):
+    app, _ = make_app(storage, settings, FakeClaude())
+    client = TestClient(app)
+    for path in ("/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"):
+        assert client.get(path).status_code == 404, path
+
+
 def test_chat_requires_service_secret(storage, settings):
     app, _ = make_app(storage, settings, FakeClaude([response(text_block("Hi there."))]))
     client = TestClient(app)
