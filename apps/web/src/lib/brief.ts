@@ -38,6 +38,17 @@ const fundamentalsSchema = z
     eps_ttm: num,
     revenue_ttm: num,
     market_cap: num,
+    // PRD F27 (Story 3.11): each null when the data plan doesn't give it; shown as "not available".
+    high_52w: num,
+    low_52w: num,
+    beta: num,
+    dividend_yield_pct: num,
+    net_margin_pct: num,
+    revenue_growth_pct: num,
+    eps_growth_pct: num,
+    debt_to_equity: num,
+    forward_pe: num,
+    avg_volume_10d: num,
     currency: str,
     as_of: str,
     source: str,
@@ -46,11 +57,25 @@ const fundamentalsSchema = z
   .nullable()
   .catch(null);
 
+// PRD F27: the latest price and its move (copied from the provider's quote by code).
+const quoteSchema = z
+  .object({ price: z.number(), prev_close: num, change_pct: z.number(), change: num, as_of: str })
+  .nullable()
+  .catch(null);
+
+// PRD F27: price-history figures computed in code (null while TECHNICALS_ENABLED is off in research).
+const technicalsSchema = z
+  .object({ sma_50: num, sma_200: num, rsi_14: num, last_volume: num, volume_vs_10d: num, as_of: str, source: str })
+  .nullable()
+  .catch(null);
+
 const holdingSchema = z.object({
   symbol: str,
   materiality: z.number().min(0).max(5).catch(0),
   coverage: z.enum(["full", "quiet", "limited", "unavailable"]).catch("full"),
   fundamentals: fundamentalsSchema,
+  quote: quoteSchema,
+  technicals: technicalsSchema,
   // All four keys (company, sector, macro, commentary); commentary is empty while the section is switched off.
   sections: z.record(z.string(), z.array(sectionItemSchema).catch([])).catch({}),
 });
@@ -151,7 +176,7 @@ export function hasNews(holding: BriefHolding): boolean {
   );
 }
 
-function money(value: number): string {
+export function money(value: number): string {
   const abs = Math.abs(value);
   const [div, suffix] = abs >= 1e12 ? [1e12, "T"] : abs >= 1e9 ? [1e9, "B"] : abs >= 1e6 ? [1e6, "M"] : [1, ""];
   return `$${(value / div).toFixed(2)}${suffix}`;

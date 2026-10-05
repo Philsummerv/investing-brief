@@ -1,12 +1,24 @@
 {
   "metric": {
+    "10DayAverageTradingVolume": 52.34,
+    "3MonthAverageTradingVolume": 55.9,
     "52WeekHigh": 260.1,
+    "52WeekHighDate": "2026-06-11",
+    "52WeekLow": 164.08,
+    "52WeekLowDate": "2025-10-23",
+    "beta": 1.24,
+    "currentDividendYieldTTM": 0.45,
+    "dividendYieldIndicatedAnnual": 0.44,
+    "epsGrowthTTMYoy": 10.31,
     "epsTTM": 6.59,
     "marketCapitalization": 3420000.5,
+    "netProfitMarginTTM": 24.3,
     "peTTM": 35.1,
     "psTTM": 8.75,
+    "revenueGrowthTTMYoy": 2.02,
     "revenuePerShareTTM": 26.4,
-    "revenueGrowthTTMYoy": 2.02
+    "totalDebt/totalEquityAnnual": 1.79,
+    "totalDebt/totalEquityQuarterly": 1.87
   },
   "metricType": "all",
   "symbol": "AAPL"

@@ -974,11 +974,11 @@ Success messages use the accent, not green, because green means "price went up".
 | Component | Look |
 |---|---|
 | **Nav** | Logo mark + "[Name]" wordmark on the left (screen readers hear "Investing Brief home"), then Dashboard, Briefs, Chat, Settings. The current page has a soft background and `aria-current="page"`. Sign out sits on the right. Every link is at least 44px tall |
-| **Stock card** | 18px corners, 6px accent top border, 1px `line-3` outline, soft shadow. A lighter header band holds a two-letter monogram and the ticker. Below it, a darker key-figures band lists P/E, EPS, revenue, market cap (mono values) with the as-of date and source on the right |
+| **Stock card** | 18px corners, 6px accent top border, 1px `line-3` outline, soft shadow. A lighter header band holds a two-letter monogram and the ticker. Below it, a darker key-figures band (PRD F27, 2026-10-04): first the **price** with its move (price-change style) and dollar change, and a small neutral **52-week range bar** (grey track, grey marker, low and high at the ends; no colour); then the main figures P/E, EPS, revenue, market cap; then a **"More figures"** disclosure (closed by default, so the band stays short on phones) with 52-week range, forward P/E, beta, dividend yield, net margin, revenue and EPS growth, debt to equity, 10-day average volume, and, when the data plan has daily prices, volume vs 10-day average, 50- and 200-day averages and RSI (14 days). Missing values say "not available". Every figure is a native disclosure: tapping, clicking or pressing Enter on its dotted-underlined label shows a one-line plain-English explanation (text in `apps/web/src/lib/glossary.ts`; never hover-only). Mono values, grey labels, as-of date and source underneath |
 | **Section block** | A 2px rule in the category colour, then a small colour square and the uppercase category name. Always the fixed order Company, Sector & industry, Macro & policy, Market commentary |
 | **Item** | Headline, summary, "Link to the company:" line (macro only), then a row with the importance pill and source links (publisher name + ↗) |
 | **Importance pill** | Grey pill, mono text: "Importance 3/5", or "Unable to determine accurate importance rating". Same style at every level |
-| **Price change** | Mono, green or red, always with ▲/▼ and a +/− sign (for example "▲ +1.20%"), plus screen-reader text "up 1.20 percent". A move that rounds to zero shows "0.00%" in grey with no arrow. Built but not shown yet: the brief data has no quotes today |
+| **Price change** | Mono, green or red, always with ▲/▼ and a +/− sign (for example "▲ +1.20%"), plus screen-reader text "up 1.20 percent". A move that rounds to zero shows "0.00%" in grey with no arrow. Shown on the stock card next to the latest price (PRD F27). The dollar change next to it stays grey |
 | **Market tile** | Small card: name, value (mono), change (price-change style). In the spec for when market data arrives; not built yet |
 | **Quiet holdings** | Small tiles in a grid: ticker + "Nothing new" |
 | **Buttons and fields** | 44px tall, 10px corners. Primary button is accent with dark text; secondary is outlined |
@@ -996,6 +996,7 @@ All existing copy stays word for word: "Nothing new", "This part of the brief is
 - **Do** use green/red only for price moves, always with an arrow and a sign. **Don't** use green or red for anything else (success uses the accent).
 - **Do** use one accent. **Don't** add more brand colours.
 - **Don't** add confetti, streaks, "trending" or "top movers" lists, flashing numbers, or anything that feels like a trading app. This is education, not advice.
+- **Do** show price-history figures (moving averages, RSI) as plain numbers with neutral labels ("50-day average $221.40", "RSI (14 days) 63"). **Don't** colour them, add zones or thresholds, or use signal words ("overbought", "oversold", "golden cross", "bullish", "bearish", "buy zone") anywhere (PRD F27, NFR1).
 - **Don't** invent a brand. The header shows the placeholder "[Name]"; page titles, legal pages and consent text keep "Investing Brief" until the brand is decided.
 
 ### 14.6 Layout and accessibility

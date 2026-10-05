@@ -82,7 +82,7 @@ SMS as "coming soon" and doesn't let users pick it, and the deliverer skips SMS.
 ```jsonc
 {
   "symbol": "AAPL", "name": "Apple Inc.", "type": "stock",
-  "quote": { "price": 0, "prev_close": 0, "change_pct": 0, "as_of": "ISO8601" } | null,
+  "quote": { "price": 0, "prev_close": 0, "change_pct": 0, "change": 0 | null, "as_of": "ISO8601" } | null,   // change: dollars (PRD F27)
   "news": [ { "headline": "", "summary": "", "source": "", "url": "", "published_at": "ISO8601" } ],
   "filings": [ { "form": "8-K", "filed_at": "YYYY-MM-DD", "description": "", "url": "" } ],
   "earnings": { "date": "YYYY-MM-DD", "eps_estimate": 0, "time": "bmo|amc|unknown" } | null,
@@ -91,7 +91,26 @@ SMS as "coming soon" and doesn't let users pick it, and the deliverer skips SMS.
   "industry": { "sic_code": "3674", "sic_description": "Semiconductors & Related Devices" } | null,   // SEC EDGAR submissions; null for most ETFs/funds
   "fundamentals": {                                      // key figures from the MarketDataProvider; every number nullable
     "pe_ratio": 0, "eps_ttm": 0, "revenue_ttm": 0, "market_cap": 0, "currency": "USD",
+    // PRD F27 (2026-10-04). Finnhub /stock/metric field in brackets; null when the plan doesn't give it (never invented).
+    "high_52w": 0, "low_52w": 0,             // [52WeekHigh], [52WeekLow]
+    "beta": 0,                               // [beta]
+    "dividend_yield_pct": 0,                 // [dividendYieldIndicatedAnnual], else [currentDividendYieldTTM]; percent
+    "net_margin_pct": 0,                     // [netProfitMarginTTM]; percent
+    "revenue_growth_pct": 0,                 // [revenueGrowthTTMYoy]; percent
+    "eps_growth_pct": 0,                     // [epsGrowthTTMYoy]; percent
+    "debt_to_equity": 0,                     // [totalDebt/totalEquityQuarterly], else [...Annual]; a ratio
+    "forward_pe": 0,                         // [forwardPE] when present; usually null on the free plan
+    "avg_volume_10d": 0,                     // [10DayAverageTradingVolume] x 1,000,000; shares per day
     "as_of": "YYYY-MM-DD", "source": "finnhub", "url": ""
+  } | null,
+  // PRD F27, Story 3.11: computed in code from daily candles (research/technicals.py), only while TECHNICALS_ENABLED
+  // is true. Finnhub's daily candles are not on the free plan, so this is null by default. Error prefix `technicals:`
+  // (never blocks the quiet shortcut). Never shown to the model.
+  "technicals": {
+    "sma_50": 0, "sma_200": 0,               // simple moving averages of the closes
+    "rsi_14": 0,                             // Wilder RSI, 14 days, 0-100
+    "last_volume": 0, "volume_vs_10d": 0,    // latest volume / average of the 10 sessions before it
+    "as_of": "YYYY-MM-DD", "source": "finnhub"
   } | null,
   "commentary": [                                        // provider-supplied third-party commentary, e.g. analyst rating changes;
                                                          // collected only while COMMENTARY_SECTION_ENABLED is true (else [])
@@ -132,7 +151,9 @@ measures are not collected (options are out of the MVP, PRD E7 item 15).
                                      // Empty while COMMENTARY_SECTION_ENABLED is false (#four-sections).
   },
   "industry": { "sic_code": "3674", "sic_description": "" } | null,   // copied by code from raw data
-  "fundamentals": { ... } | null                                       // copied by code from raw data (#raw-ticker-data); never model-written
+  "fundamentals": { ... } | null,                                      // copied by code from raw data (#raw-ticker-data); never model-written
+  "quote": { ... } | null,                                             // PRD F27: copied by code from raw data
+  "technicals": { ... } | null                                         // PRD F27: copied by code from raw data
 }
 
 // SectionItem
@@ -219,7 +240,9 @@ reason.
       "symbol": "AAPL",
       "materiality": 0-5,                    // highest importance among the items shown (commentary counts only while enabled)
       "coverage": "full|quiet|limited|unavailable",   // quiet = FR14 template; limited/unavailable per #degraded-digests
-      "fundamentals": { ... } | null,        // copied from the digest; rendered as the "Key figures" line in Company
+      "fundamentals": { ... } | null,        // copied from the digest; rendered in the stock card's figures band
+      "quote": { ... } | null,               // PRD F27: latest price and move, copied from the digest
+      "technicals": { ... } | null,          // PRD F27: price-history figures, copied from the digest
       "sections": {
         // Same four keys and order as the digest. Items sorted by importance desc (null last), then published_at desc.
         // Always all four keys. `commentary` is [] while COMMENTARY_SECTION_ENABLED is false; the page then shows
@@ -278,8 +301,11 @@ PRD F9, FR42–FR44 (2026-09-30).
 - **Shared items:** macro and policy items (macro stage) and sector items (collected once per SIC industry per
   day) are shared inputs. They appear in a ticker's digest only when the analyst attaches them with a stated
   link, rated for that ticker.
-- **Key figures** (`fundamentals`) are copied by code from raw data; the model never writes numbers into
-  them. They have no importance rating.
+- **Key figures** (`fundamentals`, and since PRD F27 `quote` and `technicals`) are copied by code from raw data;
+  the model never writes numbers into them, and never sees `technicals`. They have no importance rating. The web
+  stock card shows them with a one-line plain-English explanation each (`apps/web/src/lib/glossary.ts`). They are
+  plain facts: brief text never adds trading-signal words ("overbought", "oversold", "golden cross", "bullish",
+  "bearish", "buy zone", "support level", …); the reviewer's deterministic check fails them (rule `signal_language`).
 - **Holding materiality:** `materiality` = the highest `importance` in the sections the reader can see; 0
   when there are none.
 
@@ -553,6 +579,7 @@ Budget rule (D4, D5): before each analyst call, `spent = sum(cost_usd) where usa
 | `LLM_DAILY_BUDGET_USD` | research (chat reads it for the admin view) | `10` | See [LLM usage](#llm-usage) |
 | `PIPELINE_ENABLED` | research | `true` | Kill switch. When false, every stage (including deliver) logs, writes a `skipped` run row, and exits 0. |
 | `COMMENTARY_SECTION_ENABLED` | research, chat, web (server only) | `false` | PRD FR44. While false, Market commentary is neither collected nor researched, and every reader (admins included) sees "This part of the brief is coming soon." (founder decision 2026-10-01). Set true only after the signed counsel item (PRD Story 6.4 AC5) and a change-log entry here. See [Four sections](#four-sections). |
+| `TECHNICALS_ENABLED` | research | `false` | PRD F27, Story 3.11. When true, collect fetches ~300 days of daily candles per stock and computes `technicals`. Finnhub's free plan has no daily candles (it answers 403), so keep it false until the data plan includes them. |
 
 **Invites are single-use link tokens** (the UX review amended PRD D2: binding to an exact email breaks
 aliases, Hide My Email, and work vs. personal addresses).
@@ -789,3 +816,4 @@ Don't point the web-search agents at Haiku 4.5: it lacks the `web_search_2026020
 | 2026-10-03 | QA L1: new §digest-access (`ticker_digests` readable only for the caller's own holdings and watchlist; `market_digests` stays readable; `sector_digests` service role only; no API writes). QA L3: §brief rewrite refs are checked against the brief under review. QA NIT: macro `SharedItem.importance` is always null after finalize. | Architect (Winston) / Dev (James) |
 | 2026-10-04 | New §source-domains: `SEARCH_DOMAINS` (web search) vs `SOURCE_DOMAINS` (citations), automatic removal of crawler-blocked domains, seven candidate sources | Architect (Winston) |
 | 2026-10-04 | §Environment variables: model defaults table (`MODEL_COMPOSER` = `claude-haiku-4-5` for brief writing; research and reviewer stay `claude-sonnet-5`) | Architect (Winston) |
+| 2026-10-04 | PRD F27 (Story 3.11): `fundamentals` gains 52-week high/low, beta, dividend yield, net margin, revenue and EPS growth, debt to equity, forward P/E, 10-day average volume (Finnhub field names noted); `quote.change`; new `technicals` (SMA 50/200, RSI 14, volume vs 10-day average) behind `TECHNICALS_ENABLED`; digest and brief holdings carry `quote` and `technicals`; signal words banned in brief text. | Dev (James) |

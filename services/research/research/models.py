@@ -163,6 +163,7 @@ class Quote(_Lenient):
     prev_close: float
     change_pct: float
     as_of: str
+    change: float | None = None  # dollar change from the previous close (Finnhub `d`); PRD F27
 
 
 class NewsItem(_Lenient):
@@ -205,10 +206,42 @@ class Fundamentals(_Lenient):
     eps_ttm: float | None = None
     revenue_ttm: float | None = None
     market_cap: float | None = None
+    # PRD F27 (2026-10-04). Every one nullable: a field the provider plan doesn't give is null, never invented.
+    high_52w: float | None = None
+    low_52w: float | None = None
+    beta: float | None = None
+    dividend_yield_pct: float | None = None  # indicated annual yield, percent; null for non-payers
+    net_margin_pct: float | None = None  # TTM, percent
+    revenue_growth_pct: float | None = None  # TTM vs the year before, percent
+    eps_growth_pct: float | None = None  # TTM vs the year before, percent
+    debt_to_equity: float | None = None  # total debt / total equity, a ratio
+    forward_pe: float | None = None
+    avg_volume_10d: float | None = None  # shares per day, last 10 sessions
     currency: str = "USD"
     as_of: str = ""
     source: str = ""
     url: str = ""
+
+
+class Candle(_Lenient):
+    """One daily bar from the provider (only fetched while TECHNICALS_ENABLED is true)."""
+
+    date: str  # YYYY-MM-DD
+    close: float
+    volume: float | None = None
+
+
+class Technicals(_Lenient):
+    """PRD F27, Story 3.11: figures computed in code from daily price history (research/technicals.py). Plain facts,
+    no interpretation; null when there isn't enough history or the plan has no daily candles."""
+
+    sma_50: float | None = None
+    sma_200: float | None = None
+    rsi_14: float | None = None
+    last_volume: float | None = None
+    volume_vs_10d: float | None = None  # latest volume / average of the 10 sessions before it
+    as_of: str = ""
+    source: str = ""
 
 
 class CommentaryItem(_Lenient):
@@ -235,6 +268,7 @@ class RawTickerData(_Lenient):
     industry: Industry | None = None
     fundamentals: Fundamentals | None = None
     commentary: list[CommentaryItem] = Field(default_factory=list)
+    technicals: Technicals | None = None  # PRD F27; only while TECHNICALS_ENABLED is true
     errors: list[str] = Field(default_factory=list)
 
 
@@ -327,6 +361,9 @@ class TickerDigest(BaseModel):
     sections: Sections = Field(default_factory=Sections)
     industry: Industry | None = None
     fundamentals: Fundamentals | None = None
+    # PRD F27: copied by code from raw data, never model-written.
+    quote: Quote | None = None
+    technicals: Technicals | None = None
 
     @field_validator("materiality", mode="before")
     @classmethod
@@ -439,6 +476,9 @@ class BriefHolding(BaseModel):
     materiality: int = Field(description="Highest importance among the items this reader can see; 0 if none")
     coverage: Coverage
     fundamentals: Fundamentals | None = None
+    # PRD F27: the last price and its move, and price-history figures, for the stock card's figures band.
+    quote: Quote | None = None
+    technicals: Technicals | None = None
     # Always the four keys in the fixed order company, sector, macro, commentary. While COMMENTARY_SECTION_ENABLED is
     # false, `commentary` is an empty list and the page shows "This part of the brief is coming soon." (founder,
     # 2026-10-01; docs/CONTRACTS.md#four-sections).
@@ -514,6 +554,8 @@ PolicyRule = Literal[
     "commentary_endorsement",
     "missing_attribution",
     "missing_link",
+    # PRD F27: trading-signal words around the price-history figures (NFR1).
+    "signal_language",
     "other",
 ]
 

@@ -335,9 +335,15 @@ def brief_holding(
     keys = [k for k in SECTION_KEYS if k != "commentary" or commentary_visible]
     empty: dict[str, list[BriefSectionItem]] = {k: [] for k in SECTION_KEYS}
     if stored is None or is_unavailable(stored.model):
-        fundamentals = stored.digest.fundamentals if stored else None
+        d0 = stored.digest if stored else None
         return BriefHolding(
-            symbol=symbol, materiality=0, coverage="unavailable", fundamentals=fundamentals, sections=empty
+            symbol=symbol,
+            materiality=0,
+            coverage="unavailable",
+            fundamentals=d0.fundamentals if d0 else None,
+            quote=d0.quote if d0 else None,
+            technicals=d0.technicals if d0 else None,
+            sections=empty,
         )
     d = stored.digest
     urls = {s.id: s.url for s in d.sources}
@@ -383,6 +389,8 @@ def brief_holding(
         materiality=materiality,
         coverage=coverage,
         fundamentals=d.fundamentals,
+        quote=d.quote,
+        technicals=d.technicals,
         sections=sections,
     )
 

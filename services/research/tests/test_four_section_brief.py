@@ -346,3 +346,19 @@ def test_rewrite_refs_are_skipped_when_the_digest_changed_after_compose() -> Non
     assert "Buyback grows" not in aapl.model_dump_json()  # never re-labels the merger item
     assert aapl.sections["macro"][0].headline == "Fed steady"
     assert aapl.sections["macro"][0].link_to_company == "Apple has bonds outstanding."
+
+
+def test_quote_and_technicals_are_copied_into_the_holding_by_code() -> None:
+    """PRD F27: the stock card's price move and price-history figures come straight from data."""
+    from research.models import Quote, Technicals
+
+    storage, prof = storage_for()
+    d = four_section_digest()
+    quote = Quote(
+        price=231.5, prev_close=226.4, change_pct=2.25, change=5.1, as_of="2026-09-16T20:00:00+00:00"
+    )
+    tech = Technicals(sma_50=221.4, sma_200=205.9, rsi_14=63.2, as_of="2026-09-15", source="finnhub")
+    d = d.model_copy(update={"quote": quote, "technicals": tech})
+    storage.upsert_ticker_digest(RUN_DATE, d, model="claude-opus-5", input_tokens=1, output_tokens=1)
+    aapl = finalize_brief(output(), context_for(storage, prof, RUN_DATE, make_settings())).holdings[0]
+    assert aapl.quote == quote and aapl.technicals == tech

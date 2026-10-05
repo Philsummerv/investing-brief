@@ -60,6 +60,7 @@ from research.policy import (
     COVERAGE_UNAVAILABLE_HEADLINE,
     IMPORTANCE_RUBRIC,
     LIMITED_COVERAGE_PREFIX,
+    SIGNAL_WORDS,
     WHY_UNAVAILABLE_FILING,
     WHY_UNAVAILABLE_NEWS,
 )
@@ -272,6 +273,8 @@ def _data_fields(raw: RawTickerData | None) -> dict[str, Any]:
     return {
         "industry": raw.industry if raw else None,
         "fundamentals": raw.fundamentals if raw else None,
+        "quote": raw.quote if raw else None,
+        "technicals": raw.technicals if raw else None,
     }
 
 
@@ -342,6 +345,12 @@ def degraded_digest(
         if len(developments) >= 5:
             break
         if not item.url:
+            continue
+        if SIGNAL_WORDS.search(f"{item.headline} {item.summary}"):
+            # Vendor text is copied verbatim here (no model), so drop items with trading-signal words (PRD F27).
+            log.info(
+                "%s: dropping a limited-coverage news item with signal wording: %r", symbol, item.headline
+            )
             continue
         sources.append(Source(id=len(sources), title=item.headline, url=item.url, publisher=item.source))
         developments.append(
@@ -499,8 +508,9 @@ def finalize_digest(
 
 
 def _raw_for_prompt(raw: RawTickerData) -> dict[str, Any]:
-    """Raw data as the model sees it. Key figures are shown for context only; code copies them into the digest."""
-    return raw.model_dump(mode="json")
+    """Raw data as the model sees it. Key figures are shown for context only; code copies them into the digest. The
+    price-history figures (PRD F27) are left out: they are display facts for the card, not news to interpret."""
+    return raw.model_dump(mode="json", exclude={"technicals"})
 
 
 COMMENTARY_OFF_NOTE = (

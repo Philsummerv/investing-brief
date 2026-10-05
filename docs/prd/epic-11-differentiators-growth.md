@@ -1,7 +1,7 @@
 # Epic 11: Differentiators & growth (post-MVP)
 
-> Sharded by the PO ("Sarah") on 2026-10-03 from `docs/prd.md` v0.7; re-sharded on 2026-10-04 from v0.7.2. **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
-> Precedence: product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F26) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > architecture > plan.
+> Sharded by the PO ("Sarah") on 2026-10-03 from `docs/prd.md` v0.7; re-sharded on 2026-10-04 from v0.7.3. **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
+> Precedence: product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F27) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > architecture > plan.
 
 ## Sharding notes (PO)
 - **Post-MVP.** Added by the founder's decisions of 2026-10-03 (F23, F24). Don't create story files until the current milestone is done: the first real founder brief and beta readiness through Story 6.7.
@@ -36,6 +36,7 @@ As a newer investor, I want to tap a finance term in my brief and see a plain ex
 3. **On the web brief page,** code (not the model) marks the first use of each glossary term in each holding's sections with a subtle underline. Tap (mobile) or hover or keyboard focus (desktop) opens a small popover with the explanation for the user's questionnaire **experience level** (FR6), a "simpler / more detail" toggle, the source link, and an "Ask in chat" link that opens `/chat` with the term filled in.
 4. **No AI at read time:** explanations are pre-written, so a view costs nothing. Settings has a "Show term explanations" switch (default on).
 5. **Accessible:** keyboard reachable, closes with Esc, labeled for screen readers, works at 375px, no layout shift, and a marked term never hides an existing link (NFR23, NFR24). The email teaser is unchanged.
+6. *(v0.7.3, F27)* **First slice shipped with Story 3.11:** the stock card's figures (P/E, EPS, beta, RSI, and the rest) already open a one-line plain explanation from a static map in the web app (`apps/web/src/lib/glossary.ts`). When 11.2 is built, move those entries into the curated glossary with experience levels and sources.
 
 **Story 11.3: What changed in filings** — *a pointer, not a separate story.* This differentiator is **Story 8.2** in E8, promoted by F24 (with AC4–AC5 added in v0.7). It is built third in the D22 order. The number 11.3 is kept so the four F24 features stay easy to find.
 
@@ -61,3 +62,5 @@ As a visitor, I want to see a real sample brief for well-known stocks so that I 
 2. A public page shows that morning's research for a fixed basket of 5–10 widely held tickers chosen by the founder, the same for every visitor, built from the shared ticker digests (four sections, importance labels, sources, disclaimers). Tickers that no user holds add research cost, which is recorded (FR17) and counted in the budget.
 3. It is published once each trading morning after review and is never updated during the day (regular circulation, not timed to market activity). If the license requires a display delay, the page waits for it.
 4. A "Request an invite" form collects an email with clear consent wording; nothing is sent to those addresses except the invite itself until the person signs up. No holdings, accounts, or personal data are shown. Copy follows NFR1 and F14.
+
+---

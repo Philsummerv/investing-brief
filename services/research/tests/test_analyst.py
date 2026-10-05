@@ -620,3 +620,23 @@ async def test_symbol_without_raw_row_gets_coverage_unavailable_and_is_retried()
     llm.handler = lambda req, tag: LLMError("still down")
     await analyze(storage, llm, make_settings(), RUN_DATE, ["AAPL"])
     assert storage.get_ticker_digests(RUN_DATE)["AAPL"].model == LIMITED_ERROR
+
+
+async def test_digest_copies_the_quote_and_keeps_technicals_out_of_the_prompt() -> None:
+    """PRD F27: quote and technicals are copied into the digest by code; the model never sees the technicals."""
+    from research.models import Technicals
+
+    tech = Technicals(sma_50=1.0, sma_200=2.0, rsi_14=63.2, as_of="2026-09-15", source="test")
+    storage = InMemoryStorage()
+    storage.upsert_raw_ticker_data(RUN_DATE, _newsy().model_copy(update={"technicals": tech}))
+    llm = FakeLLM(_handler([analyst_output("AAPL")]))
+
+    d = (await analyze(storage, llm, make_settings(), RUN_DATE, ["AAPL"]))["AAPL"]
+
+    assert d.quote is not None and d.quote.change_pct == 2.25 and d.technicals == tech
+    assert all("rsi_14" not in req.user and "sma_50" not in req.user for _tag, req in llm.calls)
+
+    quiet = InMemoryStorage()
+    quiet.upsert_raw_ticker_data(RUN_DATE, _quiet().model_copy(update={"technicals": tech}))
+    q = (await analyze(quiet, FakeLLM(lambda r, t: None), make_settings(), RUN_DATE, ["MSFT"]))["MSFT"]
+    assert q.quote is not None and q.technicals == tech
