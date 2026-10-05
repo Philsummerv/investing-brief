@@ -186,14 +186,29 @@ export function ForgotPasswordForm() {
   );
 }
 
-/** "Set a new password": from the reset link, or from Settings → Change password (needs a signed-in session). */
-export function SetPasswordForm() {
+/**
+ * "Set a new password": from the reset link (no current password), or from Settings → Change password, which asks
+ * for the current password first (QA L1). The server decides which; this flag only shows or hides the field.
+ */
+export function SetPasswordForm({ needsCurrent }: { needsCurrent: boolean }) {
   const [state, action, pending] = useActionState<AuthState, FormData>(updatePassword, undefined);
   const errors = state?.fieldErrors ?? {};
 
   return (
     <form action={action} className="space-y-4">
       {state?.error ? <Alert tone="error">{state.error}</Alert> : null}
+      {needsCurrent ? (
+        <Field label="Current password" htmlFor="current" error={errors.current}>
+          <Input
+            id="current"
+            name="current"
+            type="password"
+            autoComplete="current-password"
+            required
+            aria-invalid={Boolean(errors.current)}
+          />
+        </Field>
+      ) : null}
       <Field label="New password" htmlFor="password" hint="At least 8 characters." error={errors.password}>
         <Input
           id="password"

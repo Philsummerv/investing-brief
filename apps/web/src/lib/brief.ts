@@ -216,9 +216,12 @@ const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 export function publishedLabel(value: string | null): { text: string; dateTime: string } | null {
   if (!value) return null;
   const trimmed = value.trim();
-  const date = DATE_ONLY.test(trimmed) ? new Date(`${trimmed}T12:00:00Z`) : new Date(trimmed);
+  const dateOnly = DATE_ONLY.test(trimmed);
+  // Timestamps without an offset are UTC (QA nit); date-only values are calendar dates, not instants.
+  const hasOffset = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
+  const date = dateOnly ? new Date(`${trimmed}T12:00:00Z`) : new Date(hasOffset ? trimmed : `${trimmed}Z`);
   if (Number.isNaN(date.getTime())) return null;
-  const timeZone = DATE_ONLY.test(trimmed) ? "UTC" : "America/New_York";
+  const timeZone = dateOnly ? "UTC" : "America/New_York";
   const text = new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric" }).format(date);
-  return { text, dateTime: trimmed };
+  return { text, dateTime: dateOnly ? trimmed : date.toISOString() };
 }

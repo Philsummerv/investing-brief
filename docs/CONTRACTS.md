@@ -165,7 +165,7 @@ measures are not collected (options are out of the MVP, PRD E7 item 15).
   "category": "earnings|filing|news|analyst|dividend|macro|policy|sector|other",
   "link_to_company": "",        // required (non-empty) in `macro`; recommended in `sector`; "" elsewhere
   "attribution": "",            // required (non-empty) in `commentary`: the named source, e.g. "Yahoo Finance"; "" elsewhere
-  "published_at": "ISO8601" | null,
+  "published_at": "ISO8601" | null,   // set by code from collected data by source URL, never the model (Story 4.12)
   "source_ids": [0]             // >= 1; ids in this digest's `sources` (same convention as developments)
 }
 ```
@@ -188,7 +188,7 @@ measures are not collected (options are out of the MVP, PRD E7 item 15).
 {
   "headline": "", "summary": "",          // neutral, factual, summarized
   "category": "macro|policy|sector",
-  "published_at": "ISO8601" | null,
+  "published_at": null,                    // always null: never model-written, nothing collected dates these (Story 4.12)
   "source_ids": [0],                       // >= 1; ids in the same digest's `sources`
   "importance": 1-5 | null                 // sector items: significance to the industry (FR43 rubric); null on macro items
                                            // (code clears it, so it can't anchor the per-company rating)
@@ -265,8 +265,10 @@ reason.
 // position still has the same category, importance, and source_urls as in the brief under review; otherwise it is
 // skipped and the item keeps its digest wording (QA L3). The re-review then checks the whole brief.
 { "headline": "", "summary": "", "importance": 1-5 | null, "category": "", "link_to_company": "", "attribution": "", "source_urls": [""],
-  "published_at": "ISO8601" | null }   // Story 4.12: copied from the digest's SectionItem by code, never model-written;
-                                      // null (or absent in older briefs) shows no date
+  "published_at": "ISO8601" | null }   // Story 4.12: copied from the digest's SectionItem by code. Never model-written:
+                                      // the digest's date is the collected date (news/commentary time or filing date)
+                                      // of the first of the item's sources the collectors saw; null otherwise, and
+                                      // always null on shared sector/macro items. Null (or absent) shows no date
 ```
 
 ## Four-section research and importance ratings {#four-sections}
@@ -821,3 +823,4 @@ Don't point the web-search agents at Haiku 4.5: it lacks the `web_search_2026020
 | 2026-10-04 | §Environment variables: model defaults table (`MODEL_COMPOSER` = `claude-haiku-4-5` for brief writing; research and reviewer stay `claude-sonnet-5`) | Architect (Winston) |
 | 2026-10-04 | PRD F27 (Story 3.11): `fundamentals` gains 52-week high/low, beta, dividend yield, net margin, revenue and EPS growth, debt to equity, forward P/E, 10-day average volume (Finnhub field names noted); `quote.change`; new `technicals` (SMA 50/200, RSI 14, volume vs 10-day average) behind `TECHNICALS_ENABLED`; digest and brief holdings carry `quote` and `technicals`; signal words banned in brief text. | Dev (James) |
 | 2026-10-05 | Story 4.12: brief `BriefSectionItem` and the deprecated `items[]` gain `published_at` (copied from the digest by code, nullable); the web shows it as a short grey date ("Oct 2", US Eastern) next to the sources on the brief page and the dashboard. | Dev (James) |
+| 2026-10-05 | QA for Story 4.12: item dates are never model-written. `finalize_digest` sets each `SectionItem.published_at` to the collected date of the first of its sources that matches raw news, commentary or filings (by URL), else null; shared sector and macro items always have null. | Dev (James) |

@@ -463,6 +463,18 @@ def derive_developments(sections: Sections) -> list[Development]:
     ]
 
 
+def raw_dates(raw: RawTickerData) -> dict[str, str]:
+    """Publication dates the collectors recorded, by URL (news and commentary times, filing dates)."""
+    dates: dict[str, str] = {}
+    for item in [*raw.news, *raw.commentary]:
+        if item.url and item.published_at:
+            dates.setdefault(item.url, item.published_at)
+    for filing in raw.filings:
+        if filing.url and filing.filed_at:
+            dates.setdefault(filing.url, filing.filed_at)
+    return dates
+
+
 def finalize_digest(
     output: AnalystOutput,
     raw: RawTickerData,
@@ -473,6 +485,10 @@ def finalize_digest(
 ) -> TickerDigest:
     """Everything code owns: source hygiene, item order, materiality, developments, upcoming, key figures."""
     sources, remap = clean_sources(output.sources, known_urls=known_urls, allowed_domains=allowed_domains)
+    # Story 4.12 / QA L4: dates are never model-written. Each item takes the collected date of the first of its sources
+    # that the collectors saw (news, commentary, filings), or null.
+    url_by_id = {s.id: s.url for s in sources}
+    dates = raw_dates(raw)
     cleaned: dict[str, list[SectionItem]] = {}
     for key in SECTION_KEYS:
         kept = []
@@ -481,7 +497,10 @@ def finalize_digest(
             if not ids:
                 log.info("%s: dropping uncited %s item %r", raw.symbol, key, item.headline)
                 continue
-            update: dict[str, Any] = {"source_ids": ids}
+            update: dict[str, Any] = {
+                "source_ids": ids,
+                "published_at": next((dates[url_by_id[i]] for i in ids if url_by_id.get(i) in dates), None),
+            }
             if key not in ("macro", "sector"):
                 update["link_to_company"] = ""
             if key != "commentary":

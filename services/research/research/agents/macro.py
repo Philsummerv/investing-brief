@@ -129,6 +129,7 @@ def finalize_market_digest(digest: MarketDigest, known_urls: set[str], settings:
                 "source_ids": ids,
                 "category": "policy" if item.category == "policy" else "macro",
                 "importance": None,
+                "published_at": None,  # never model-written (QA L4); no collected data dates these
             }
         )
         for item in digest.macro_items

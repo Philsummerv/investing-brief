@@ -1,5 +1,6 @@
 "use server";
 
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import {
@@ -18,11 +19,12 @@ import {
   type InviteProblem,
 } from "@/lib/invites";
 import { PASSWORD_UPDATED_PATH, RESET_PASSWORD_PATH, RESET_SENT, resetRedirectUrl } from "@/lib/auth-copy";
+import { RECOVERY_COOKIE, isRecoverySession } from "@/lib/recovery";
 import { requestMeta, safeNextPath } from "@/lib/request";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
-type FieldErrors = Partial<Record<"email" | "password" | "confirm" | "terms" | "disclaimer", string>>;
+type FieldErrors = Partial<Record<"email" | "password" | "current" | "confirm" | "terms" | "disclaimer", string>>;
 
 export type AuthState =
   | {
@@ -201,6 +203,24 @@ export async function updatePassword(_prev: AuthState, formData: FormData): Prom
   } = await supabase.auth.getUser();
   if (!user) redirect(`/login?next=${encodeURIComponent(RESET_PASSWORD_PATH)}`);
 
+  // QA L1: only a session from a password-reset link may skip the current password (lib/recovery.ts).
+  const cookieStore = await cookies();
+  const { data: claimData } = await supabase.auth.getClaims();
+  const recovery = isRecoverySession(
+    claimData?.claims,
+    cookieStore.get(RECOVERY_COOKIE)?.value,
+    Math.floor(Date.now() / 1000),
+  );
+  if (!recovery) {
+    const current = String(formData.get("current") ?? "");
+    if (!current) return { fieldErrors: { current: "Enter your current password." }, error: "Fix 1 problem to continue." };
+    if (!user.email) return { error: "We couldn't check your current password. Use \"Forgot password?\" instead." };
+    const { error: checkError } = await supabase.auth.signInWithPassword({ email: user.email, password: current });
+    if (checkError) {
+      return { fieldErrors: { current: "That isn't your current password." }, error: "Fix 1 problem to continue." };
+    }
+  }
+
   const { error } = await supabase.auth.updateUser({ password: parsed.data });
   if (error) {
     console.error("updatePassword: updateUser failed", error.message);
@@ -209,6 +229,10 @@ export async function updatePassword(_prev: AuthState, formData: FormData): Prom
       error: same ? "Choose a password you haven't used for this account." : "We couldn't save your new password. Try again.",
     };
   }
+  // QA L2: a changed password ends every other session (other browsers and devices stay signed out).
+  const { error: signOutError } = await supabase.auth.signOut({ scope: "others" });
+  if (signOutError) console.error("updatePassword: signOut(others) failed", signOutError.message);
+  cookieStore.delete({ name: RECOVERY_COOKIE, path: "/account" });
   redirect(PASSWORD_UPDATED_PATH);
 }
 

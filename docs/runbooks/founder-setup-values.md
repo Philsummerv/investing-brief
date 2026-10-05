@@ -166,3 +166,5 @@ Still to do:
 
 Then test it once: log out, choose "Forgot password?", enter your email, open the email's link, set a new password, and check that the dashboard says "Your password has been updated." Signed in, Settings → Account → "Change password" opens the same page.
 
+**Before inviting people (QA L3):** check Supabase → Authentication → **Rate Limits** (how many reset and sign-in emails an address or IP can trigger per hour; the defaults are fine for a handful of friends). Before any public sign-up, turn on **CAPTCHA** (Supabase → Authentication → Bot and Abuse Protection, with hCaptcha or Cloudflare Turnstile); the app needs a small change to send the CAPTCHA token, so ask for it when you get there.
+

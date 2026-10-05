@@ -1,11 +1,42 @@
 import "server-only";
 import { headers } from "next/headers";
 
-/** Only allow same-origin relative paths as post-login redirects. */
+// Control characters (browsers strip tab/newline from URLs, so "/\t/evil.com" becomes "//evil.com") and backslashes
+// (treated as "/" by browsers) are never allowed, raw or percent-encoded.
+function unsafe(value: string): boolean {
+  for (const ch of value) {
+    const code = ch.charCodeAt(0);
+    if (code < 0x20 || code === 0x7f || ch === "\\") return true;
+  }
+  return false;
+}
+
+function decoded(value: string): string | null {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Only allow same-origin relative paths as post-login redirects (QA S1, open redirect). The value must start with a
+ * single "/", contain no control characters or backslashes (raw or percent-encoded), and resolve to our own origin.
+ * Returns the normalised path, query and fragment, or `fallback`.
+ */
 export function safeNextPath(next: unknown, fallback = "/dashboard"): string {
-  if (typeof next !== "string") return fallback;
-  if (!next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) return fallback;
-  return next;
+  if (typeof next !== "string" || !next.startsWith("/")) return fallback;
+  const plain = decoded(next);
+  if (plain === null || unsafe(next) || unsafe(plain)) return fallback;
+  if (next.startsWith("//") || plain.startsWith("//")) return fallback;
+  let url: URL;
+  try {
+    url = new URL(next, "http://x");
+  } catch {
+    return fallback;
+  }
+  if (url.origin !== "http://x") return fallback;
+  return `${url.pathname}${url.search}${url.hash}`;
 }
 
 /** Client IP and user agent for consent records. */

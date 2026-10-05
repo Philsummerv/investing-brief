@@ -5,7 +5,11 @@ import { parseBriefContent, publishedLabel } from "@/lib/brief";
 
 describe("publishedLabel", () => {
   it("formats timestamps in US Eastern time and dates as written", () => {
-    expect(publishedLabel("2026-10-02T14:30:00Z")).toEqual({ text: "Oct 2", dateTime: "2026-10-02T14:30:00Z" });
+    expect(publishedLabel("2026-10-02T14:30:00Z")).toEqual({ text: "Oct 2", dateTime: "2026-10-02T14:30:00.000Z" });
+    // No offset: treated as UTC (QA nit), and <time dateTime> always gets a valid ISO string.
+    expect(publishedLabel("2026-10-03T02:00:00")).toEqual({ text: "Oct 2", dateTime: "2026-10-03T02:00:00.000Z" });
+    expect(publishedLabel("2026-10-02T09:00:00-04:00")?.dateTime).toBe("2026-10-02T13:00:00.000Z");
+    expect(publishedLabel("2026-09-15")?.dateTime).toBe("2026-09-15");
     // 01:00 UTC on Oct 3 is still Oct 2 in New York.
     expect(publishedLabel("2026-10-03T01:00:00+00:00")?.text).toBe("Oct 2");
     expect(publishedLabel("2026-09-15")?.text).toBe("Sep 15");
