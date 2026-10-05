@@ -121,6 +121,16 @@ step_registry() {
     g artifacts repositories create "$REPO" --repository-format=docker --location "$REGION" \
       --description="Investing Brief images"
   fi
+  set_cleanup_policy
+}
+
+# infra/artifact-cleanup-policy.json: per image, keep the 5 newest versions and :latest; delete anything else
+# older than 7 days. Every deploy runs the newest build (or :latest), so deployed images are always kept;
+# rolling back further than 5 builds and 7 days means rebuilding. Setting it again is a no-op.
+set_cleanup_policy() {
+  g artifacts repositories set-cleanup-policies "$REPO" --location "$REGION" \
+    --policy "$ROOT_DIR/infra/artifact-cleanup-policy.json" --no-dry-run >/dev/null
+  echo "  cleanup policy: keep 5 newest + latest per image, delete the rest after 7 days"
 }
 
 ensure_sa() {
@@ -197,6 +207,7 @@ step_build() {
     --config infra/cloudbuild.yaml \
     --ignore-file infra/.gcloudignore \
     --substitutions "_REGION=${REGION},_REPO=${REPO},_TAG=${TAG}")
+  set_cleanup_policy
 }
 
 # Reads KEY=VALUE lines (optional surrounding quotes, # comments). Prints "KEY<TAB>VALUE".

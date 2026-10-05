@@ -179,6 +179,7 @@ What changes, in plain English:
 - **Google Cloud permissions get narrower.** `ib-runtime` can read only the secrets the jobs and chat actually use (one permission per secret, instead of "every secret in the project"), and `ib-scheduler` can start only the four research jobs (instead of "anything in Cloud Run").
 - **Chat stays on the `ib-runtime` account for now.** `deploy.sh` also creates an `ib-chat` account that can read only chat's secrets, but chat signs in to Claude through the Claude Console rule `gcp-ib-runtime`, which is tied to `ib-runtime`'s ID. Moving chat to `ib-chat` today would break chat's Claude login. The trade-off: while chat runs as `ib-runtime`, a break-in to the chat service could still fetch the jobs' secrets (including the master database password) through Google. The new database login still helps: chat itself never holds the master password any more. To finish the job later: add a second rule in Claude Console → Workload identity for `ib-chat@project-ea119fba-1990-47ed-84c.iam.gserviceaccount.com` (its numeric ID is shown by `gcloud iam service-accounts describe ib-chat@project-ea119fba-1990-47ed-84c.iam.gserviceaccount.com --format='value(uniqueId)'`), then deploy chat with `CHAT_RUN_AS=ib-chat ENV_FILE=.env.production bash infra/deploy.sh chat`.
 - **The chat service no longer publishes its API map** (`/docs`, `/openapi.json` now return 404).
+- **Old container images get cleaned up.** The image store (245 MB of a 0.5 GB free tier on 2026-10-05) now keeps the 5 newest versions of each image plus `latest`, and deletes the rest after 7 days. It never touches what's running, because every deploy uses the newest build. It turns on with the next `deploy.sh build` (step 4), or on its own with `gcloud artifacts repositories set-cleanup-policies investing-brief --location us-east1 --policy infra/artifact-cleanup-policy.json --no-dry-run`. Google applies it about once a day.
 - **Python packages are locked with fingerprints** (`requirements.lock` in each service). A build fails instead of installing a package that changed. To update packages: `bash scripts/lock_python_deps.sh` (needs `pip install uv`).
 
 Until you do the steps below, everything keeps working exactly as before.
@@ -205,7 +206,7 @@ Until you do the steps below, everything keeps working exactly as before.
    export PROJECT_ID=project-ea119fba-1990-47ed-84c REGION=us-east1
    ENV_FILE=.env.production bash infra/deploy.sh accounts build secrets chat jobs scheduler
    ```
-   The chat step should print `(DATABASE_URL from secret CHAT_DATABASE_URL)`. Then send a chat message on the website and check that it answers. If chat breaks, switch it back in one command and tell Claude what the logs say:
+   The chat step should print `(DATABASE_URL from secret CHAT_DATABASE_URL)`, and the build step `cleanup policy: keep 5 newest + latest per image, ...`. Then send a chat message on the website and check that it answers. If chat breaks, switch it back in one command and tell Claude what the logs say:
    `gcloud run services update chat --region us-east1 --update-secrets DATABASE_URL=DATABASE_URL:latest`
 5. **Remove the old wide permissions** (only after step 4 worked):
    ```bash

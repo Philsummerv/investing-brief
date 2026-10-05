@@ -110,7 +110,7 @@ ENV_FILE=.env.production ./infra/deploy.sh          # all steps, idempotent
 | Step | What it does |
 |---|---|
 | `apis` | Enables Run, Cloud Build, Artifact Registry, Secret Manager, Scheduler, IAM, IAM Credentials, Logging, and Monitoring. |
-| `registry` | Creates the Docker repository `investing-brief` in `$REGION`. |
+| `registry` | Creates the Docker repository `investing-brief` in `$REGION` and sets its cleanup policy (`infra/artifact-cleanup-policy.json`: per image, keep the 5 newest versions and `:latest`, delete the rest after 7 days; the `build` step re-applies it). Deploys always run the newest build, so deployed images are kept. |
 | `accounts` | Creates `ib-runtime` (research jobs; the chat service too while `CHAT_RUN_AS=ib-runtime`, the default), `ib-chat` (the chat service once `CHAT_RUN_AS=ib-chat`), and `ib-scheduler`. Secret access is granted **per secret**, only on the secrets each account's workloads mount, and the scheduler gets `run.invoker` **per job** on the four research jobs (in the `jobs` and `scheduler` steps). Nothing is granted project-wide except the log writer. See docs/runbooks/founder-setup-values.md#security-hardening-2026-10-05 for why chat still runs as `ib-runtime`. |
 | `build` | Runs `gcloud builds submit` with `infra/cloudbuild.yaml`, which builds `services/chat` and `services/research` and pushes `:<timestamp>` and `:latest` tags. |
 | `secrets` | Creates or updates Secret Manager secrets for the keys in `CHAT_SECRET_KEYS`, `CHAT_DB_SECRET_KEYS`, and `RESEARCH_SECRET_KEYS` that have a value in `ENV_FILE`: database URL, API keys (never `ANTHROPIC_API_KEY`), webhook and signing secrets, and `SENTRY_DSN`. It only adds a new version when the value changed. Web-only keys belong in Vercel. |
