@@ -7,7 +7,7 @@
 # Steps (run in this order for "all"):
 #   apis       enable required Google APIs
 #   registry   create the Artifact Registry Docker repository
-#   accounts   create runtime + scheduler service accounts and grant roles
+#   accounts   create the runtime, chat, and scheduler service accounts; grant roles and per-secret access
 #   build      build and push both images with Cloud Build (infra/cloudbuild.yaml)
 #   secrets    create/update Secret Manager secrets for the *_SECRET_KEYS found (non-empty) in ENV_FILE
 #   chat       deploy the chat Cloud Run service
@@ -19,7 +19,8 @@
 #
 # Environment:
 #   PROJECT_ID (required), REGION (us-east1), ENV_FILE (.env), ALERT_EMAIL, REPO (investing-brief),
-#   TAG (build: UTC timestamp; otherwise latest), CHAT_MIN_INSTANCES (0), KB_VERSION (today)
+#   TAG (build: UTC timestamp; otherwise latest), CHAT_MIN_INSTANCES (0), KB_VERSION (today),
+#   CHAT_RUN_AS (ib-runtime | ib-chat; default ib-runtime, see "Chat service account" below)
 #   Workload settings (docs/architecture.md section 16): non-secret settings in *_ENV_KEYS are deployed as plain
 #   env vars, read from the environment, then ENV_FILE, then the listed default (keys with no value are left
 #   unset so the service default applies). Keys in *_SECRET_KEYS live in Secret Manager.
@@ -43,15 +44,35 @@ SCHEDULE_TZ="America/New_York"
 
 RUNTIME_SA="ib-runtime@${PROJECT_ID}.iam.gserviceaccount.com"
 SCHEDULER_SA="ib-scheduler@${PROJECT_ID}.iam.gserviceaccount.com"
+# Chat service account. ib-chat can read only the chat secrets, but the Claude Console federation rule
+# (gcp-ib-runtime) matches ib-runtime's numeric ID, so chat signing in to Claude as ib-chat needs a second
+# rule for ib-chat first. Until then chat runs as ib-runtime (the default). Switch with CHAT_RUN_AS=ib-chat
+# once that rule exists. docs/runbooks/founder-setup-values.md#security-hardening-2026-10-05.
+CHAT_RUN_AS="${CHAT_RUN_AS:-ib-runtime}"
+case "$CHAT_RUN_AS" in
+  ib-runtime | ib-chat) ;;
+  *)
+    echo "CHAT_RUN_AS must be ib-runtime or ib-chat, not: $CHAT_RUN_AS" >&2
+    exit 2
+    ;;
+esac
+CHAT_SA="${CHAT_RUN_AS}@${PROJECT_ID}.iam.gserviceaccount.com"
+CHAT_ONLY_SA="ib-chat@${PROJECT_ID}.iam.gserviceaccount.com"
+# The scheduler may start only these jobs (run.invoker per job, not project-wide).
+SCHEDULED_JOBS=(research-collect research-analyze research-compose research-deliver)
 ALERT_POLICY_NAME="Investing Brief: research job failures"
 
 # Secret Manager keys mounted as env vars (only keys that exist in Secret Manager are mounted).
 # No ANTHROPIC_API_KEY: Cloud Run signs in to Claude with Workload Identity (the ANTHROPIC_* IDs below), and a
 # key would take precedence over it. A local .env key is never uploaded.
+# Chat also gets DATABASE_URL, mounted from the CHAT_DATABASE_URL secret (the least-privilege chat_service
+# login, migration 20261005010000) when that secret exists, else from DATABASE_URL (the admin login).
 CHAT_SECRET_KEYS=(
-  DATABASE_URL CHAT_SERVICE_SHARED_SECRET VOYAGE_API_KEY TWILIO_ACCOUNT_SID TWILIO_AUTH_TOKEN
+  CHAT_SERVICE_SHARED_SECRET VOYAGE_API_KEY TWILIO_ACCOUNT_SID TWILIO_AUTH_TOKEN
   SENTRY_DSN
 )
+CHAT_DB_SECRET_KEYS=(CHAT_DATABASE_URL DATABASE_URL)
+KB_SECRET_KEYS=(DATABASE_URL VOYAGE_API_KEY)
 RESEARCH_SECRET_KEYS=(
   DATABASE_URL FINNHUB_API_KEY FRED_API_KEY RESEND_API_KEY TWILIO_ACCOUNT_SID TWILIO_AUTH_TOKEN
   UNSUBSCRIBE_SIGNING_SECRET LINK_SIGNING_SECRET SENTRY_DSN
@@ -115,13 +136,51 @@ grant() {
   echo "  $2 -> $1"
 }
 
+# Names of the secrets that exist in Secret Manager, one per line.
+existing_secrets() { g secrets list --format='value(name.basename())'; }
+
+# SA KEY... -> secretAccessor on each listed secret that exists (per secret, not project-wide). Idempotent.
+grant_secret_access() {
+  local sa="$1" existing key granted=()
+  shift
+  existing="$(existing_secrets)"
+  for key in "$@"; do
+    grep -qx "$key" <<<"$existing" || continue
+    [[ " ${granted[*]} " == *" $key "* ]] && continue
+    g secrets add-iam-policy-binding "$key" --member "serviceAccount:${sa}" \
+      --role roles/secretmanager.secretAccessor >/dev/null
+    granted+=("$key")
+  done
+  echo "  secretAccessor -> ${sa%%@*} on: ${granted[*]:-(none yet)}"
+}
+
+# Per-secret access for every workload. Chat gets only the database secret it mounts (chat_db_secret).
+grant_all_secret_access() {
+  grant_secret_access "$RUNTIME_SA" "${RESEARCH_SECRET_KEYS[@]}" "${KB_SECRET_KEYS[@]}"
+  grant_secret_access "$CHAT_ONLY_SA" "${CHAT_SECRET_KEYS[@]}" "$(chat_db_secret)"
+  if [[ "$CHAT_SA" != "$CHAT_ONLY_SA" ]]; then
+    grant_secret_access "$CHAT_SA" "${CHAT_SECRET_KEYS[@]}" "$(chat_db_secret)"
+  fi
+}
+
+# JOB -> the scheduler may start this one job. Idempotent.
+grant_job_invoker() {
+  g run jobs add-iam-policy-binding "$1" --region "$REGION" --member "serviceAccount:${SCHEDULER_SA}" \
+    --role roles/run.invoker >/dev/null
+  echo "  run.invoker -> ib-scheduler on job $1"
+}
+
 step_accounts() {
   log "Service accounts"
-  ensure_sa ib-runtime "Investing Brief runtime (chat service + research jobs)"
+  ensure_sa ib-runtime "Investing Brief runtime (research jobs; chat until CHAT_RUN_AS=ib-chat)"
+  ensure_sa ib-chat "Investing Brief chat service"
   ensure_sa ib-scheduler "Investing Brief Cloud Scheduler invoker"
-  grant "$RUNTIME_SA" roles/secretmanager.secretAccessor
+  # Secret access is granted per secret (grant_all_secret_access) and the scheduler's run.invoker per job
+  # (grant_job_invoker, in steps jobs and scheduler). Older versions of this script granted both project-wide;
+  # that access stays until removed by hand (docs/runbooks/founder-setup-values.md#security-hardening-2026-10-05).
   grant "$RUNTIME_SA" roles/logging.logWriter
-  grant "$SCHEDULER_SA" roles/run.invoker
+  grant "$CHAT_ONLY_SA" roles/logging.logWriter
+  grant_all_secret_access
   # Cloud Build runs as the Compute Engine default account. New projects give it no roles, so the build
   # fails reading its own uploaded source (403 storage.objects.get). Grant only what the build needs.
   local project_number build_sa
@@ -175,9 +234,12 @@ step_secrets() {
   [[ -f "$ENV_FILE" ]] || { echo "ENV_FILE not found: $ENV_FILE" >&2; exit 1; }
   local key value
   while IFS=$'\t' read -r key value; do
-    if [[ -z "$value" || " ${CHAT_SECRET_KEYS[*]} ${RESEARCH_SECRET_KEYS[*]} " != *" $key "* ]]; then continue; fi
+    if [[ -z "$value" || " ${CHAT_SECRET_KEYS[*]} ${CHAT_DB_SECRET_KEYS[*]} ${RESEARCH_SECRET_KEYS[*]} " != *" $key "* ]]; then
+      continue
+    fi
     upsert_secret "$key" "$value"
   done < <(read_env_file)
+  grant_all_secret_access
 }
 
 # KEY DEFAULT -> value from the exported environment, else ENV_FILE, else DEFAULT.
@@ -230,27 +292,37 @@ plain_env() {
   echo "^|^${out[*]}"
 }
 
-# Prints --set-secrets value "K=K:latest,..." for the given keys that exist in Secret Manager.
+# Prints --set-secrets value "K=K:latest,..." for the given keys that exist in Secret Manager. An entry
+# ENV=SECRET mounts the secret SECRET as the env var ENV.
 secret_mounts() {
-  local existing key out=()
-  existing="$(g secrets list --format='value(name.basename())')"
-  for key in "$@"; do
-    if grep -qx "$key" <<<"$existing"; then out+=("${key}=${key}:latest"); fi
+  local existing entry env secret out=()
+  existing="$(existing_secrets)"
+  for entry in "$@"; do
+    env="${entry%%=*}"
+    secret="${entry#*=}"
+    if grep -qx "$secret" <<<"$existing"; then out+=("${env}=${secret}:latest"); fi
   done
   local IFS=,
   echo "${out[*]}"
 }
 
+# The secret chat's DATABASE_URL comes from: CHAT_DATABASE_URL (chat_service login) once it exists.
+chat_db_secret() {
+  if existing_secrets | grep -qx CHAT_DATABASE_URL; then echo CHAT_DATABASE_URL; else echo DATABASE_URL; fi
+}
+
 step_chat() {
-  log "Deploying Cloud Run service ${CHAT_SERVICE}"
-  local mounts flags env
-  mounts="$(secret_mounts "${CHAT_SECRET_KEYS[@]}")"
+  log "Deploying Cloud Run service ${CHAT_SERVICE} (as ${CHAT_RUN_AS})"
+  local mounts flags env db_secret
+  db_secret="$(chat_db_secret)"
+  grant_secret_access "$CHAT_SA" "$db_secret" "${CHAT_SECRET_KEYS[@]}"
+  mounts="$(secret_mounts "DATABASE_URL=${db_secret}" "${CHAT_SECRET_KEYS[@]}")"
   env="$(plain_env "${CHAT_ENV_KEYS[@]}")"
   echo "  env: $(key_names "${env#^|^}" '|')"
-  echo "  secrets: $(key_names "$mounts" ',')"
+  echo "  secrets: $(key_names "$mounts" ',') (DATABASE_URL from secret ${db_secret})"
   # --no-cpu-throttling: slow SMS replies finish in a background thread after the webhook returns.
   flags=(
-    --region "$REGION" --image "$(image chat)" --service-account "$RUNTIME_SA"
+    --region "$REGION" --image "$(image chat)" --service-account "$CHAT_SA"
     --set-env-vars "$env" --allow-unauthenticated --no-cpu-throttling
     --min-instances "$CHAT_MIN_INSTANCES" --max-instances 5
     --cpu 1 --memory 512Mi --concurrency 20 --timeout 120 --port 8080
@@ -280,10 +352,12 @@ deploy_job() {
   if [[ -n "$mounts" ]]; then flags+=(--set-secrets "$mounts"); fi
   echo "  $name"
   g run jobs deploy "$name" "${flags[@]}" "$@"
+  if [[ " ${SCHEDULED_JOBS[*]} " == *" $name "* ]]; then grant_job_invoker "$name"; fi
 }
 
 step_jobs() {
   log "Deploying Cloud Run Jobs"
+  grant_secret_access "$RUNTIME_SA" "${RESEARCH_SECRET_KEYS[@]}"
   # The research image's ENTRYPOINT is `python -m research.run`, so jobs pass only its flags; `--command=`
   # resets any earlier command override. `--stage a,b` runs stages in pipeline order. ^@^ switches gcloud's
   # list delimiter so the comma inside the stage list survives. Values starting with "-" must use
@@ -318,6 +392,8 @@ upsert_schedule() {
 
 step_scheduler() {
   log "Cloud Scheduler triggers"
+  local job
+  for job in "${SCHEDULED_JOBS[@]}"; do grant_job_invoker "$job"; done
   # PRD D7 (docs/CONTRACTS.md#pipeline-schedule). Market holidays exit 0 with "market closed".
   upsert_schedule research-collect-weekdays research-collect "30 4 * * 1-5"
   upsert_schedule research-analyze-weekdays research-analyze "45 4 * * 1-5"
@@ -382,7 +458,9 @@ EOF
 step_kb() {
   log "Knowledge-base ingest (corpus_version ${KB_VERSION})"
   local mounts flags
-  mounts="$(secret_mounts DATABASE_URL VOYAGE_API_KEY)"
+  # The ingest rewrites kb_chunks, which chat_service may only read, so it keeps the admin DATABASE_URL.
+  grant_secret_access "$RUNTIME_SA" "${KB_SECRET_KEYS[@]}"
+  mounts="$(secret_mounts "${KB_SECRET_KEYS[@]}")"
   flags=(--region "$REGION" --image "$(image chat)" --service-account "$RUNTIME_SA" --tasks 1 --max-retries 0
     --task-timeout 15m --command=python "--args=-m,chat.kb.ingest,--corpus-version,${KB_VERSION}")
   if [[ -n "$mounts" ]]; then flags+=(--set-secrets "$mounts"); fi
@@ -408,7 +486,7 @@ main() {
       apis | registry | accounts | build | secrets | chat | jobs | scheduler | alerts | kb) "step_${step}" ;;
       *)
         echo "Unknown step: $step" >&2
-        sed -n '2,23p' "${BASH_SOURCE[0]}" >&2
+        sed -n '2,24p' "${BASH_SOURCE[0]}" >&2
         exit 2
         ;;
     esac

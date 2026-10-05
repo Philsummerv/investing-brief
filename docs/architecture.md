@@ -684,8 +684,14 @@ investing-brief/
 ### 11.1 Infrastructure as code
 - **Tool:** `infra/deploy.sh` (idempotent bash + gcloud, with steps `apis registry accounts build secrets chat jobs scheduler alerts [kb]`) and `infra/cloudbuild.yaml`. There is no Terraform. For one founder and about 10 resources, a reviewed idempotent script is the boring choice.
 - **Service accounts:**
-  - `ib-runtime` (Secret Manager accessor, log writer) runs the jobs and the chat service.
-  - `ib-scheduler` (`run.invoker`) triggers the jobs.
+  - `ib-runtime` (log writer; Secret Manager accessor on each secret the jobs mount) runs the jobs, and the
+    chat service while `CHAT_RUN_AS=ib-runtime` (the default; the Claude federation rule matches this account).
+  - `ib-chat` (log writer; accessor on the chat secrets only) runs the chat service once a second Claude
+    federation rule exists for it and `CHAT_RUN_AS=ib-chat`.
+  - `ib-scheduler` (`run.invoker` on the four research jobs only) triggers the jobs.
+  - **Database logins:** the jobs and the KB ingest use `DATABASE_URL` (`postgres`, bypasses RLS). The chat
+    service uses `CHAT_DATABASE_URL` (`chat_service`, migration `20261005010000`: column grants plus RLS
+    policies for exactly the queries in `services/chat/chat/db.py`) when that secret exists.
 
 ### 11.2 Topology (per environment)
 
@@ -758,7 +764,8 @@ signing secrets. Staging data never touches production.
 
 #### Claude authentication {#claude-authentication}
 - **Cloud Run (production): Anthropic Workload Identity Federation, no API key.** The research jobs and the
-  chat service run as `ib-runtime`. On each token exchange the service fetches a fresh Google-signed identity
+  chat service run as `ib-runtime` (chat can move to `ib-chat` only after a second federation rule matches
+  that account; see infra/deploy.sh `CHAT_RUN_AS`). On each token exchange the service fetches a fresh Google-signed identity
   token for that account from the metadata server (audience `https://api.anthropic.com`, `format=full` so the
   `email` claim is present) and the `anthropic` SDK (`WorkloadIdentityCredentials`, SDK >= 1.11) trades it at
   `POST /v1/oauth/token` for a short-lived (about 10 minutes) Anthropic token. The SDK caches that token and

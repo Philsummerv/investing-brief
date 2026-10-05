@@ -144,7 +144,7 @@ Done:
   - chat service at https://chat-qf4ckcogha-ue.a.run.app, logged in to Claude by Workload Identity (log line `claude auth: workload identity`);
   - the 4 research jobs, the weekday schedule and the failure alerts.
   - Health check: `GET /health` (Cloud Run answers `/healthz` itself with 404).
-- ✅ Live database at migration `20261003000000`; the security advisor is clean apart from accepted items.
+- ✅ Live database at migration `20261003000000` (`20261005010000`, the chat login, is pending: section 8); the security advisor is clean apart from accepted items.
 - ✅ Founder account created and confirmed.
 
 Still to do:
@@ -170,3 +170,54 @@ Then test it once: log out, choose "Forgot password?", enter your email, open th
 
 **Before inviting people (QA L3):** check Supabase → Authentication → **Rate Limits** (how many reset and sign-in emails an address or IP can trigger per hour; the defaults are fine for a handful of friends). Before any public sign-up, turn on **CAPTCHA** (Supabase → Authentication → Bot and Abuse Protection, with hCaptcha or Cloudflare Turnstile); the app needs a small change to send the CAPTCHA token, so ask for it when you get there.
 
+
+## 8. Security hardening 2026-10-05 {#security-hardening-2026-10-05}
+
+What changes, in plain English:
+
+- **The chat service gets its own, limited database login (`chat_service`).** Until now it signed in as `postgres`, the master login that can read and change everything. The new login can read only what chat shows (profiles, holdings, briefs that passed review, digests, the knowledge base) and write only chat messages, opt-out flags and consent records. It cannot read the AI cost log, invites, deliveries, or anyone's consent history, and it cannot delete anything.
+- **Google Cloud permissions get narrower.** `ib-runtime` can read only the secrets the jobs and chat actually use (one permission per secret, instead of "every secret in the project"), and `ib-scheduler` can start only the four research jobs (instead of "anything in Cloud Run").
+- **Chat stays on the `ib-runtime` account for now.** `deploy.sh` also creates an `ib-chat` account that can read only chat's secrets, but chat signs in to Claude through the Claude Console rule `gcp-ib-runtime`, which is tied to `ib-runtime`'s ID. Moving chat to `ib-chat` today would break chat's Claude login. The trade-off: while chat runs as `ib-runtime`, a break-in to the chat service could still fetch the jobs' secrets (including the master database password) through Google. The new database login still helps: chat itself never holds the master password any more. To finish the job later: add a second rule in Claude Console → Workload identity for `ib-chat@project-ea119fba-1990-47ed-84c.iam.gserviceaccount.com` (its numeric ID is shown by `gcloud iam service-accounts describe ib-chat@project-ea119fba-1990-47ed-84c.iam.gserviceaccount.com --format='value(uniqueId)'`), then deploy chat with `CHAT_RUN_AS=ib-chat ENV_FILE=.env.production bash infra/deploy.sh chat`.
+- **The chat service no longer publishes its API map** (`/docs`, `/openapi.json` now return 404).
+- **Python packages are locked with fingerprints** (`requirements.lock` in each service). A build fails instead of installing a package that changed. To update packages: `bash scripts/lock_python_deps.sh` (needs `pip install uv`).
+
+Until you do the steps below, everything keeps working exactly as before.
+
+**Steps, in order (Cloud Shell, in `~/investing-brief`, after `git pull`):**
+
+1. **Create the login.** Open Supabase → SQL Editor, paste the contents of `supabase/migrations/20261005010000_chat_service_role.sql` (also saved as `.local/supabase-update-2026-10-05-chat.sql`), and run it. Safe to run twice.
+2. **Make a password.** In Cloud Shell:
+   ```bash
+   CHAT_PW="$(openssl rand -hex 24)"; echo "$CHAT_PW"
+   ```
+   Copy it into the SQL Editor (never into a chat with Claude) and run:
+   ```sql
+   alter role chat_service with password 'PASTE-THE-PASSWORD-HERE';
+   ```
+3. **Add the connection string to `.env.production`** (same Cloud Shell session, so `$CHAT_PW` is still set):
+   ```bash
+   printf 'CHAT_DATABASE_URL=postgresql://chat_service.bbkogtkpcmkqgdvbyqme:%s@aws-0-us-east-1.pooler.supabase.com:5432/postgres\n' "$CHAT_PW" >> .env.production; unset CHAT_PW
+   psql "$(grep '^CHAT_DATABASE_URL=' .env.production | cut -d= -f2-)" -tAc "select current_user"
+   ```
+   The check should print `chat_service`. (The pooler can take a minute to accept a new password.)
+4. **Redeploy** (this also adds the narrow permissions):
+   ```bash
+   export PROJECT_ID=project-ea119fba-1990-47ed-84c REGION=us-east1
+   ENV_FILE=.env.production bash infra/deploy.sh accounts build secrets chat jobs scheduler
+   ```
+   The chat step should print `(DATABASE_URL from secret CHAT_DATABASE_URL)`. Then send a chat message on the website and check that it answers. If chat breaks, switch it back in one command and tell Claude what the logs say:
+   `gcloud run services update chat --region us-east1 --update-secrets DATABASE_URL=DATABASE_URL:latest`
+5. **Remove the old wide permissions** (only after step 4 worked):
+   ```bash
+   gcloud projects remove-iam-policy-binding project-ea119fba-1990-47ed-84c \
+     --member serviceAccount:ib-runtime@project-ea119fba-1990-47ed-84c.iam.gserviceaccount.com \
+     --role roles/secretmanager.secretAccessor --condition=None
+   gcloud projects remove-iam-policy-binding project-ea119fba-1990-47ed-84c \
+     --member serviceAccount:ib-scheduler@project-ea119fba-1990-47ed-84c.iam.gserviceaccount.com \
+     --role roles/run.invoker --condition=None
+   ```
+   If either says the binding doesn't exist, it's already gone; that's fine.
+6. **Check.**
+   - The scheduler can still start a job: `gcloud scheduler jobs run research-deliver-every-15m --location us-east1`, then `gcloud run jobs executions list --job research-deliver --region us-east1 --limit 1` should show a new run from the last minute.
+   - Chat still answers on the website.
+   - Re-run the audit (`bash infra/audit.sh`, from PR #26 / branch `chore/audit-script`): the project-wide `secretmanager.secretAccessor` and `run.invoker` lines should be gone, and the per-secret section should list `ib-runtime` (and `ib-chat`) only on the secrets they use.
