@@ -14,14 +14,14 @@ from pathlib import Path
 import httpx
 from pydantic import SecretStr
 
-from research.agents.claude_client import LazyClaudeClient, LLMClient
+from research.agents.claude_client import BatchingLLM, LazyClaudeClient, LLMClient, batch_skip_reason
 from research.agents.composer import compose, context_for
 from research.agents.digest_utils import is_degraded, is_limited, is_unavailable
 from research.agents.macro import run_macro
 from research.agents.reviewer import review
 from research.agents.sector import run_sector
 from research.agents.ticker_analyst import analyze
-from research.calendar_utils import is_trading_day, market_today, stage_deadline
+from research.calendar_utils import MARKET_TZ, is_trading_day, market_today, stage_deadline
 from research.collect.collector import collect, unique_symbols
 from research.collect.market_data import build_provider
 from research.config import Settings, get_settings
@@ -183,6 +183,66 @@ def write_dry_run_outputs(
         log.info("dry-run: wrote %s (review_status=%s)", folder, record.review_status)
 
 
+def batched(
+    llm: LLMClient,
+    settings: Settings,
+    deadline: datetime,
+    research_cutoff: datetime,
+    clock: Callable[[], datetime],
+) -> BatchingLLM:
+    """Hybrid (founder decision 2026-10-05): research calls go to the Batches API and are waited for until
+    `research_cutoff`; structuring calls until `deadline - BATCH_FALLBACK_MARGIN_MINUTES`. Anything not back by
+    then runs synchronously before `deadline`."""
+    return BatchingLLM(
+        llm,
+        deadline=deadline,
+        wait_until_for=lambda tag: research_cutoff if tag.endswith(":research") else None,
+        gather_seconds=settings.batch_gather_seconds,
+        fallback_margin_minutes=settings.batch_fallback_margin_minutes,
+        min_wait_minutes=settings.batch_min_wait_minutes,
+        clock=clock,
+    )
+
+
+def research_llm(
+    llm: LLMClient,
+    settings: Settings,
+    stage: str,
+    run_date: date,
+    deadlines: dict[str, datetime],
+    clock: Callable[[], datetime],
+    *,
+    enabled: bool,
+) -> tuple[LLMClient, int | None]:
+    """The client (and dispatch concurrency) for the sector or analyze stage. Batch first only if batching is on
+    and at least BATCH_MIN_WAIT_MINUTES remain before the stage's research cutoff; otherwise all sync."""
+    if not enabled:
+        return llm, None
+    cutoff = stage_deadline(
+        run_date, settings.batch_cutoff_sector_et if stage == "sector" else settings.batch_cutoff_analyze_et
+    )
+    skip = batch_skip_reason(cutoff, clock(), settings.batch_min_wait_minutes)
+    if skip is not None:
+        log.info("llm mode stage=%s: sync only (%s)", stage, skip)
+        return llm, None
+    log.info("llm mode stage=%s: batch first; research not back by %s runs sync (RESEARCH_BATCH_ENABLED=true)",
+             stage, cutoff.astimezone(MARKET_TZ).strftime("%H:%M ET"))  # fmt: skip
+    return batched(llm, settings, deadlines[stage], cutoff, clock), settings.analyst_batch_concurrency
+
+
+def llm_mode(
+    args: argparse.Namespace, settings: Settings, deadlines: dict[str, datetime]
+) -> tuple[bool, str]:
+    """(use batches?, why) for the stages that can batch. Logged once per run and per stage."""
+    if args.no_batch:
+        return False, "--no-batch"
+    if not settings.research_batch_enabled:
+        return False, "RESEARCH_BATCH_ENABLED=false"
+    if not deadlines:
+        return False, "no deadlines (manual run)"
+    return True, "RESEARCH_BATCH_ENABLED=true"
+
+
 def stage_deadlines(settings: Settings, run_date: date) -> dict[str, datetime]:
     """docs/CONTRACTS.md#pipeline-schedule. Macro and the shared sector step have soft deadlines inside the analyze
     window, so the ticker analysts keep most of it; deliver has none."""
@@ -251,7 +311,9 @@ async def run_pipeline(
 
     enforce_deadlines = not (args.ignore_deadlines or args.dry_run or args.no_batch)
     deadlines = stage_deadlines(settings, run_date) if enforce_deadlines else {}
-    use_batch = not args.no_batch
+    # Compose and review batch in manual runs too (they wait for the batch); sector and analysts only with deadlines.
+    use_batch = not args.no_batch and settings.research_batch_enabled
+    research_batching, batch_reason = llm_mode(args, settings, deadlines)
     profiles = storage.list_profiles(args.users)
     symbols = (
         sorted({s.strip().upper() for s in args.symbols.split(",") if s.strip()})
@@ -279,7 +341,9 @@ async def run_pipeline(
                 missed = sum(1 for r in results.values() if "collect: deadline" in r.errors)
                 run.counts = {"symbols": len(symbols), "collected": len(results) - missed, "failed": missed}
                 run.partial, run.deadline_missed = missed > 0, missed > 0
-        if "macro" in research_stages:
+
+        async def macro_stage() -> None:
+            log.info("llm mode stage=macro: sync (always; one call pair a day)")
             with StageRun(storage, run_date, "macro", deadline=deadlines.get("macro"), clock=clock) as run:
                 await run_macro(
                     storage, llm, settings, run_date, force=args.force, http=http, market=market,
@@ -289,26 +353,54 @@ async def run_pipeline(
                 degraded = stored is None or stored.model == "fallback"
                 run.counts = {"degraded": 1} if degraded else {"analyzed": 1}
                 run.partial = degraded
-        if "analyze" in research_stages:
-            with StageRun(
-                storage, run_date, "analyze", deadline=deadlines.get("analyze"), clock=clock
-            ) as run:
-                # Shared sector items, once per SIC industry (Story 3.9), before the analysts that attach them.
-                budget = BudgetGate(storage, settings, http=http, clock=clock)
-                await run_sector(
-                    storage, llm, settings, run_date,
-                    storage.get_raw_ticker_data(run_date, symbols).values(),
-                    force=args.force, budget=budget, deadline=deadlines.get("sector"), clock=clock,
-                    dispatch_margin_minutes=0,
-                )  # fmt: skip
-                await analyze(
-                    storage, llm, settings, run_date, symbols, force=args.force,
-                    deadline=deadlines.get("analyze"), clock=clock,
-                    budget=budget,
-                    holdings=storage.list_holdings([p.user_id for p in profiles]) if profiles else [],
-                )  # fmt: skip
-                run.counts, run.deadline_missed = _analyze_counts(storage, run_date, symbols)
-                run.partial = run.counts["degraded"] > 0 or run.counts["failed"] > 0
+
+        # Macro (synchronous) runs alongside the sector step; the analysts wait for both, since they attach macro
+        # and sector items (docs/CONTRACTS.md#pipeline-schedule).
+        macro_task = asyncio.create_task(macro_stage()) if "macro" in research_stages else None
+        if macro_task is not None:
+            await asyncio.sleep(0)  # let macro start (and log its ledger row) before the sector step
+        try:
+            if "analyze" in research_stages:
+                with StageRun(
+                    storage, run_date, "analyze", deadline=deadlines.get("analyze"), clock=clock
+                ) as run:
+                    # Shared sector items, once per SIC industry (Story 3.9), before the analysts that attach them.
+                    budget = BudgetGate(storage, settings, http=http, clock=clock)
+                    if not research_batching:
+                        log.info("llm mode stage=sector,analyze: sync only (%s)", batch_reason)
+                    sector_llm, sector_concurrency = research_llm(
+                        llm, settings, "sector", run_date, deadlines, clock, enabled=research_batching
+                    )
+                    await run_sector(
+                        storage, sector_llm, settings, run_date,
+                        storage.get_raw_ticker_data(run_date, symbols).values(),
+                        force=args.force, budget=budget, deadline=deadlines.get("sector"), clock=clock,
+                        dispatch_margin_minutes=0, concurrency=sector_concurrency,
+                    )  # fmt: skip
+                    if macro_task is not None:
+                        await asyncio.gather(
+                            macro_task, return_exceptions=True
+                        )  # its StageRun records a failure
+                    # Decided now, when the analysts actually start: a late start runs them sync from the start.
+                    analyst_llm, analyst_concurrency = research_llm(
+                        llm, settings, "analyze", run_date, deadlines, clock, enabled=research_batching
+                    )
+                    await analyze(
+                        storage, analyst_llm, settings, run_date,
+                        symbols, force=args.force, deadline=deadlines.get("analyze"), clock=clock, budget=budget,
+                        holdings=storage.list_holdings([p.user_id for p in profiles]) if profiles else [],
+                        concurrency=analyst_concurrency,
+                    )  # fmt: skip
+                    run.counts, run.deadline_missed = _analyze_counts(storage, run_date, symbols)
+                    run.partial = run.counts["degraded"] > 0 or run.counts["failed"] > 0
+        finally:
+            outcome = await asyncio.gather(macro_task, return_exceptions=True) if macro_task else []
+        if outcome and isinstance(outcome[0], BaseException):
+            raise outcome[0]  # as before the macro step ran concurrently: a crash fails the job
+        if {"compose", "review"} & set(research_stages):
+            log.info("llm mode stage=compose,review: %s",
+                     "batch first, sync after deadline - BATCH_FALLBACK_MARGIN_MINUTES" if use_batch
+                     else "sync only (" + ("--no-batch" if args.no_batch else "RESEARCH_BATCH_ENABLED=false") + ")")  # fmt: skip
         if "compose" in research_stages:
             with StageRun(
                 storage, run_date, "compose", deadline=deadlines.get("compose"), clock=clock

@@ -142,7 +142,13 @@ class FakeBatches:
 
 def make_client(clock, batches, messages, **settings):
     sdk = NS(beta=NS(messages=messages), messages=NS(batches=batches))
-    values = {"batch_poll_initial_seconds": 60.0, "batch_poll_max_seconds": 120.0, "llm_sync_concurrency": 1}
+    # These tests drive the batch lifecycle in short windows; the BATCH_MIN_WAIT_MINUTES skip has its own tests.
+    values = {
+        "batch_poll_initial_seconds": 60.0,
+        "batch_poll_max_seconds": 120.0,
+        "llm_sync_concurrency": 1,
+        "batch_min_wait_minutes": 0,
+    }
     values.update(settings)
     return ClaudeClient(make_settings(**values), client=sdk, clock=clock, sleep=clock.sleep)
 

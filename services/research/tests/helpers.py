@@ -68,6 +68,7 @@ class FakeLLM:
         self.calls: list[tuple[str, LLMRequest]] = []
         self.batches: list[tuple[str, list[str]]] = []
         self.deadlines: dict[str, datetime | None] = {}
+        self.wait_untils: list[datetime | None] = []
 
     async def complete(self, req: LLMRequest, *, tag: str) -> LLMResult:
         self.calls.append((tag, req))
@@ -82,10 +83,16 @@ class FakeLLM:
         )
 
     async def run_batch(
-        self, reqs: dict[str, LLMRequest], *, tag: str, deadline: datetime | None = None
+        self,
+        reqs: dict[str, LLMRequest],
+        *,
+        tag: str,
+        deadline: datetime | None = None,
+        wait_until: datetime | None = None,
     ) -> dict[str, LLMResult | LLMError]:
         self.batches.append((tag, list(reqs)))
         self.deadlines[tag] = deadline
+        self.wait_untils.append(wait_until)
         results: dict[str, LLMResult | LLMError] = {}
         for cid, req in reqs.items():
             try:

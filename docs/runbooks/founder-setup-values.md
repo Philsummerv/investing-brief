@@ -118,6 +118,8 @@ If the logs show `web_search dropped crawler-blocked domains: <sites>`, those ne
 
 **AI models:** brief writing uses the cheaper `claude-haiku-4-5`; research and the compliance check stay on `claude-sonnet-5`. To switch brief writing back, add `MODEL_COMPOSER=claude-sonnet-5` to `.env.production` and run `bash infra/deploy.sh jobs`.
 
+**Batch or instant:** research goes to Anthropic's half-price batch service first and switches to instant calls for anything not back by 05:05 (sector) / 05:20 (stocks). The logs say which was used (`llm mode stage=...`). To use instant calls only, add `RESEARCH_BATCH_ENABLED=false` to `.env.production` and run `bash infra/deploy.sh jobs`.
+
 ## 4. Already done
 
 - **Supabase:** tables, security fixes and the starter ticker list.

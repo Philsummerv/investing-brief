@@ -166,6 +166,7 @@ async def run_sector(
     deadline: datetime | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     dispatch_margin_minutes: float | None = None,
+    concurrency: int | None = None,
 ) -> dict[str, SectorDigest]:
     """Shared sector digests by SIC code for `run_date`. Stored ones are reused unless `force`. Never raises for
     an LLM failure; past the budget or the dispatch cutoff it makes no new calls."""
@@ -190,7 +191,7 @@ async def run_sector(
         log.warning("sector: past dispatch cutoff %s; skipping %d industries", cutoff, len(todo))
         return out
 
-    sem = asyncio.Semaphore(settings.analyst_concurrency)
+    sem = asyncio.Semaphore(concurrency or settings.analyst_concurrency)
 
     async def one(industry: Industry) -> None:
         async with sem:
