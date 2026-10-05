@@ -682,8 +682,9 @@ async def analyze(
     budget: BudgetGate | None = None,
     holdings: Sequence[Holding] | None = None,
     shared: SharedContext | None = None,
+    concurrency: int | None = None,
 ) -> dict[str, TickerDigest]:
-    """With a deadline: no new analyst calls after deadline - BATCH_FALLBACK_MARGIN_MINUTES, and calls still
+    """`concurrency` defaults to ANALYST_CONCURRENCY. With a deadline: no new analyst calls after deadline - BATCH_FALLBACK_MARGIN_MINUTES, and calls still
     running at the deadline are canceled. Those tickers get a degraded digest with cause "deadline".
 
     With a budget gate: it is checked right before each analyst dispatch, in `dispatch_order`. Once today's
@@ -715,7 +716,7 @@ async def analyze(
         storage.upsert_ticker_digest(run_date, digest, model=tag, input_tokens=None, output_tokens=None)
         out[symbol] = digest
 
-    sem = asyncio.Semaphore(settings.analyst_concurrency)
+    sem = asyncio.Semaphore(concurrency or settings.analyst_concurrency)
 
     async def one(raw: RawTickerData) -> None:
         if reusable(raw.symbol):

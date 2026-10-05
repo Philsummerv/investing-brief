@@ -508,8 +508,9 @@ class ClaudeClient:
         outcome = item.result
         if outcome.type == "succeeded":
             message = outcome.message
-            result = LLMResult(text=_text_of(list(message.content)), stop_reason=message.stop_reason or "",
-                               model=message.model)  # fmt: skip
+            blocks = list(message.content)
+            result = LLMResult(text=_text_of(blocks), stop_reason=message.stop_reason or "", model=message.model,
+                               source_urls=_collect_urls(blocks))  # fmt: skip
             usage = _Usage()
             usage.add(message.usage)
             usage.fill(result)
@@ -631,6 +632,86 @@ class LazyClaudeClient:
         self, reqs: dict[str, LLMRequest], *, tag: str, deadline: datetime | None = None
     ) -> dict[str, LLMResult | LLMError]:
         return await self._get().run_batch(reqs, tag=tag, deadline=deadline)
+
+
+class BatchingLLM:
+    """Sends concurrent `complete` calls through the Batches API (50% off) instead of one by one.
+
+    Calls that arrive within `gather_seconds` of each other share a batch, so the analysts' (or the sector step's)
+    research calls go out together, then their structuring calls. Each batch goes through `run_batch`, which
+    waits until `deadline_for(tag) - BATCH_FALLBACK_MARGIN_MINUTES` and then finishes what is left with
+    synchronous calls, so a slow batch costs full price, not a missed digest. Past that cutoff `run_batch`
+    goes straight to synchronous calls. Callers keep their own per-item timeouts; a caller that gives up just
+    stops waiting for its result.
+    """
+
+    def __init__(
+        self,
+        inner: LLMClient,
+        *,
+        deadline_for: Callable[[str], datetime],
+        gather_seconds: float = 2.0,
+        sleep: Callable[[float], Awaitable[None]] | None = None,
+    ) -> None:
+        self._inner = inner
+        self._deadline_for = deadline_for
+        self._gather_seconds = gather_seconds
+        self._sleep = sleep or asyncio.sleep
+        self._pending: list[tuple[str, LLMRequest, asyncio.Future[LLMResult]]] = []
+        self._flusher: asyncio.Task[None] | None = None
+        self._batches: set[asyncio.Task[None]] = set()
+
+    async def complete(self, req: LLMRequest, *, tag: str) -> LLMResult:
+        future: asyncio.Future[LLMResult] = asyncio.get_running_loop().create_future()
+        self._pending.append((tag, req, future))
+        if self._flusher is None:
+            self._flusher = asyncio.create_task(self._flush_soon())
+        return await future
+
+    async def run_batch(
+        self, reqs: dict[str, LLMRequest], *, tag: str, deadline: datetime | None = None
+    ) -> dict[str, LLMResult | LLMError]:
+        return await self._inner.run_batch(reqs, tag=tag, deadline=deadline)
+
+    async def _flush_soon(self) -> None:
+        await self._sleep(self._gather_seconds)
+        pending, self._pending, self._flusher = self._pending, [], None
+        groups: dict[datetime, list[tuple[str, LLMRequest, asyncio.Future[LLMResult]]]] = {}
+        for item in pending:
+            groups.setdefault(self._deadline_for(item[0]), []).append(item)
+        for deadline, items in groups.items():
+            task = asyncio.create_task(self._send(items, deadline))
+            self._batches.add(task)
+            task.add_done_callback(self._batches.discard)
+
+    async def _send(
+        self, items: list[tuple[str, LLMRequest, asyncio.Future[LLMResult]]], deadline: datetime
+    ) -> None:
+        # Batch tag = the stage prefix ("analyst", "sector") so usage rows keep their stage; custom ids carry the rest.
+        tag = items[0][0].split(":", 1)[0]
+        ids: dict[str, asyncio.Future[LLMResult]] = {}
+        reqs: dict[str, LLMRequest] = {}
+        for item_tag, req, future in items:
+            base = re.sub(r"[^A-Za-z0-9_-]", "-", item_tag.split(":", 1)[-1])[:56] or "req"
+            cid, n = base, 1
+            while cid in reqs:
+                n += 1
+                cid = f"{base}-{n}"
+            reqs[cid], ids[cid] = req, future
+        try:
+            results: dict[str, LLMResult | LLMError] = await self._inner.run_batch(
+                reqs, tag=tag, deadline=deadline
+            )
+        except LLMError as exc:
+            results = dict.fromkeys(reqs, exc)
+        for cid, future in ids.items():
+            if future.done():  # the caller stopped waiting (its own deadline)
+                continue
+            result = results.get(cid) or LLMError(f"{tag}:{cid}: no batch result")
+            if isinstance(result, LLMResult):
+                future.set_result(result)
+            else:
+                future.set_exception(result)
 
 
 async def execute(

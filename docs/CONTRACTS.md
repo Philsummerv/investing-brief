@@ -509,9 +509,9 @@ with "market closed"; `weekend_recap` is ignored in the MVP, D6). Deadlines are 
 | Stage | Cloud Scheduler trigger | Cloud Run Job | Hard deadline | What happens at the deadline |
 |---|---|---|---|---|
 | collect | 04:30 Mon–Fri | `research-collect` | 04:45 | Stop. Symbols not collected get a row whose `errors` contains `"collect: deadline"`. |
-| macro (runs first) | 04:45 Mon–Fri | `research-analyze` | soft 05:05 (`DEADLINE_MACRO_ET`) | No new call after 05:05; an in-flight call is cancelled at 05:05 and the index-quote fallback digest is written (no `macro_items`). |
-| sector step (inside analyze, before the analysts) | after macro | `research-analyze` | soft 05:15 (`DEADLINE_SECTOR_ET`) | No new industry call after 05:15; in-flight calls are cancelled and get an empty `fallback` [sector digest](#sector-digest). Analysts then use only what they find. |
-| analyze | after the sector step | `research-analyze` | 05:45 | No new analyst calls after deadline − 10 min; in-flight calls are cancelled at the deadline. Unfinished tickers get a [degraded digest](#degraded-digests) (cause `deadline`). |
+| macro (alongside the sector step) | 04:45 Mon–Fri | `research-analyze` | soft 05:15 (`DEADLINE_MACRO_ET`) | Always synchronous. One attempt is cut off after `MACRO_ATTEMPT_TIMEOUT_MINUTES` (15) and retried once if at least `MACRO_MIN_RETRY_MINUTES` (6) remain. No new call after 05:15; an in-flight call is cancelled then and the index-quote fallback digest is written (no `macro_items`). The analysts start only after macro and the sector step have both finished. |
+| sector step (inside analyze, before the analysts) | 04:45, alongside macro | `research-analyze` | soft 05:15 (`DEADLINE_SECTOR_ET`) | Calls go through the Batches API (research batches wait until 04:55, structuring batches until 05:05, then sync). No new industry call after 05:15; in-flight calls are cancelled and get an empty `fallback` [sector digest](#sector-digest). Analysts then use only what they find. |
+| analyze | after the sector step and macro | `research-analyze` | 05:45 | Calls go through the Batches API (research batches wait until 05:25, structuring batches until 05:35, then sync). No new analyst calls after deadline − 10 min; in-flight calls are cancelled at the deadline. Unfinished tickers get a [degraded digest](#degraded-digests) (cause `deadline`). |
 | compose | 05:45 Mon–Fri | `research-compose` (runs compose, then review) | 06:15 | Batch cancelled at deadline − 10 min; the rest run synchronously. Users still without a brief at 06:15 get none today (archive shows unavailable) and the founder is alerted. |
 | review | immediately after compose | same job | 06:50 | Batch cancelled at deadline − 10 min; the rest run synchronously. Briefs not reviewed by 06:50 stay `pending`, are never sent, and trigger an alert. |
 | deliver | every 15 min, every day | `research-deliver` | none | Sends due briefs. Also runs the watchdog: alerts on missing or late stages and on briefs still undelivered 10 min after their time. |
@@ -521,6 +521,13 @@ Batch → sync fallback: `run_batch(reqs, deadline)` polls until `deadline − B
 then cancels the batch, keeps every result that already succeeded, and completes the rest with the
 synchronous Messages API (bounded by `LLM_SYNC_CONCURRENCY`). Anything unfinished at the deadline is
 reported as an error for that user.
+
+Sector and analyst batches (2026-10-05): in a scheduled run those calls go through `BatchingLLM`, which sends
+calls that arrive together (within `BATCH_GATHER_SECONDS`, 2) as one batch through `run_batch`. A research
+batch's deadline is the stage deadline − `RESEARCH_BATCH_RESERVE_MINUTES` (10), so a research call that falls
+back to sync still leaves time for its structuring call. In batch mode `ANALYST_BATCH_CONCURRENCY` (50)
+tickers are dispatched at once, and the D5 budget gate sees only spend recorded before dispatch. Macro never
+uses batches. Manual runs with `--no-batch` or `--ignore-deadlines` stay synchronous.
 
 Brief date: the pipeline's ET date. It equals the user-local date at every allowed delivery time
 (07:00–21:00 local in any US timezone), which keeps the "brief date = user-local date" rule true.
@@ -817,3 +824,4 @@ Don't point the web-search agents at Haiku 4.5: it lacks the `web_search_2026020
 | 2026-10-04 | New §source-domains: `SEARCH_DOMAINS` (web search) vs `SOURCE_DOMAINS` (citations), automatic removal of crawler-blocked domains, seven candidate sources | Architect (Winston) |
 | 2026-10-04 | §Environment variables: model defaults table (`MODEL_COMPOSER` = `claude-haiku-4-5` for brief writing; research and reviewer stay `claude-sonnet-5`) | Architect (Winston) |
 | 2026-10-04 | PRD F27 (Story 3.11): `fundamentals` gains 52-week high/low, beta, dividend yield, net margin, revenue and EPS growth, debt to equity, forward P/E, 10-day average volume (Finnhub field names noted); `quote.change`; new `technicals` (SMA 50/200, RSI 14, volume vs 10-day average) behind `TECHNICALS_ENABLED`; digest and brief holdings carry `quote` and `technicals`; signal words banned in brief text. | Dev (James) |
+| 2026-10-05 | §pipeline-schedule: macro runs alongside the sector step with soft deadline 05:15 (was 05:05), attempt timeout and one retry; sector and analyst calls use batches with a research reserve and the sync fallback | Dev (James) |

@@ -199,12 +199,26 @@ class Settings(BaseSettings):
     deadline_analyze_et: time = time(5, 45)
     # Soft deadlines inside the analyze window (QA S1): past them, macro uses its index-quote fallback and the shared
     # sector step stops, so the ticker analysts keep about 30 minutes. No dispatch margin applies to these two.
-    deadline_macro_et: time = time(5, 5)
+    # Macro runs alongside the sector step (both from 04:45), so it gets the same 30-minute window (2026-10-05:
+    # the old 05:05 cut off a slow macro call mid-flight).
+    deadline_macro_et: time = time(5, 15)
     deadline_sector_et: time = time(5, 15)
+    # Macro is one synchronous call pair a day. One attempt is cut off after this long and retried once if at
+    # least `macro_min_retry_minutes` remain before its deadline (a normal run takes about 8 minutes).
+    macro_attempt_timeout_minutes: float = 15.0
+    macro_min_retry_minutes: float = 6.0
     deadline_compose_et: time = time(6, 15)
     deadline_review_et: time = time(6, 50)
     # Batches stop being polled, and analysts stop being dispatched, this long before the deadline.
     batch_fallback_margin_minutes: float = 10.0
+    # Sector and analyst calls go through the Batches API when the run has deadlines (research.agents.claude_client
+    # BatchingLLM). Research batches stop waiting this much earlier than the structuring batches, so a research
+    # call that falls back to sync still leaves time for its structuring call.
+    research_batch_reserve_minutes: float = 10.0
+    batch_gather_seconds: float = 2.0
+    # With batching, analysts wait on the batch rather than on the API, so more of them are dispatched at once and
+    # share one batch. The budget gate then sees only spend recorded before dispatch.
+    analyst_batch_concurrency: int = Field(default=50, ge=1)
 
     # "stub" is a no-network test seam (research/collect/stub_provider.py); refused in Cloud Run.
     market_data_provider: Literal["finnhub", "stub"] = "finnhub"

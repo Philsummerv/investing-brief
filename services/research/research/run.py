@@ -8,13 +8,13 @@ import json
 import logging
 import sys
 from collections.abc import Callable, Sequence
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import httpx
 from pydantic import SecretStr
 
-from research.agents.claude_client import LazyClaudeClient, LLMClient
+from research.agents.claude_client import BatchingLLM, LazyClaudeClient, LLMClient
 from research.agents.composer import compose, context_for
 from research.agents.digest_utils import is_degraded, is_limited, is_unavailable
 from research.agents.macro import run_macro
@@ -183,6 +183,17 @@ def write_dry_run_outputs(
         log.info("dry-run: wrote %s (review_status=%s)", folder, record.review_status)
 
 
+def batched(llm: LLMClient, settings: Settings, deadline: datetime) -> BatchingLLM:
+    """Sector and analyst calls through the Batches API. Research calls stop waiting on their batch
+    RESEARCH_BATCH_RESERVE_MINUTES before the structuring calls do, so a sync fallback still leaves room for both."""
+    reserve = timedelta(minutes=settings.research_batch_reserve_minutes)
+    return BatchingLLM(
+        llm,
+        deadline_for=lambda tag: deadline - reserve if tag.endswith(":research") else deadline,
+        gather_seconds=settings.batch_gather_seconds,
+    )
+
+
 def stage_deadlines(settings: Settings, run_date: date) -> dict[str, datetime]:
     """docs/CONTRACTS.md#pipeline-schedule. Macro and the shared sector step have soft deadlines inside the analyze
     window, so the ticker analysts keep most of it; deliver has none."""
@@ -279,7 +290,8 @@ async def run_pipeline(
                 missed = sum(1 for r in results.values() if "collect: deadline" in r.errors)
                 run.counts = {"symbols": len(symbols), "collected": len(results) - missed, "failed": missed}
                 run.partial, run.deadline_missed = missed > 0, missed > 0
-        if "macro" in research_stages:
+
+        async def macro_stage() -> None:
             with StageRun(storage, run_date, "macro", deadline=deadlines.get("macro"), clock=clock) as run:
                 await run_macro(
                     storage, llm, settings, run_date, force=args.force, http=http, market=market,
@@ -289,26 +301,44 @@ async def run_pipeline(
                 degraded = stored is None or stored.model == "fallback"
                 run.counts = {"degraded": 1} if degraded else {"analyzed": 1}
                 run.partial = degraded
-        if "analyze" in research_stages:
-            with StageRun(
-                storage, run_date, "analyze", deadline=deadlines.get("analyze"), clock=clock
-            ) as run:
-                # Shared sector items, once per SIC industry (Story 3.9), before the analysts that attach them.
-                budget = BudgetGate(storage, settings, http=http, clock=clock)
-                await run_sector(
-                    storage, llm, settings, run_date,
-                    storage.get_raw_ticker_data(run_date, symbols).values(),
-                    force=args.force, budget=budget, deadline=deadlines.get("sector"), clock=clock,
-                    dispatch_margin_minutes=0,
-                )  # fmt: skip
-                await analyze(
-                    storage, llm, settings, run_date, symbols, force=args.force,
-                    deadline=deadlines.get("analyze"), clock=clock,
-                    budget=budget,
-                    holdings=storage.list_holdings([p.user_id for p in profiles]) if profiles else [],
-                )  # fmt: skip
-                run.counts, run.deadline_missed = _analyze_counts(storage, run_date, symbols)
-                run.partial = run.counts["degraded"] > 0 or run.counts["failed"] > 0
+
+        # Macro (synchronous) runs alongside the sector step; the analysts wait for both, since they attach macro
+        # and sector items (docs/CONTRACTS.md#pipeline-schedule).
+        macro_task = asyncio.create_task(macro_stage()) if "macro" in research_stages else None
+        if macro_task is not None:
+            await asyncio.sleep(0)  # let macro start (and log its ledger row) before the sector step
+        try:
+            if "analyze" in research_stages:
+                with StageRun(
+                    storage, run_date, "analyze", deadline=deadlines.get("analyze"), clock=clock
+                ) as run:
+                    # Shared sector items, once per SIC industry (Story 3.9), before the analysts that attach them.
+                    budget = BudgetGate(storage, settings, http=http, clock=clock)
+                    sector_deadline, analyze_deadline = deadlines.get("sector"), deadlines.get("analyze")
+                    batching = use_batch and sector_deadline is not None and analyze_deadline is not None
+                    concurrency = settings.analyst_batch_concurrency if batching else None
+                    await run_sector(
+                        storage, batched(llm, settings, sector_deadline) if batching else llm, settings, run_date,
+                        storage.get_raw_ticker_data(run_date, symbols).values(),
+                        force=args.force, budget=budget, deadline=sector_deadline, clock=clock,
+                        dispatch_margin_minutes=0, concurrency=concurrency,
+                    )  # fmt: skip
+                    if macro_task is not None:
+                        await asyncio.gather(
+                            macro_task, return_exceptions=True
+                        )  # its StageRun records a failure
+                    await analyze(
+                        storage, batched(llm, settings, analyze_deadline) if batching else llm, settings, run_date,
+                        symbols, force=args.force, deadline=analyze_deadline, clock=clock, budget=budget,
+                        holdings=storage.list_holdings([p.user_id for p in profiles]) if profiles else [],
+                        concurrency=concurrency,
+                    )  # fmt: skip
+                    run.counts, run.deadline_missed = _analyze_counts(storage, run_date, symbols)
+                    run.partial = run.counts["degraded"] > 0 or run.counts["failed"] > 0
+        finally:
+            outcome = await asyncio.gather(macro_task, return_exceptions=True) if macro_task else []
+        if outcome and isinstance(outcome[0], BaseException):
+            raise outcome[0]  # as before the macro step ran concurrently: a crash fails the job
         if "compose" in research_stages:
             with StageRun(
                 storage, run_date, "compose", deadline=deadlines.get("compose"), clock=clock
