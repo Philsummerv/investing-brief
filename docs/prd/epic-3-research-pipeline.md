@@ -1,7 +1,7 @@
 # Epic 3: Morning research pipeline
 
-> Re-sharded by the PO ("Sarah") on 2026-10-04 from `docs/prd.md` v0.7.2 (first sharded 2026-09-16 from v0.3). **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
-> Precedence: product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F26) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > architecture > plan.
+> Re-sharded by the PO ("Sarah") on 2026-10-04 from `docs/prd.md` v0.7.3 (first sharded 2026-09-16 from v0.3). **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
+> Precedence: product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F27) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > architecture > plan.
 
 ## Sharding notes (PO)
 - **Covers:** FR11–FR17, FR40 (Sunday collection), NFR5, NFR15–NFR18. Decisions: D4, D5, D6, D7, D9; SEC EDGAR + Finnhub founder-only, behind `MarketDataProvider`.
@@ -26,6 +26,7 @@
   - **Amended:** 3.4 AC5 (new digest shape), 3.5 AC4 (shared macro and policy items), 3.7 AC3/AC4 (no inbound email check; founder loop asks in web chat, F8). FR14 quiet rule: commentary items or a shared sector item wake a ticker, macro news alone doesn't (D19, founder to confirm).
   - **Load for dev:** CONTRACTS §raw-ticker-data, §ticker-digest, §four-sections, §degraded-digests (v0.5 changes). Code conflict: PRD §7.1 C18 (the analyst's move-based materiality rubric is replaced).
 - **v0.6 (2026-10-02):** D19 confirmed (F10). F11: commentary is not collected or researched while `COMMENTARY_SECTION_ENABLED=false` (3.9 AC1, AC4; 3.10 AC4). F12: unrated items read "Unable to determine accurate importance rating". F17: only sector items rated ≥ `SECTOR_WAKE_MIN_IMPORTANCE` (default 3) wake a quiet ticker (3.9 AC3–AC4, 3.10 AC3). F18: macro runs first with a soft deadline of 05:05 ET, the sector step next with 05:15 ET (new 3.5 AC5, 3.9 AC3). F19: revenue derived as market cap ÷ price-to-sales on the free Finnhub plan (3.9 AC1). These are already in CONTRACTS and code (PRs #7, #8 and later QA fixes).
+- **v0.7.3 (2026-10-04), F27:** **Story 3.11 (new):** more figures on the web stock card, all from data by code (extra `/stock/metric` figures, the quote's move and dollar change, a neutral 52-week range bar), price-history figures (50/200-day averages, 14-day RSI, volume vs 10-day average) computed in code behind `TECHNICALS_ENABLED` (off: no daily candles on Finnhub's free plan), and a plain explanation for every figure (first slice of Story 11.2). Trading-signal words are banned in prompts and brief text (`signal_language`). Load for dev: CONTRACTS §raw-ticker-data, §ticker-digest, §brief, §four-sections; front-end spec §14.3, §14.5.
 
 ### E3: Morning research pipeline
 **Goal:** every trading day by 05:45 ET, each unique held ticker has a shared digest, organized in the four F9 sections with an importance rating on every item, and the market has one digest, within the daily LLM budget. Every Sunday, the coming week's calendar is collected for the week-ahead brief (Story 3.8).
@@ -101,6 +102,7 @@ As a user, I want every holding researched in the same four sections, with each 
 3. Shared macro and sector items (Stories 3.5, 3.9) are attached to a ticker only with a stated link, rated for that ticker. *(v0.6, F17)* Sector items rated below the wake threshold still reach tickers that are analyzed for another reason. Key figures are copied into the digest by code from `raw_ticker_data`, never by the model. `materiality` = the highest item importance across the four sections (0 when all are empty); the deprecated `developments` list is filled by code from the sections for older readers (CONTRACTS).
 4. Quiet digests have four empty sections. Limited-coverage degraded digests put their items in `sections.company` with `importance: null` (D21; shown as "Unable to determine accurate importance rating", F12). *(v0.6, F11)* While the commentary switch is off, `sections.commentary` is always empty and the analyst is not asked to research it. Fixture tests (fake LLM) cover: a normal day with all four sections, a ticker with only company news, a quiet ticker, a macro item without a link (rejected), a rating outside 1–5 (rejected), and a degraded digest.
 5. The added cost per analyzed ticker is measured (FR17) and reported in the soak (Story 6.7) against the NFR18 target.
+
 
 **Story 3.11: More figures on the stock card (price context, price-history figures, explanations)** *(added in v0.7.3, F27; after 3.9 and 4.11)*
 As a reader, I want more numbers on each stock card, each with a plain explanation, so that I can see the company's situation at a glance and learn what the numbers mean.

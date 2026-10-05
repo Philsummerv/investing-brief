@@ -23,7 +23,7 @@ function FigureItem({ figure }: { figure: Figure }) {
   return (
     <li className="min-w-0">
       <details className="group">
-        <summary className="flex cursor-pointer list-none flex-wrap items-baseline gap-x-2 rounded-md py-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden">
+        <summary className="flex min-h-[44px] cursor-pointer list-none flex-wrap items-center gap-x-2 rounded-md py-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:min-h-0 sm:items-baseline [&::-webkit-details-marker]:hidden">
           <span className="text-fg-3 underline decoration-line-dot decoration-dotted underline-offset-4">{figure.label}</span>
           <span className="font-mono tabular-nums text-fg">{figure.value}</span>
           <span className="sr-only">, show what this means</span>
@@ -65,8 +65,10 @@ function FiguresBand({ figures }: { figures: StockFigures }) {
       <div className="flex flex-wrap items-center gap-x-7 gap-y-2.5">
         {figures.price ? (
           <details className="group">
-            <summary className="flex cursor-pointer list-none flex-wrap items-baseline gap-x-2 rounded-md py-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden">
-              <span className="text-fg-3 underline decoration-line-dot decoration-dotted underline-offset-4">Price</span>
+            <summary className="flex min-h-[44px] cursor-pointer list-none flex-wrap items-center gap-x-2 rounded-md py-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:min-h-0 sm:items-baseline [&::-webkit-details-marker]:hidden">
+              <span className="text-fg-3 underline decoration-line-dot decoration-dotted underline-offset-4">
+                {figures.price.label}
+              </span>
               <span className="font-mono text-[15px] font-semibold tabular-nums text-fg">{figures.price.price}</span>
               <PriceChange percent={figures.price.changePct} />
               {figures.price.change ? (

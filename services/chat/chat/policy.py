@@ -345,6 +345,15 @@ _DIRECTIVE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
         re.compile(r"\bnow\s+is\s+(?:a\s+|the\s+)?(?:good|great|right|perfect|bad)\s+time\s+to\s+(?:buy|sell)\b", re.I),
     ),
     ("guarantee", re.compile(r"\bguarantee(?:d|s)?\s+(?:a\s+)?(?:returns?|profits?|gains?|income)\b", re.I)),
+    # PRD F27: trading-signal words (same list as the research service's `signal_language` rule).
+    (
+        "signal_language",
+        re.compile(
+            r"\b(?:over-?bought|over-?sold|golden\s+cross|death\s+cross|bullish|bearish|buy(?:ing)?\s+zone"
+            r"|sell(?:ing)?\s+zone|buy\s+signal|sell\s+signal|support\s+level|resistance\s+level)\b",
+            re.I,
+        ),
+    ),
 ]
 
 _NEGATION = re.compile(

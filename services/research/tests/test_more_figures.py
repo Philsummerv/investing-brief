@@ -183,3 +183,56 @@ def test_signal_words_are_banned_in_brief_text(text: str) -> None:
 )
 def test_plain_facts_are_not_flagged(text: str) -> None:
     assert find_directive_phrases(text) == []
+
+
+def test_writers_are_told_to_avoid_signal_words() -> None:
+    """QA S1: the advice policy in every writer prompt names the same words the pre-check bans."""
+    from research.agents import composer, reviewer, ticker_analyst
+    from research.policy import ADVICE_POLICY_FORMAT_ONLY, ADVICE_POLICY_GOAL_AWARE
+
+    line = (
+        "Never use trading-signal words such as overbought, oversold, golden or death cross, bullish, bearish"
+    )
+    for policy in (ADVICE_POLICY_FORMAT_ONLY, ADVICE_POLICY_GOAL_AWARE):
+        assert line in " ".join(policy.split())
+    prompts = [ticker_analyst.RESEARCH_SYSTEM, composer.composer_system("format_only"),
+               composer.composer_system("goal_aware"), reviewer.rewrite_system("format_only")]  # fmt: skip
+    for prompt in prompts:
+        assert "trading-signal words" in prompt
+    # Every word the line names is caught by the pre-check pattern.
+    for word in ("overbought", "oversold", "golden cross", "death cross", "bullish", "bearish", "buy zone",
+                 "sell zone", "buy signal", "sell signal", "support level", "resistance level"):  # fmt: skip
+        assert find_directive_phrases(f"It looks {word} today.") != [], word
+
+
+def test_limited_coverage_digests_drop_vendor_headlines_with_signal_words() -> None:
+    """QA S1: vendor headlines are copied verbatim into limited digests, so items with signal words are dropped there,
+    and the resulting brief text passes the pre-check."""
+    from research.agents.ticker_analyst import degraded_digest
+    from research.models import NewsItem, RawTickerData
+
+    raw = RawTickerData(
+        symbol="AAPL",
+        news=[
+            NewsItem(
+                headline="Apple looks overbought after rally", source="Blog", url="https://www.reuters.com/a"
+            ),
+            NewsItem(headline="Apple opens a new store", source="Reuters", url="https://www.reuters.com/b"),
+            NewsItem(
+                headline="Store news",
+                summary="Analysts turn bullish",
+                source="X",
+                url="https://www.reuters.com/c",
+            ),
+        ],
+    )
+    digest, tag = degraded_digest(raw, "AAPL", RUN_DATE, "error")
+    assert tag.startswith("fallback:limited")
+    assert [d.title for d in digest.developments] == ["Apple opens a new store"]
+    assert [i.headline for i in digest.sections.company] == ["Apple opens a new store"]
+    for item in digest.sections.company:
+        assert find_directive_phrases(f"{item.headline} {item.summary}") == []
+
+    only_signal = RawTickerData(symbol="AAPL", news=raw.news[:1])
+    _digest, tag = degraded_digest(only_signal, "AAPL", RUN_DATE, "error")
+    assert tag.startswith("fallback:unavailable")  # nothing usable left: coverage unavailable, not a bad item

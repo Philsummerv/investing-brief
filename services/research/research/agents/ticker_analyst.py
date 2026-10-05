@@ -60,6 +60,7 @@ from research.policy import (
     COVERAGE_UNAVAILABLE_HEADLINE,
     IMPORTANCE_RUBRIC,
     LIMITED_COVERAGE_PREFIX,
+    SIGNAL_WORDS,
     WHY_UNAVAILABLE_FILING,
     WHY_UNAVAILABLE_NEWS,
 )
@@ -344,6 +345,12 @@ def degraded_digest(
         if len(developments) >= 5:
             break
         if not item.url:
+            continue
+        if SIGNAL_WORDS.search(f"{item.headline} {item.summary}"):
+            # Vendor text is copied verbatim here (no model), so drop items with trading-signal words (PRD F27).
+            log.info(
+                "%s: dropping a limited-coverage news item with signal wording: %r", symbol, item.headline
+            )
             continue
         sources.append(Source(id=len(sources), title=item.headline, url=item.url, publisher=item.source))
         developments.append(

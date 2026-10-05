@@ -74,7 +74,17 @@ _NOT_ALLOWED = """\
 Not allowed: telling the user to buy/sell/hold/trim/add any security; timing calls; price targets; \
 specific allocation percentages or dollar amounts; predictions stated as fact; tax or legal \
 determinations; guarantees. Directive questions get an educational reframe plus a suggestion to \
-consult a licensed professional."""
+consult a licensed professional. Never use trading-signal words such as overbought, oversold, golden or \
+death cross, bullish, bearish, buy/sell zone or signal, support/resistance level; describe what happened \
+instead."""
+
+# PRD F27: trading-signal words. Used by the brief pre-check (rule `signal_language`) and to drop vendor headlines that
+# carry them from code-built (limited-coverage) digests. Same word list as the _NOT_ALLOWED line above.
+SIGNAL_WORDS = re.compile(
+    r"\b(?:over-?bought|over-?sold|golden cross|death cross|bullish|bearish|buy(?:ing)? zone|sell(?:ing)? zone"
+    r"|buy signal|sell signal|support level|resistance level)\b",
+    re.I,
+)
 
 # docs/CONTRACTS.md "Advice policy". format_only (the default, and every prompt that produces content
 # shared across users) must not carry the personal-relevance allowance at all.
@@ -113,7 +123,7 @@ DIRECTIVE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("guarantee", re.compile(r"\b(?:risk-free|can'?t lose|cannot lose)\b", re.I)),
     ("prediction_as_fact", re.compile(r"\bwill (?:definitely|certainly|surely) (?:rise|fall|rally|drop|go up|go down|climb|crash)\b", re.I)),
     # PRD F27 (2026-10-04): price-history figures are shown as plain facts; trading-signal words never appear.
-    ("signal_language", re.compile(r"\b(?:over-?bought|over-?sold|golden cross|death cross|bullish|bearish|buy(?:ing)? zone|sell(?:ing)? zone|buy signal|sell signal|support level|resistance level)\b", re.I)),
+    ("signal_language", SIGNAL_WORDS),
 )  # fmt: skip
 
 

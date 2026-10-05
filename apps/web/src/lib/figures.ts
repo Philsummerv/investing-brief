@@ -1,5 +1,6 @@
 import type { BriefHolding } from "@/lib/brief";
 import { keyFigures } from "@/lib/brief";
+import { formatShortDate, isIsoDate } from "@/lib/dates";
 import { FIGURE_GLOSSARY, type FigureId } from "@/lib/glossary";
 
 // The stock card's figures band (PRD F27, Story 3.11; front-end spec §14.3). Every value comes straight from the
@@ -7,7 +8,7 @@ import { FIGURE_GLOSSARY, type FigureId } from "@/lib/glossary";
 
 export type Figure = { id: FigureId; label: string; value: string; explanation: string };
 
-export type PriceLine = { price: string; changePct: number; change: string | null };
+export type PriceLine = { label: string; price: string; changePct: number; change: string | null };
 
 export type Range52w = { low: string; high: string; position: number; spoken: string };
 
@@ -50,8 +51,11 @@ export function stockFigures(holding: BriefHolding): StockFigures | null {
   const base = keyFigures(f);
   const main = (base?.parts ?? []).map((p) => fig(MAIN_IDS[p.label] ?? "pe", p.label, p.value));
 
+  const closeDay = q?.as_of?.slice(0, 10) ?? "";
   const price: PriceLine | null = q
     ? {
+        // QA nit: say which close the price is from ("Price (close of Fri, Oct 2)").
+        label: isIsoDate(closeDay) ? `Price (close of ${formatShortDate(closeDay)})` : "Price",
         price: dollars(q.price),
         changePct: q.change_pct,
         change: q.change === null ? null : `${q.change > 0 ? "+" : q.change < 0 ? "−" : ""}$${Math.abs(q.change).toFixed(2)}`,
@@ -91,6 +95,10 @@ export function stockFigures(holding: BriefHolding): StockFigures | null {
       fig("rsi", "RSI (14 days)", t.rsi_14 === null ? NA : t.rsi_14.toFixed(0)),
     );
   }
+  // Briefs written before F27 have none of the extra fields: hide "More figures" entirely instead of a list of
+  // "not available" (QA nit). With price-history figures present, the list always shows.
+  const noExtras = !t && more.every((m) => m.value === NA);
+  if (noExtras) more.length = 0;
   if (!price && main.length === 0 && more.length === 0) return null;
   const extraMeta = t?.as_of ? `price history as of ${t.as_of}` : "";
   return {
@@ -98,7 +106,7 @@ export function stockFigures(holding: BriefHolding): StockFigures | null {
     main,
     more,
     range,
-    technicalsNote: t ? null : f || q ? TECHNICALS_UNAVAILABLE : null,
+    technicalsNote: t || noExtras ? null : TECHNICALS_UNAVAILABLE,
     meta: [base?.meta ?? "", extraMeta].filter(Boolean).join("; "),
   };
 }

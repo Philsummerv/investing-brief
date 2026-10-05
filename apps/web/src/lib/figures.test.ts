@@ -41,7 +41,7 @@ function holding(extra: Record<string, unknown> = {}) {
 describe("stock card figures (PRD F27)", () => {
   it("shows the price move, the main figures, and the extra figures from data", () => {
     const f = stockFigures(holding())!;
-    expect(f.price).toEqual({ price: "$231.50", changePct: 2.25, change: "+$5.10" });
+    expect(f.price).toEqual({ label: "Price (close of Fri, Oct 2)", price: "$231.50", changePct: 2.25, change: "+$5.10" });
     expect(f.main.map((m) => [m.label, m.value])).toEqual([
       ["P/E", "35.1"],
       ["EPS (12 months)", "$6.59"],
@@ -81,6 +81,15 @@ describe("stock card figures (PRD F27)", () => {
     expect(more.volume_vs_avg).toBe("Volume vs 10-day average: 1.34×");
     expect(f.technicalsNote).toBeNull();
     expect(f.meta).toContain("price history as of 2026-10-02");
+  });
+
+  it("hides More figures for briefs written before the extra fields existed", () => {
+    const old = { pe_ratio: 35.1, eps_ttm: 6.59, revenue_ttm: null, market_cap: 3.42e12, currency: "USD", as_of: "2026-09-16", source: "finnhub", url: "" };
+    const f = stockFigures(holding({ fundamentals: old, quote: { ...quote, as_of: "" } }))!;
+    expect(f.more).toEqual([]);
+    expect(f.technicalsNote).toBeNull();
+    expect(f.price?.label).toBe("Price");
+    expect(f.main.map((m) => m.label)).toEqual(["P/E", "EPS (12 months)", "Revenue (12 months)", "Market cap"]);
   });
 
   it("handles a flat move, a missing quote, and missing figures", () => {

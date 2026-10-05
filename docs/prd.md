@@ -1,6 +1,6 @@
 # Investing Brief: Product Requirements Document (PRD)
 
-> BMAD PM output. Author: PM ("John"). Date: 2026-10-04. Status: v0.7.3, founder decisions F1–F7 (2026-09-29), F8–F9 (2026-09-30), F10–F14 (2026-10-01), F15–F20 (2026-10-02), F21–F25 (2026-10-03) and F26 (2026-10-04) applied (§1.3.2); re-sharded by the PO ("Sarah").
+> BMAD PM output. Author: PM ("John"). Date: 2026-10-04. Status: v0.7.3, founder decisions F1–F7 (2026-09-29), F8–F9 (2026-09-30), F10–F14 (2026-10-01), F15–F20 (2026-10-02), F21–F25 (2026-10-03) and F26–F27 (2026-10-04) applied (§1.3.2); re-sharded by the PO ("Sarah").
 > Inputs: `docs/brief.md` (Analyst), the approved plan (`~/.claude/plans/i-would-like-to-inherited-patterson.md`), `docs/CONTRACTS.md`, the product owner's decisions made after the brief, the founder's PRD review notes of 2026-09-29, the founder's decisions of 2026-09-30 (one-way email; four-section research with importance ratings), the founder's decisions of 2026-10-01 and 2026-10-02, the founder's growth and feature decisions of 2026-10-03 with the competitor research of the same date, and the founder's web-first decision of 2026-10-04 (relayed by the team lead).
 > **Name:** "Investing Brief" is a working description of the product, not its brand name. The brand is undecided (F14), so nothing users or the public see should present "Investing Brief" as the brand.
 > **Precedence when documents disagree:** product-owner decisions (§1.3, §1.3.2) > adopted overrides (§1.3.1) > `docs/CONTRACTS.md` > this PRD > the plan. Section 7.1 lists every known conflict.

@@ -256,3 +256,25 @@ def test_ambiguous_sms_words_still_opt_out():
     # Too ambiguous for an email reply, but by SMS these are opt-outs (CONTRACTS SMS rules).
     for text in ("cancel", "remove me", "leave me alone", "END"):
         assert classify_keyword(text) is Keyword.STOP or is_plain_language_opt_out(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The stock looks overbought right now.",
+        "RSI shows it is oversold.",
+        "A golden cross just formed.",
+        "Analysts are bullish on it.",
+        "It is near a support level.",
+    ],  # fmt: skip
+)
+def test_chat_guard_catches_signal_words(text):
+    from chat.policy import find_directive_language
+
+    assert [h.rule for h in find_directive_language(text)] == ["signal_language"]
+
+
+def test_chat_guard_allows_plain_market_facts():
+    from chat.policy import find_directive_language
+
+    assert find_directive_language("The S&P 500 entered a bear market in 2022. RSI (14 days) is 63.") == []

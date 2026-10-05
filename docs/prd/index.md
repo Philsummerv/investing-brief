@@ -1,11 +1,11 @@
 # Investing Brief PRD: Sharded Epics
 
-> Re-sharded by the PO ("Sarah") on 2026-10-04 from `docs/prd.md` v0.7.2 for the Scrum Master (first sharded 2026-09-16 from v0.3).
+> Re-sharded by the PO ("Sarah") on 2026-10-04 from `docs/prd.md` v0.7.3 for the Scrum Master (first sharded 2026-09-16 from v0.3).
 > **`docs/prd.md` stays the source of truth.** Goals, settled decisions, FR/NFR text, UI goals, technical assumptions, and the PM checklist live only there. Edit the PRD, then re-shard.
 > PO validation, follow-ups, and pending founder decisions: `docs/po-validation.md`.
 
 ## Precedence
-Product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F26) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > `docs/architecture.md` > the plan.
+Product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F27) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > `docs/architecture.md` > the plan.
 
 ## Epics
 
@@ -13,7 +13,7 @@ Product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F26) > adopted over
 |---|---|---|---|---|
 | E1 Foundation & CI | [epic-1-foundation-ci.md](epic-1-foundation-ci.md) | 1.1–1.5 | NFR9, NFR10, NFR25 | Founder accounts |
 | E2 Accounts, holdings & onboarding | [epic-2-accounts-onboarding.md](epic-2-accounts-onboarding.md) | 2.1–2.9 | FR1–FR10, NFR23–24 | E1; first invite via SQL (A1) |
-| E3 Morning research pipeline | [epic-3-research-pipeline.md](epic-3-research-pipeline.md) | 3.1–3.10 | FR11–FR17, FR40, FR42–FR43 | E1; Anthropic, Finnhub, SEC UA |
+| E3 Morning research pipeline | [epic-3-research-pipeline.md](epic-3-research-pipeline.md) | 3.1–3.11 | FR11–FR17, FR40, FR42–FR43 | E1; Anthropic, Finnhub, SEC UA |
 | E4 Brief composition, review & delivery | [epic-4-brief-delivery.md](epic-4-brief-delivery.md) | 4.1–4.11 | FR18–FR28, FR39–FR45, NFR26 | E2, E3; Resend domain (delay-notice migration landed) |
 | E5 Educational chat | [epic-5-educational-chat.md](epic-5-educational-chat.md) | 5.1–5.7 (5.5 removed by F8) | FR29–FR32, FR34–FR36 (FR33 removed) | E1 |
 | E6 Launch readiness | [epic-6-launch-readiness.md](epic-6-launch-readiness.md) | 6.1–6.7 | FR37–FR38, NFR20–22 | E1–E5; counsel, license |
@@ -23,7 +23,7 @@ Product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F26) > adopted over
 | E10 Sentiment & trends (post-MVP) | [epic-10-sentiment-trends.md](epic-10-sentiment-trends.md) | 10.1–10.3 | — | E3, go-live |
 | E11 Differentiators & growth (post-MVP, v0.7) | [epic-11-differentiators-growth.md](epic-11-differentiators-growth.md) | 11.1–11.6 (11.3 points to 8.2) | — | Go-live (6.7); 11.4 also 10DLC; 11.6 also license + counsel |
 
-48 MVP stories (39 from the PM, plus 2.8 and 3.7 added by the SM and approved by the team lead, plus 3.8, 4.8, 4.9, and 4.10 added in PRD v0.4 from the founder decisions of 2026-09-29, plus 3.9, 3.10, and 4.11 added in PRD v0.5 from the founder decisions of 2026-09-30, plus 2.9 added in PRD v0.6 from the founder decision of 2026-10-02 (F20), minus 5.5, removed by F8). E8–E11 are post-MVP (E11 added in PRD v0.7 from the founder decisions of 2026-10-03, F23–F24). Every epic leaves production deployable (PRD §5).
+49 MVP stories (39 from the PM, plus 2.8 and 3.7 added by the SM and approved by the team lead, plus 3.8, 4.8, 4.9, and 4.10 added in PRD v0.4 from the founder decisions of 2026-09-29, plus 3.9, 3.10, and 4.11 added in PRD v0.5 from the founder decisions of 2026-09-30, plus 2.9 added in PRD v0.6 from the founder decision of 2026-10-02 (F20), minus 5.5, removed by F8). E8–E11 are post-MVP (E11 added in PRD v0.7 from the founder decisions of 2026-10-03, F23–F24). Every epic leaves production deployable (PRD §5). Plus 3.11 added in PRD v0.7.3 from founder decision F27 (2026-10-04).
 
 ## Cross-cutting rules every story must respect
 - **Adopted overrides (PRD §1.3.1):**
@@ -63,6 +63,9 @@ Product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F26) > adopted over
   - **F23:** organic growth, no paid ads; marketing never promises returns or implies advice (NFR1).
   - **F24:** four differentiators after the current milestone: themes (11.1), learn as you read (11.2), filing changes (8.2, promoted), text brief and replies (11.4). Build order D22: 11.1 → 11.2 → 8.2 → 11.4. Nothing timed to market activity without counsel.
   - **F25:** beta target is investors at 2+ brokers; success measures in PRD §1.6 (Story 6.6 AC5).
+- **Founder decisions of 2026-10-04 (PRD §1.3.2):**
+  - **F26:** web-first: the website is the product; email and SMS are optional notifications (wording only, no behaviour change).
+  - **F27:** more figures on each web stock card, all from data by code with a plain explanation each (Story 3.11); price-history figures behind `TECHNICALS_ENABLED` (off on the free plan); no trading-signal words anywhere.
 - **Pre-invite gates (Story 6.4 AC6):** data license, securities counsel, PO box (D14), production models (F7), `ticker_digests` access lock (QA "L1"), Supabase leaked-password protection, Google Cloud decision before the trial ends 2026-12-30.
 
 ## Suggested cross-epic sequence
