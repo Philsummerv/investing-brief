@@ -17,11 +17,12 @@ import {
   parseBetaMaxUsers,
   type InviteProblem,
 } from "@/lib/invites";
+import { PASSWORD_UPDATED_PATH, RESET_PASSWORD_PATH, RESET_SENT, resetRedirectUrl } from "@/lib/auth-copy";
 import { requestMeta, safeNextPath } from "@/lib/request";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
-type FieldErrors = Partial<Record<"email" | "password" | "terms" | "disclaimer", string>>;
+type FieldErrors = Partial<Record<"email" | "password" | "confirm" | "terms" | "disclaimer", string>>;
 
 export type AuthState =
   | {
@@ -38,6 +39,8 @@ const credentials = z.object({
 });
 
 const CHECK_EMAIL = "Check your email to confirm your account, then log in.";
+const PASSWORD_RULE = z.string().min(8, "Password must be at least 8 characters").max(72, "Password must be at most 72 characters");
+
 const NOT_SAVED = "We couldn't finish creating your account. Nothing was saved. Try again.";
 
 export async function login(_prev: AuthState, formData: FormData): Promise<AuthState> {
@@ -163,6 +166,50 @@ export async function signup(_prev: AuthState, formData: FormData): Promise<Auth
 
   if (!data.session) return { message: CHECK_EMAIL, email };
   redirect("/onboarding/holdings");
+}
+
+function appBaseUrl(): string {
+  return (process.env.APP_BASE_URL ?? "http://localhost:3000").replace(/\/$/, "");
+}
+
+/** "Forgot password?": always answers with RESET_SENT (never reveals whether the address has an account). */
+export async function requestPasswordReset(_prev: AuthState, formData: FormData): Promise<AuthState> {
+  const parsed = z.email("Enter a valid email address").trim().toLowerCase().safeParse(formData.get("email"));
+  const email = String(formData.get("email") ?? "");
+  if (!parsed.success) return { error: parsed.error.issues[0].message, email };
+
+  const supabase = await createClient();
+  const { error } = await supabase.auth.resetPasswordForEmail(parsed.data, {
+    redirectTo: resetRedirectUrl(appBaseUrl()),
+  });
+  // Rate limits and unknown addresses get the same answer; the reason only goes to the server log.
+  if (error) console.error("requestPasswordReset: resetPasswordForEmail failed", error.message);
+  return { message: RESET_SENT, email: parsed.data };
+}
+
+/** "Set a new password", from the recovery link's session or from Settings → Change password. */
+export async function updatePassword(_prev: AuthState, formData: FormData): Promise<AuthState> {
+  const parsed = PASSWORD_RULE.safeParse(formData.get("password"));
+  if (!parsed.success) return { fieldErrors: { password: parsed.error.issues[0].message }, error: "Fix 1 problem to continue." };
+  if (formData.get("confirm") !== parsed.data) {
+    return { fieldErrors: { confirm: "The two passwords don't match." }, error: "Fix 1 problem to continue." };
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) redirect(`/login?next=${encodeURIComponent(RESET_PASSWORD_PATH)}`);
+
+  const { error } = await supabase.auth.updateUser({ password: parsed.data });
+  if (error) {
+    console.error("updatePassword: updateUser failed", error.message);
+    const same = /different from the old|same password/i.test(error.message);
+    return {
+      error: same ? "Choose a password you haven't used for this account." : "We couldn't save your new password. Try again.",
+    };
+  }
+  redirect(PASSWORD_UPDATED_PATH);
 }
 
 export async function signOut() {

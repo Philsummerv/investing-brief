@@ -358,6 +358,7 @@ def brief_holding(
                 link_to_company=item.link_to_company,
                 attribution=item.attribution,
                 source_urls=[urls[i] for i in item.source_ids if i in urls],
+                published_at=item.published_at,
             )
             for item in _sorted_items(getattr(d.sections, key))
         ][:max_items]
@@ -689,6 +690,7 @@ def finalize_brief(output: ComposerOutput | Brief, ctx: ComposeContext, base: Br
                 relevance_to_goals=goal_notes.get(c.symbol, "") if ctx.mode == "goal_aware" else "",
                 materiality=c.materiality,
                 source_urls=list(dict.fromkeys(top.source_urls)),
+                published_at=top.published_at,
             )
         )
     market_urls = [u for u in dict.fromkeys(output.market.source_urls) if u in ctx.market_urls]

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { BriefDayNotice } from "@/components/brief-status";
+import { PublishedDate, SourceLinks } from "@/components/source-links";
 import { DisclaimerBanner } from "@/components/disclaimer";
 import { Alert, Badge, ButtonLink, Card, PageHeader, linkClass } from "@/components/ui";
 import { parseBriefContent } from "@/lib/brief";
@@ -15,7 +16,8 @@ import { requireUser } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
-export default async function DashboardPage() {
+export default async function DashboardPage({ searchParams }: PageProps<"/dashboard">) {
+  const { password } = await searchParams;
   const { supabase, user } = await requireUser("/dashboard");
   const profile = await loadProfile(supabase, user.id);
   if (!profile?.onboarding_done) redirect("/onboarding/holdings");
@@ -71,6 +73,8 @@ export default async function DashboardPage() {
       />
       <DisclaimerBanner />
 
+      {password === "updated" ? <Alert tone="success">Your password has been updated.</Alert> : null}
+
       {emailOff ? (
         <Alert tone="info">
           Email summaries are off. Your brief is still here on the site each trading day.{" "}
@@ -105,11 +109,18 @@ export default async function DashboardPage() {
               </p>
               {content?.intro ? <p className="mt-1.5 text-fg-3">{content.intro}</p> : null}
               {content && content.items.length > 0 ? (
-                <ul className="mt-4 space-y-2">
+                <ul className="mt-4 space-y-3">
                   {content.items.slice(0, 3).map((item, i) => (
                     <li key={`${item.symbol}-${i}`} className="text-sm text-fg-2">
-                      <span className="mr-2 font-mono font-semibold text-fg">{item.symbol}</span>
-                      {item.headline}
+                      <p>
+                        <span className="mr-2 font-mono font-semibold text-fg">{item.symbol}</span>
+                        {item.headline}
+                      </p>
+                      {/* Story 4.12: when it was published and where it came from, like the brief page. */}
+                      <div className="mt-1 flex flex-wrap items-center gap-x-3.5 gap-y-1">
+                        <PublishedDate value={item.published_at} />
+                        <SourceLinks urls={item.source_urls} />
+                      </div>
                     </li>
                   ))}
                 </ul>

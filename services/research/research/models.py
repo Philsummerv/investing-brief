@@ -436,6 +436,7 @@ class BriefItem(BaseModel):
     relevance_to_goals: str
     materiality: int
     source_urls: list[str]
+    published_at: str | None = None  # the top item's publication time, copied by code (Story 4.12)
 
     @field_validator("materiality", mode="before")
     @classmethod
@@ -469,6 +470,7 @@ class BriefSectionItem(BaseModel):
     link_to_company: str = ""
     attribution: str = ""
     source_urls: list[str]
+    published_at: str | None = None  # copied from the digest item by code, never model-written (Story 4.12)
 
 
 class BriefHolding(BaseModel):

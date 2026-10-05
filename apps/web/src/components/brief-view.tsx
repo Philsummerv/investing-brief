@@ -3,15 +3,14 @@ import {
   COMMENTARY_COMING_SOON,
   SECTION_TITLES,
   hasNews,
-  hostname,
   importanceLabel,
   orderedSections,
-  safeUrl,
   significanceLabel,
 } from "@/lib/brief";
 import { formatShortDate, isIsoDate } from "@/lib/dates";
 import { type Figure, type StockFigures, stockFigures } from "@/lib/figures";
 import { FIGURE_GLOSSARY } from "@/lib/glossary";
+import { PublishedDate, SourceLinks } from "@/components/source-links";
 import { ImportancePill, PriceChange, cn } from "@/components/ui";
 
 /**
@@ -109,29 +108,6 @@ function FiguresBand({ figures }: { figures: StockFigures }) {
 // Separation hierarchy (spec §14.4): stocks are separate cards (strongest), the four categories get a
 // coloured 2px rule + square, and items inside a category get a dotted line.
 
-function SourceLinks({ urls, className }: { urls: string[]; className?: string }) {
-  const safe = urls.map(safeUrl).filter((u): u is string => Boolean(u));
-  if (safe.length === 0) return null;
-  return (
-    <span className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-fg-3", className)}>
-      <span>Sources:</span>
-      {safe.map((url) => (
-        <a
-          key={url}
-          href={url}
-          target="_blank"
-          rel="noopener noreferrer nofollow"
-          className="inline-flex min-h-6 items-center text-link hover:text-link-hover hover:underline"
-        >
-          {hostname(url)}
-          <span aria-hidden>&nbsp;↗</span>
-          <span className="sr-only"> (opens in a new tab)</span>
-        </a>
-      ))}
-    </span>
-  );
-}
-
 /**
  * Significance badge (spec §5.2): five neutral squares + a text label, one hue at every level.
  * No red/green/amber, no "Major"/"Critical". Level 0 gets no badge.
@@ -189,6 +165,7 @@ function SectionItemView({ item, section }: { item: BriefSectionItem; section: S
       <div className="mt-0.5 flex flex-wrap items-center gap-x-3.5 gap-y-2">
         {/* FR43: one neutral style for every value; no colour, arrows, or icons. */}
         <ImportancePill label={importanceLabel(item.importance)} />
+        <PublishedDate value={item.published_at} />
         <SourceLinks urls={item.source_urls} />
       </div>
     </li>

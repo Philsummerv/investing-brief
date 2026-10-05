@@ -47,6 +47,7 @@ Founder decision (PRD F26): **the website is the product; email and SMS are opti
 | 2026-09-16 | 0.2.1 | F15: §3.3 flow F3 SMS delivery window is 8:00 AM-8:45 PM (TCPA margin, matches CONTRACTS). One-line fix by the Architect at the lead's request. | Winston (Architect) |
 | 2026-10-04 | 0.3.1 | §1.2.1 Positioning: web-first (PRD F26). Copy in §3.3 flow and wireframe, §3.7 edge case, §4.4 states, §11.4 and §11.6 updated to "will be ready … by", "email summary", "Notifications"; holdings step drops "Share counts are optional" in `format_only`. | Sally (UX) |
 | 2026-10-02 | 0.3 | §14 Visual design v2 (founder-approved "modern finance app" look): dark-first tokens, Geist type, stock-card separation hierarchy, category colours, price-move colours. Supersedes the web parts of §5.1 and §6 where they conflict. Email (§4.10) is unchanged. | Sally (UX) |
+| 2026-10-05 | 0.3.2 | §11.6: forgot/reset/change password copy (Story 2.1, G8 done); item dates on the brief page and dashboard, and source links on dashboard headlines (Story 4.12). | Dev (James) |
 
 ---
 
@@ -853,6 +854,14 @@ Tone rules: no apology spirals, no "great question", no judgment of the user's h
 | Settings stop confirm | "Stop daily brief emails? You'll still be able to read briefs in your archive." [Stop emails] [Cancel] |
 | Delete account | "Delete your account? This permanently deletes your profile, holdings, briefs, and chat history. We keep a record of your consent and opt-out choices, as the law requires, without your name or email. Type DELETE to confirm." |
 | Holdings timing (D10) | "Holdings added now are covered from the next trading day." |
+| Login: forgot password (Story 2.1) | Link under the password field: "Forgot password?" → `/forgot-password` |
+| Forgot password page | Title "Reset your password". Body "Enter the email you use for your account. We'll send a link to set a new password." Field "Email" (hint "The address you use to log in."). Button "Send reset link". Footer "Remembered it? [Log in]" |
+| Reset link sent (always the same, never says whether an account exists) | "If an account exists for that address, we've sent a link to set a new password. The link works once and expires soon." [Back to log in] |
+| Set a new password page (`/account/reset-password`) | Title "Set a new password", "For {email}". Fields "New password" (hint "At least 8 characters.") and "Confirm new password". Button "Save new password". Errors: "Password must be at least 8 characters", "The two passwords don't match.", "Choose a password you haven't used for this account.", "We couldn't save your new password. Try again." |
+| Password saved | Dashboard success alert: "Your password has been updated." |
+| Expired or used link | On `/login?error=confirm`: "That link is invalid or has expired. If it was a password reset link, [request a new one]." |
+| Settings → Account | Row "Password" / "Change the password you use to log in." with a secondary button "Change password" → `/account/reset-password` |
+| Item date (Story 4.12) | A short grey date ("Oct 2") after the importance pill and before the source links, on brief-page items and dashboard headlines; screen readers hear "Published Oct 2". Timestamps use US Eastern time. No date when the item has none |
 
 ### 11.7 Beginner glossary tooltip pattern
 - Trigger: the first occurrence of a KB term per section, as a dotted-underlined button. Panel (≤ 40 words): **Term** + a plain definition + "Learn more in chat".
@@ -874,7 +883,7 @@ Paths are relative to `apps/web/src/` unless noted. Severity: **must** = complia
 | G5 | `questionnaire-form.tsx` | "Send a weekend recap" checkbox is shown (D6: hidden) | must |
 | G6 | `app/(auth)/actions.ts`, `auth-forms.tsx`, `signup/page.tsx` | No invite check, beta cap, or private-beta copy (FR2, 3.9, 11.6) | must |
 | G7 | `app/(auth)/auth-forms.tsx` | One combined checkbox. FR3/Story 2.1 need separate Terms and Disclaimer checkboxes (11.2) | must |
-| G8 | `app/(auth)/login/page.tsx` | No "Forgot password" / reset flow (Story 2.1 AC2) | must |
+| G8 | `app/(auth)/login/page.tsx` | ~~No "Forgot password" / reset flow (Story 2.1 AC2)~~ **Done 2026-10-05** (`/forgot-password`, `/account/reset-password`, Settings → Change password) | must |
 | G9 | `app/page.tsx` | Landing copy promises things the product doesn't do in `format_only` or with SMS off: "Your goals, time horizon… shape how each brief is framed", "ranked by… how much of your portfolio it touches", "by email or text", "Get your first brief" (invite-only) (NFR1, 4.1) | must |
 | G10 | `components/holdings/holdings-editor.tsx` | Hint "Used to rank news by how much you hold" is false in `format_only`. Watchlist lets onboarding continue with **zero holdings**, which leads to no brief ever (FR18). No D10 timing note or D9 fund note | must |
 | G11 | `app/chat/chat-client.tsx` | Suggestion "What does today's news mean for my goals?" invites goal framing in `format_only` | must |

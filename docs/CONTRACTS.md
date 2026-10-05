@@ -224,7 +224,8 @@ reason.
     // DEPRECATED (v0.5): kept, derived by code from `holdings`, until Story 4.11 ships the new renderer and archive.
     // format_only: ordered by materiality desc, then symbol; relevance_to_goals is always "".
     // goal_aware: ordered by materiality x position weight; relevance_to_goals may be filled.
-    { "symbol": "AAPL", "headline": "", "body": "", "relevance_to_goals": "", "materiality": 0-5, "source_urls": [""] }
+    { "symbol": "AAPL", "headline": "", "body": "", "relevance_to_goals": "", "materiality": 0-5, "source_urls": [""],
+      "published_at": "ISO8601" | null }   // the top item's publication time, copied by code (Story 4.12)
   ],
   "quiet_holdings": ["MSFT", "VTI"],          // no material news today (DEPRECATED v0.5: derived from `holdings`)
   "upcoming": [ { "date": "", "symbol": "", "event": "" } ],
@@ -263,7 +264,9 @@ reason.
 // current digests, so a reviewer rewrite (and the brief's earlier wording) is applied only when the item at that
 // position still has the same category, importance, and source_urls as in the brief under review; otherwise it is
 // skipped and the item keeps its digest wording (QA L3). The re-review then checks the whole brief.
-{ "headline": "", "summary": "", "importance": 1-5 | null, "category": "", "link_to_company": "", "attribution": "", "source_urls": [""] }
+{ "headline": "", "summary": "", "importance": 1-5 | null, "category": "", "link_to_company": "", "attribution": "", "source_urls": [""],
+  "published_at": "ISO8601" | null }   // Story 4.12: copied from the digest's SectionItem by code, never model-written;
+                                      // null (or absent in older briefs) shows no date
 ```
 
 ## Four-section research and importance ratings {#four-sections}
@@ -817,3 +820,4 @@ Don't point the web-search agents at Haiku 4.5: it lacks the `web_search_2026020
 | 2026-10-04 | New §source-domains: `SEARCH_DOMAINS` (web search) vs `SOURCE_DOMAINS` (citations), automatic removal of crawler-blocked domains, seven candidate sources | Architect (Winston) |
 | 2026-10-04 | §Environment variables: model defaults table (`MODEL_COMPOSER` = `claude-haiku-4-5` for brief writing; research and reviewer stay `claude-sonnet-5`) | Architect (Winston) |
 | 2026-10-04 | PRD F27 (Story 3.11): `fundamentals` gains 52-week high/low, beta, dividend yield, net margin, revenue and EPS growth, debt to equity, forward P/E, 10-day average volume (Finnhub field names noted); `quote.change`; new `technicals` (SMA 50/200, RSI 14, volume vs 10-day average) behind `TECHNICALS_ENABLED`; digest and brief holdings carry `quote` and `technicals`; signal words banned in brief text. | Dev (James) |
+| 2026-10-05 | Story 4.12: brief `BriefSectionItem` and the deprecated `items[]` gain `published_at` (copied from the digest by code, nullable); the web shows it as a short grey date ("Oct 2", US Eastern) next to the sources on the brief page and the dashboard. | Dev (James) |

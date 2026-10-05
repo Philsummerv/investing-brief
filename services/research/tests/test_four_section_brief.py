@@ -362,3 +362,14 @@ def test_quote_and_technicals_are_copied_into_the_holding_by_code() -> None:
     storage.upsert_ticker_digest(RUN_DATE, d, model="claude-opus-5", input_tokens=1, output_tokens=1)
     aapl = finalize_brief(output(), context_for(storage, prof, RUN_DATE, make_settings())).holdings[0]
     assert aapl.quote == quote and aapl.technicals == tech
+
+
+def test_published_at_is_copied_into_brief_items_by_code() -> None:
+    """Story 4.12: every brief item carries its digest item's publication time (never model-written)."""
+    storage, prof = storage_for()
+    brief = finalize_brief(output(), context_for(storage, prof, RUN_DATE, make_settings()))
+    aapl = brief.holdings[0]
+    by_headline = {i.headline: i.published_at for items in aapl.sections.values() for i in items}
+    assert by_headline["Expands buyback"] == "2026-09-15"
+    assert by_headline["Files 8-K"] is None  # no date in the digest: none in the brief
+    assert brief.items[0].headline == "Expands buyback" and brief.items[0].published_at == "2026-09-15"

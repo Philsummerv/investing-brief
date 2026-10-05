@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { NotificationSettings } from "@/app/settings/notification-settings";
 import { HoldingsEditor } from "@/components/holdings/holdings-editor";
 import { QuestionnaireForm } from "@/components/questionnaire/questionnaire-form";
-import { PageHeader } from "@/components/ui";
+import { ButtonLink, PageHeader } from "@/components/ui";
 import { hasSmsConsent, loadHoldingsData, loadProfile } from "@/lib/data";
 import { toHHMM } from "@/lib/delivery";
 import { maskEmail } from "@/lib/mask";
@@ -64,6 +64,21 @@ export default async function SettingsPage() {
             number_opted_out: numberOptedOut,
           }}
         />
+      </section>
+
+      <section id="account" aria-labelledby="account-heading" className="scroll-mt-8">
+        <h2 id="account-heading" className="mb-4 text-xl font-semibold tracking-[-0.01em] text-fg">
+          Account
+        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-[18px] border border-line bg-card p-5 sm:p-6">
+          <div>
+            <p className="font-medium text-fg">Password</p>
+            <p className="text-sm text-fg-3">Change the password you use to log in.</p>
+          </div>
+          <ButtonLink href="/account/reset-password" variant="secondary">
+            Change password
+          </ButtonLink>
+        </div>
       </section>
 
       <section id="holdings" aria-labelledby="holdings-heading" className="scroll-mt-8">

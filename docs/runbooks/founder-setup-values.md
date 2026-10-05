@@ -150,3 +150,19 @@ Still to do:
 2. **Holdings:** add your real holdings on the website.
 3. **First brief:** run the four research jobs once by hand. Manual reruns after the soft deadlines need `--ignore-deadlines`.
 4. **Before inviting anyone:** PRD Story 6.4 AC6 lists every gate.
+
+## 7. Password reset: Supabase dashboard steps (2026-10-05)
+
+"Forgot password?" sends Supabase's "Reset Password" email. Two settings make its link land on our "Set a new password" page:
+
+1. **Supabase → Authentication → URL Configuration → Redirect URLs:** make sure `https://investing-brief.vercel.app/auth/confirm` is allowed. A wildcard such as `https://investing-brief.vercel.app/**` also works. Without it, Supabase sends people to the Site URL instead.
+2. **Supabase → Authentication → Email Templates → Reset Password:** change the link to
+
+   ```
+   {{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=recovery&next=/account/reset-password
+   ```
+
+   Keep the rest of the email as you like. This form works even when the email is opened on a different phone or computer than the one that asked for it. The default link (`{{ .ConfirmationURL }}`) also works, but only in the same browser that requested the reset.
+
+Then test it once: log out, choose "Forgot password?", enter your email, open the email's link, set a new password, and check that the dashboard says "Your password has been updated." Signed in, Settings → Account → "Change password" opens the same page.
+

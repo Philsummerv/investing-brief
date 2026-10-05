@@ -3,7 +3,7 @@ import { createServerClient } from "@supabase/ssr";
 import type { Database } from "@/lib/database.types";
 import { supabaseAnonKey, supabaseUrl } from "@/lib/env";
 
-export const PROTECTED_PREFIXES = ["/onboarding", "/dashboard", "/briefs", "/chat", "/settings"];
+export const PROTECTED_PREFIXES = ["/onboarding", "/dashboard", "/briefs", "/chat", "/settings", "/account"];
 const AUTH_PAGES = ["/login", "/signup"];
 
 export function isProtectedPath(pathname: string): boolean {
