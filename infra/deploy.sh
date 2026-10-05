@@ -71,6 +71,7 @@ RESEARCH_ENV_KEYS=(
   ADMIN_ALERT_EMAIL LLM_DAILY_BUDGET_USD PIPELINE_ENABLED
   DEADLINE_COLLECT_ET DEADLINE_ANALYZE_ET DEADLINE_MACRO_ET DEADLINE_SECTOR_ET DEADLINE_COMPOSE_ET DEADLINE_REVIEW_ET
   BATCH_FALLBACK_MARGIN_MINUTES SECTOR_WAKE_MIN_IMPORTANCE TECHNICALS_ENABLED=false
+  RESEARCH_BATCH_ENABLED=true BATCH_CUTOFF_SECTOR_ET BATCH_CUTOFF_ANALYZE_ET
   FINNHUB_MIN_INTERVAL_SECONDS
   APP_BASE_URL MODEL_TICKER_ANALYST MODEL_MACRO MODEL_COMPOSER MODEL_REVIEWER SEC_USER_AGENT EMAIL_FROM
   EMAIL_PHYSICAL_ADDRESS TWILIO_FROM_NUMBER SENTRY_ENVIRONMENT
@@ -192,8 +193,8 @@ validate_env() {
   local key="$1" value="$2"
   case "$key" in
     PERSONALIZATION_MODE) [[ "$value" =~ ^(format_only|goal_aware)$ ]] ;;
-    SMS_ENABLED | PIPELINE_ENABLED | COMMENTARY_SECTION_ENABLED | LINK_TRACKING_ENABLED | TECHNICALS_ENABLED) [[ "$value" =~ ^(true|false)$ ]] ;;
-    DEADLINE_*_ET) [[ "$value" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] ;;
+    SMS_ENABLED | PIPELINE_ENABLED | COMMENTARY_SECTION_ENABLED | LINK_TRACKING_ENABLED | TECHNICALS_ENABLED | RESEARCH_BATCH_ENABLED) [[ "$value" =~ ^(true|false)$ ]] ;;
+    DEADLINE_*_ET | BATCH_CUTOFF_*_ET) [[ "$value" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] ;;
     CHAT_DAILY_MESSAGE_CAP | CHAT_SMS_DAILY_MESSAGE_CAP | BATCH_FALLBACK_MARGIN_MINUTES) [[ "$value" =~ ^[0-9]+$ ]] ;;
     SECTOR_WAKE_MIN_IMPORTANCE) [[ "$value" =~ ^[1-5]$ ]] ;;
     LLM_DAILY_BUDGET_USD | FINNHUB_MIN_INTERVAL_SECONDS) [[ "$value" =~ ^[0-9]+([.][0-9]+)?$ ]] ;;
@@ -292,7 +293,7 @@ step_jobs() {
   # would start past the stage deadline (each stage degrades at its deadline instead), and a retried deliver
   # could re-send messages that already went out.
   deploy_job research-collect 15m 0 --command= --args=--stage,collect
-  deploy_job research-analyze 60m 0 --command= "--args=^@^--stage@analyze,macro"
+  deploy_job research-analyze 65m 0 --command= "--args=^@^--stage@analyze,macro"
   # compose (deadline 06:15) then review (06:50); batches fall back to synchronous calls near each deadline.
   deploy_job research-compose 70m 0 --command= "--args=^@^--stage@compose,review"
   # 10m keeps one deliver run from overlapping the next 15-minute trigger.

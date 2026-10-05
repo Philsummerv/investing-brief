@@ -187,7 +187,9 @@ class Settings(BaseSettings):
     macro_web_search_max_uses: int = 8
     analyst_concurrency: int = Field(default=6, ge=1)
     collector_concurrency: int = Field(default=8, ge=1)
-    llm_sync_concurrency: int = Field(default=4, ge=1)
+    # Synchronous calls in flight at once (also the batch fallback). 8 lets the fallback for ~30 stocks finish
+    # inside the analyze window (2026-10-05).
+    llm_sync_concurrency: int = Field(default=8, ge=1)
     max_pause_continuations: int = 5
 
     batch_poll_initial_seconds: float = 15.0
@@ -199,12 +201,35 @@ class Settings(BaseSettings):
     deadline_analyze_et: time = time(5, 45)
     # Soft deadlines inside the analyze window (QA S1): past them, macro uses its index-quote fallback and the shared
     # sector step stops, so the ticker analysts keep about 30 minutes. No dispatch margin applies to these two.
-    deadline_macro_et: time = time(5, 5)
+    # Macro runs alongside the sector step (both from 04:45), so it gets the same 30-minute window (2026-10-05:
+    # the old 05:05 cut off a slow macro call mid-flight).
+    deadline_macro_et: time = time(5, 15)
     deadline_sector_et: time = time(5, 15)
+    # Macro is one synchronous call pair a day. One attempt is cut off after this long and retried once if at
+    # least `macro_min_retry_minutes` remain before its deadline (a normal run takes about 8 minutes).
+    macro_attempt_timeout_minutes: float = 15.0
+    macro_min_retry_minutes: float = 6.0
     deadline_compose_et: time = time(6, 15)
     deadline_review_et: time = time(6, 50)
     # Batches stop being polled, and analysts stop being dispatched, this long before the deadline.
     batch_fallback_margin_minutes: float = 10.0
+    # Founder decision 2026-10-05, hybrid: in a scheduled run the sector and analyst calls go to the Batches API
+    # first (50% off); whatever isn't back by the cutoff runs synchronously. False: every call is synchronous
+    # (sector, analysts, compose and review). Macro is always synchronous.
+    research_batch_enabled: bool = True
+    # Research batches are waited for until these times; structuring batches until their stage deadline -
+    # BATCH_FALLBACK_MARGIN_MINUTES. Sized so the sync fallback for ~5 users / ~30 stocks still finishes in time.
+    batch_cutoff_sector_et: time = time(5, 5)
+    batch_cutoff_analyze_et: time = time(5, 20)
+    batch_gather_seconds: float = 2.0
+    # QA S1: don't submit a batch with less than this long to wait for it (it would mostly be cancelled, then run
+    # sync anyway); a stage that starts that late runs sync from the start. A cancelled batch is drained for at
+    # most BATCH_CANCEL_DRAIN_SECONDS before the sync fallback.
+    batch_min_wait_minutes: float = 8.0
+    batch_cancel_drain_seconds: float = 45.0
+    # With batching, analysts wait on the batch rather than on the API, so more of them are dispatched at once and
+    # share one batch. The budget gate then sees only spend recorded before dispatch.
+    analyst_batch_concurrency: int = Field(default=50, ge=1)
 
     # "stub" is a no-network test seam (research/collect/stub_provider.py); refused in Cloud Run.
     market_data_provider: Literal["finnhub", "stub"] = "finnhub"

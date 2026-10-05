@@ -169,8 +169,9 @@ def test_deadline_settings_and_env_names(monkeypatch: pytest.MonkeyPatch) -> Non
 
     deadlines = stage_deadlines(defaults, RUN_DATE)
     assert deadlines["analyze"] == datetime(2026, 9, 16, 5, 45, tzinfo=ET)
-    # QA S1: soft deadlines inside the analyze window, so analysts keep ~30 minutes.
-    assert deadlines["macro"] == datetime(2026, 9, 16, 5, 5, tzinfo=ET)
+    # QA S1: soft deadlines inside the analyze window, so analysts keep ~30 minutes. Macro runs alongside the
+    # sector step since 2026-10-05, so both end at 05:15.
+    assert deadlines["macro"] == datetime(2026, 9, 16, 5, 15, tzinfo=ET)
     assert deadlines["sector"] == datetime(2026, 9, 16, 5, 15, tzinfo=ET)
     monkeypatch.setenv("DEADLINE_MACRO_ET", "05:00")
     monkeypatch.setenv("DEADLINE_SECTOR_ET", "05:10")

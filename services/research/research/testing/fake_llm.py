@@ -56,7 +56,12 @@ class FakeLLM:
         )
 
     async def run_batch(
-        self, reqs: dict[str, LLMRequest], *, tag: str, deadline: datetime | None = None
+        self,
+        reqs: dict[str, LLMRequest],
+        *,
+        tag: str,
+        deadline: datetime | None = None,
+        wait_until: datetime | None = None,
     ) -> dict[str, LLMResult | LLMError]:
         results: dict[str, LLMResult | LLMError] = {}
         for cid, req in reqs.items():

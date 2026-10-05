@@ -514,9 +514,9 @@ with "market closed"; `weekend_recap` is ignored in the MVP, D6). Deadlines are 
 | Stage | Cloud Scheduler trigger | Cloud Run Job | Hard deadline | What happens at the deadline |
 |---|---|---|---|---|
 | collect | 04:30 Mon–Fri | `research-collect` | 04:45 | Stop. Symbols not collected get a row whose `errors` contains `"collect: deadline"`. |
-| macro (runs first) | 04:45 Mon–Fri | `research-analyze` | soft 05:05 (`DEADLINE_MACRO_ET`) | No new call after 05:05; an in-flight call is cancelled at 05:05 and the index-quote fallback digest is written (no `macro_items`). |
-| sector step (inside analyze, before the analysts) | after macro | `research-analyze` | soft 05:15 (`DEADLINE_SECTOR_ET`) | No new industry call after 05:15; in-flight calls are cancelled and get an empty `fallback` [sector digest](#sector-digest). Analysts then use only what they find. |
-| analyze | after the sector step | `research-analyze` | 05:45 | No new analyst calls after deadline − 10 min; in-flight calls are cancelled at the deadline. Unfinished tickers get a [degraded digest](#degraded-digests) (cause `deadline`). |
+| macro (alongside the sector step) | 04:45 Mon–Fri | `research-analyze` | soft 05:15 (`DEADLINE_MACRO_ET`) | Always synchronous. One attempt is cut off after `MACRO_ATTEMPT_TIMEOUT_MINUTES` (15) and retried once if at least `MACRO_MIN_RETRY_MINUTES` (6) remain. No new call after 05:15; an in-flight call is cancelled then and the index-quote fallback digest is written (no `macro_items`). The analysts start only after macro and the sector step have both finished. |
+| sector step (inside analyze, before the analysts) | 04:45, alongside macro | `research-analyze` | soft 05:15 (`DEADLINE_SECTOR_ET`) | Batch first: research batches are waited for until `BATCH_CUTOFF_SECTOR_ET` (05:05), structuring batches until 05:05; then sync. No new industry call after 05:15; in-flight calls are cancelled and get an empty `fallback` [sector digest](#sector-digest). Analysts then use only what they find. |
+| analyze | after the sector step and macro | `research-analyze` | 05:45 | Batch first: research batches are waited for until `BATCH_CUTOFF_ANALYZE_ET` (05:20), structuring batches until 05:35; then sync. No new analyst calls after deadline − 10 min; in-flight calls are cancelled at the deadline. Unfinished tickers get a [degraded digest](#degraded-digests) (cause `deadline`). |
 | compose | 05:45 Mon–Fri | `research-compose` (runs compose, then review) | 06:15 | Batch cancelled at deadline − 10 min; the rest run synchronously. Users still without a brief at 06:15 get none today (archive shows unavailable) and the founder is alerted. |
 | review | immediately after compose | same job | 06:50 | Batch cancelled at deadline − 10 min; the rest run synchronously. Briefs not reviewed by 06:50 stay `pending`, are never sent, and trigger an alert. |
 | deliver | every 15 min, every day | `research-deliver` | none | Sends due briefs. Also runs the watchdog: alerts on missing or late stages and on briefs still undelivered 10 min after their time. |
@@ -526,6 +526,21 @@ Batch → sync fallback: `run_batch(reqs, deadline)` polls until `deadline − B
 then cancels the batch, keeps every result that already succeeded, and completes the rest with the
 synchronous Messages API (bounded by `LLM_SYNC_CONCURRENCY`). Anything unfinished at the deadline is
 reported as an error for that user.
+
+Hybrid sector and analyst batches (founder decision 2026-10-05): when `RESEARCH_BATCH_ENABLED` is true (default)
+and the run has deadlines, those calls go through `BatchingLLM`, which sends calls that arrive together (within
+`BATCH_GATHER_SECONDS`, 2) as one batch through `run_batch(..., wait_until=...)`. Research batches are waited for
+until `BATCH_CUTOFF_SECTOR_ET` (05:05) or `BATCH_CUTOFF_ANALYZE_ET` (05:20); structuring batches until the stage
+deadline − `BATCH_FALLBACK_MARGIN_MINUTES`. Whatever isn't back runs synchronously (`LLM_SYNC_CONCURRENCY`, 8)
+until the stage deadline; the cutoffs leave the sync fallback for ~5 users / ~30 stocks enough time. In batch mode
+`ANALYST_BATCH_CONCURRENCY` (50) tickers are dispatched at once, and the D5 budget gate sees only spend recorded
+before dispatch. `RESEARCH_BATCH_ENABLED=false` makes every call synchronous (sector, analysts, compose, review).
+Macro never uses batches. A batch is submitted only with at least `BATCH_MIN_WAIT_MINUTES` (8) to wait for it;
+with less, those calls go straight to sync, and a sector or analyze stage that starts later than its research
+cutoff − 8 min runs all sync from the start. A cancelled batch is drained for at most `BATCH_CANCEL_DRAIN_SECONDS`
+(45) before the sync fallback. Batched web-search items that stop at `pause_turn` are re-run sync (paid twice) and
+counted as `paused_reruns` in the `batch_summary` log. Every stage logs `llm mode stage=<stage>: ...` with the
+mode and the reason (batch first, cutoff reached, too little time left, disabled, `--no-batch`, manual run).
 
 Brief date: the pipeline's ET date. It equals the user-local date at every allowed delivery time
 (07:00–21:00 local in any US timezone), which keeps the "brief date = user-local date" rule true.
@@ -788,6 +803,15 @@ Claude sign-in (research and chat; details in docs/architecture.md#claude-authen
 | `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`, `ANTHROPIC_SERVICE_ACCOUNT_ID` | plain | Workload Identity. All three or none; a partial set stops the service at startup. |
 | `ANTHROPIC_WORKSPACE_ID` | plain, optional | Workload Identity workspace. Alone (without the three above) it is a configuration error. |
 
+Batching (research service; §pipeline-schedule):
+
+| Variable | Default | Notes |
+|---|---|---|
+| `RESEARCH_BATCH_ENABLED` | `true` | Hybrid: sector and analyst research batch first, sync after the cutoff; compose and review batch with the deadline fallback. `false`: every call synchronous. Macro is always synchronous. |
+| `BATCH_CUTOFF_SECTOR_ET`, `BATCH_CUTOFF_ANALYZE_ET` | `05:05`, `05:20` | When research batches stop being waited for. |
+| `LLM_SYNC_CONCURRENCY` | `8` | Synchronous calls in flight at once (also the batch fallback). On a low Anthropic rate-limit tier this can hit 429s (the SDK retries); check the limits in the Claude Console and lower it if needed. |
+| `BATCH_MIN_WAIT_MINUTES`, `BATCH_CANCEL_DRAIN_SECONDS` | `8`, `45` | No batch with less wait than this; at most this long draining a cancelled batch. |
+
 Models (research service; `research/config.py`; founder decisions F7 and its 2026-10-04 amendment):
 
 | Variable | Default | Used by |
@@ -822,5 +846,7 @@ Don't point the web-search agents at Haiku 4.5: it lacks the `web_search_2026020
 | 2026-10-04 | New §source-domains: `SEARCH_DOMAINS` (web search) vs `SOURCE_DOMAINS` (citations), automatic removal of crawler-blocked domains, seven candidate sources | Architect (Winston) |
 | 2026-10-04 | §Environment variables: model defaults table (`MODEL_COMPOSER` = `claude-haiku-4-5` for brief writing; research and reviewer stay `claude-sonnet-5`) | Architect (Winston) |
 | 2026-10-04 | PRD F27 (Story 3.11): `fundamentals` gains 52-week high/low, beta, dividend yield, net margin, revenue and EPS growth, debt to equity, forward P/E, 10-day average volume (Finnhub field names noted); `quote.change`; new `technicals` (SMA 50/200, RSI 14, volume vs 10-day average) behind `TECHNICALS_ENABLED`; digest and brief holdings carry `quote` and `technicals`; signal words banned in brief text. | Dev (James) |
+| 2026-10-05 | §pipeline-schedule: macro runs alongside the sector step with soft deadline 05:15 (was 05:05), attempt timeout and one retry; sector and analyst calls use batches with a research reserve and the sync fallback | Dev (James) |
+| 2026-10-05 | Founder decision, hybrid batching: `RESEARCH_BATCH_ENABLED` (default true), research batch cutoffs `BATCH_CUTOFF_SECTOR_ET` 05:05 and `BATCH_CUTOFF_ANALYZE_ET` 05:20, `LLM_SYNC_CONCURRENCY` 8, per-stage `llm mode` logs (§pipeline-schedule, §Environment variables) | Dev (James) |
 | 2026-10-05 | Story 4.12: brief `BriefSectionItem` and the deprecated `items[]` gain `published_at` (copied from the digest by code, nullable); the web shows it as a short grey date ("Oct 2", US Eastern) next to the sources on the brief page and the dashboard. | Dev (James) |
 | 2026-10-05 | QA for Story 4.12: item dates are never model-written. `finalize_digest` sets each `SectionItem.published_at` to the collected date of the first of its sources that matches raw news, commentary or filings (by URL), else null; shared sector and macro items always have null. | Dev (James) |

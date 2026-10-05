@@ -153,7 +153,8 @@ async def run_macro(
 ) -> MarketDigest:
     """Same deadline rule as the analysts: no model call after deadline - margin, cancel at the deadline,
     and fall back to the index-quote digest. The pipeline passes macro's soft deadline (DEADLINE_MACRO_ET) with no
-    margin; the default margin is BATCH_FALLBACK_MARGIN_MINUTES."""
+    margin; the default margin is BATCH_FALLBACK_MARGIN_MINUTES. Macro is always synchronous (one call pair a day):
+    an attempt is cut off after MACRO_ATTEMPT_TIMEOUT_MINUTES and retried once if MACRO_MIN_RETRY_MINUTES remain."""
     existing = storage.get_market_digest(run_date)
     if existing and existing.model and existing.model != "fallback" and not force:
         return existing.digest
@@ -175,18 +176,38 @@ async def run_macro(
             digest = fallback_market_digest(indices)
             storage.upsert_market_digest(run_date, digest, model="fallback")
             return digest
-        try:
-            digest, model = await asyncio.wait_for(
-                _macro_with_model(llm, settings, run_date, indices),
-                timeout=max(0.0, (deadline - clock()).total_seconds()),
-            )
-        except TimeoutError:
-            log.warning("macro: canceled at deadline %s; using fallback digest", deadline)
-            digest, model = fallback_market_digest(indices), "fallback"
+        digest, model = await _macro_before(deadline, llm, settings, run_date, indices, clock)
     else:
         digest, model = await _macro_with_model(llm, settings, run_date, indices)
     storage.upsert_market_digest(run_date, digest, model=model)
     return digest
+
+
+async def _macro_before(
+    deadline: datetime,
+    llm: LLMClient,
+    settings: Settings,
+    run_date: date,
+    indices: list[IndexMove],
+    clock: Callable[[], datetime],
+) -> tuple[MarketDigest, str]:
+    attempt_limit = settings.macro_attempt_timeout_minutes * 60
+    for attempt in (1, 2):
+        remaining = (deadline - clock()).total_seconds()
+        try:
+            return await asyncio.wait_for(
+                _macro_with_model(llm, settings, run_date, indices),
+                timeout=max(0.0, min(remaining, attempt_limit)),
+            )
+        except TimeoutError:
+            left = (deadline - clock()).total_seconds()
+            if attempt == 1 and left >= settings.macro_min_retry_minutes * 60:
+                log.warning("macro: attempt 1 cut off after %.0f min; retrying once (%.0f min left)",
+                            min(remaining, attempt_limit) / 60, left / 60)  # fmt: skip
+                continue
+            break
+    log.warning("macro: no result by deadline %s; using fallback digest", deadline)
+    return fallback_market_digest(indices), "fallback"
 
 
 async def _macro_with_model(
