@@ -48,6 +48,7 @@ Founder decision (PRD F26): **the website is the product; email and SMS are opti
 | 2026-10-04 | 0.3.1 | §1.2.1 Positioning: web-first (PRD F26). Copy in §3.3 flow and wireframe, §3.7 edge case, §4.4 states, §11.4 and §11.6 updated to "will be ready … by", "email summary", "Notifications"; holdings step drops "Share counts are optional" in `format_only`. | Sally (UX) |
 | 2026-10-02 | 0.3 | §14 Visual design v2 (founder-approved "modern finance app" look): dark-first tokens, Geist type, stock-card separation hierarchy, category colours, price-move colours. Supersedes the web parts of §5.1 and §6 where they conflict. Email (§4.10) is unchanged. | Sally (UX) |
 | 2026-10-05 | 0.3.2 | §11.6: forgot/reset/change password copy (Story 2.1, G8 done); item dates on the brief page and dashboard, and source links on dashboard headlines (Story 4.12). | Dev (James) |
+| 2026-10-05 | 0.3.3 | Brand: "investingbrief.ai" wordmark, titles and copy (PRD F28); §14.3 nav and §14.5 updated. | Dev (James) |
 
 ---
 
@@ -982,7 +983,7 @@ Success messages use the accent, not green, because green means "price went up".
 ### 14.3 Components
 | Component | Look |
 |---|---|
-| **Nav** | Logo mark + "[Name]" wordmark on the left (screen readers hear "Investing Brief home"), then Dashboard, Briefs, Chat, Settings. The current page has a soft background and `aria-current="page"`. Sign out sits on the right. Every link is at least 44px tall |
+| **Nav** | Logo mark + "investingbrief.ai" wordmark (lowercase, PRD F28) on the left (screen readers hear "investingbrief.ai home"), then Dashboard, Briefs, Chat, Settings. The current page has a soft background and `aria-current="page"`. Sign out sits on the right. Every link is at least 44px tall |
 | **Stock card** | 18px corners, 6px accent top border, 1px `line-3` outline, soft shadow. A lighter header band holds a two-letter monogram and the ticker. Below it, a darker key-figures band (PRD F27, 2026-10-04): first the **price** with its move (price-change style) and dollar change, and a small neutral **52-week range bar** (grey track, grey marker, low and high at the ends; no colour); then the main figures P/E, EPS, revenue, market cap; then a **"More figures"** disclosure (closed by default, so the band stays short on phones) with 52-week range, forward P/E, beta, dividend yield, net margin, revenue and EPS growth, debt to equity, 10-day average volume, and, when the data plan has daily prices, volume vs 10-day average, 50- and 200-day averages and RSI (14 days). Missing values say "not available". Every figure is a native disclosure: tapping, clicking or pressing Enter on its dotted-underlined label shows a one-line plain-English explanation (text in `apps/web/src/lib/glossary.ts`; never hover-only). Mono values, grey labels, as-of date and source underneath |
 | **Section block** | A 2px rule in the category colour, then a small colour square and the uppercase category name. Always the fixed order Company, Sector & industry, Macro & policy, Market commentary |
 | **Item** | Headline, summary, "Link to the company:" line (macro only), then a row with the importance pill and source links (publisher name + ↗) |
@@ -1006,7 +1007,7 @@ All existing copy stays word for word: "Nothing new", "This part of the brief is
 - **Do** use one accent. **Don't** add more brand colours.
 - **Don't** add confetti, streaks, "trending" or "top movers" lists, flashing numbers, or anything that feels like a trading app. This is education, not advice.
 - **Do** show price-history figures (moving averages, RSI) as plain numbers with neutral labels ("50-day average $221.40", "RSI (14 days) 63"). **Don't** colour them, add zones or thresholds, or use signal words ("overbought", "oversold", "golden cross", "bullish", "bearish", "buy zone") anywhere (PRD F27, NFR1).
-- **Don't** invent a brand. The header shows the placeholder "[Name]"; page titles, legal pages and consent text keep "Investing Brief" until the brand is decided.
+- **Do** write the brand as **investingbrief.ai**, all lowercase, exactly as shown (PRD F28): header wordmark, page titles ("Dashboard · investingbrief.ai"), product copy, emails. **Don't** restyle it (no capitals, no "Investingbrief.AI"). Consent sentences and legal-page body text keep "Investing Brief" until counsel approves a versioned change.
 
 ### 14.6 Layout and accessibility
 - Content is at most 1200px wide; reading pages (brief, settings, onboarding, archive) are narrower. 16-24px side padding.

@@ -317,7 +317,7 @@ PRD F9, FR42–FR44 (2026-09-30).
 ## Brief email (no-reply teaser) {#brief-email}
 
 PRD F8, FR45 (2026-09-30). Every brief email (daily, week-ahead, and the delay notice):
-- is sent **from `EMAIL_FROM`, a no-reply address** (for example `Investing Brief <no-reply@<sending domain>>`),
+- is sent **from `EMAIL_FROM`, an unmonitored sender address** on the verified sending domain (PRD F28: `investingbrief.ai <brief@investingbrief.ai>`),
   with **no `Reply-To` header**;
 - carries both unsubscribe headers (see [Cross-service conventions](#cross-service-conventions)) and the
   normal footer (`DISCLAIMER_LONG`, postal address, unsubscribe link), plus the line
@@ -850,3 +850,4 @@ Don't point the web-search agents at Haiku 4.5: it lacks the `web_search_2026020
 | 2026-10-05 | Founder decision, hybrid batching: `RESEARCH_BATCH_ENABLED` (default true), research batch cutoffs `BATCH_CUTOFF_SECTOR_ET` 05:05 and `BATCH_CUTOFF_ANALYZE_ET` 05:20, `LLM_SYNC_CONCURRENCY` 8, per-stage `llm mode` logs (§pipeline-schedule, §Environment variables) | Dev (James) |
 | 2026-10-05 | Story 4.12: brief `BriefSectionItem` and the deprecated `items[]` gain `published_at` (copied from the digest by code, nullable); the web shows it as a short grey date ("Oct 2", US Eastern) next to the sources on the brief page and the dashboard. | Dev (James) |
 | 2026-10-05 | QA for Story 4.12: item dates are never model-written. `finalize_digest` sets each `SectionItem.published_at` to the collected date of the first of its sources that matches raw news, commentary or filings (by URL), else null; shared sector and macro items always have null. | Dev (James) |
+| 2026-10-05 | PRD F28: brand investingbrief.ai; §brief-email sender is `investingbrief.ai <brief@investingbrief.ai>` (still no Reply-To, mailbox not monitored). Consent and disclaimer constants still say "Investing Brief" (counsel item). | Dev (James) |

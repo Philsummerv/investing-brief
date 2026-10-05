@@ -54,7 +54,7 @@ def parse_stages(value: str) -> tuple[str, ...]:
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="python -m research.run",
-        description="Investing Brief morning pipeline. Each stage reads and writes Postgres and can be rerun alone.",
+        description="investingbrief.ai morning pipeline. Each stage reads and writes Postgres and can be rerun alone.",
     )
     parser.add_argument(
         "--stage",

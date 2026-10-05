@@ -256,7 +256,8 @@ class Settings(BaseSettings):
 
     resend_api_key: SecretStr | None = None
     # Brief emails are one-way (PRD F8): a no-reply sender and no Reply-To header.
-    email_from: str = "Investing Brief <no-reply@yourdomain.com>"
+    # PRD F28: the sender on the verified Resend domain investingbrief.ai. Brief emails stay one-way (F8): no Reply-To.
+    email_from: str = "investingbrief.ai <brief@investingbrief.ai>"
     email_physical_address: str = "123 Example St, City, ST 00000"
     twilio_account_sid: str | None = None
     twilio_auth_token: SecretStr | None = None

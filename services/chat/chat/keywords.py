@@ -106,16 +106,16 @@ def is_plain_language_opt_out(text: str) -> bool:
 
 
 def stop_text() -> str:
-    return "Investing Brief: You're unsubscribed and won't receive more texts from us. Reply START to resubscribe."
+    return "investingbrief.ai: You're unsubscribed and won't receive more texts from us. Reply START to resubscribe."
 
 
 def start_text() -> str:
-    return f"Investing Brief: You're resubscribed to text messages. {SMS_FOOTER}"
+    return f"investingbrief.ai: You're resubscribed to text messages. {SMS_FOOTER}"
 
 
 def help_text(settings: Settings) -> str:
     return (
-        "Investing Brief: daily educational market briefs and chat, not financial advice. "
+        "investingbrief.ai: daily educational market briefs and chat, not financial advice. "
         f"Help: {settings.support_email} or {settings.app_base_url.rstrip('/')}/settings. "
         "Msg & data rates may apply. Reply STOP to opt out."
     )

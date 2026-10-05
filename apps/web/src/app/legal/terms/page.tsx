@@ -10,14 +10,14 @@ export default function TermsPage() {
       <h1>Terms of Service</h1>
       <p className="text-sm text-fg-3">Version {TERMS_VERSION}</p>
 
-      <h2>1. What Investing Brief is</h2>
+      <h2>1. What investingbrief.ai is</h2>
       <p>
         Investing Brief (&quot;we&quot;, &quot;us&quot;) is a publisher of general educational information and news
         summaries about securities you tell us you hold or follow. We publish a daily brief on our website, can notify
         you by email and/or text message when it&apos;s ready, and offer an educational chat assistant. {DISCLAIMER_SHORT}
       </p>
 
-      <h2>2. What Investing Brief is not</h2>
+      <h2>2. What investingbrief.ai is not</h2>
       <ul>
         <li>We are not a registered investment adviser, broker-dealer, tax preparer, or law firm.</li>
         <li>We do not provide personalized recommendations to buy, sell, or hold any security, or on when to do so.</li>

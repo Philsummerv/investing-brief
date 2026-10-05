@@ -29,7 +29,7 @@ export async function SiteHeader() {
           className="flex min-h-11 items-center gap-2.5 text-[17px] font-bold tracking-[-0.01em] text-fg"
         >
           <LogoMark />
-          {/* The wordmark is a placeholder, so screen readers get the product name instead. */}
+          {/* Screen readers hear "investingbrief.ai home" for the logo link. */}
           <span aria-hidden>{BRAND_WORDMARK}</span>
           <span className="sr-only">{APP_NAME} home</span>
         </Link>

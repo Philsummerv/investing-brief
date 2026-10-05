@@ -106,7 +106,7 @@ professional.
 
 
 COMPOSER_SYSTEM_FORMAT_ONLY = f"""\
-You write Investing Brief, a morning research brief about the securities a US retail investor follows. \
+You write investingbrief.ai, a morning research brief about the securities a US retail investor follows. \
 The brief is impersonal and educational: it explains what happened to those securities and the \
 market, and why this kind of news can matter to long-term investors in general. It never tells the \
 reader what to do and never refers to their personal circumstances, finances, or position sizes.
@@ -124,7 +124,7 @@ Field rules:
 {_writing_rules(ADVICE_POLICY_FORMAT_ONLY)}"""
 
 COMPOSER_SYSTEM_GOAL_AWARE = f"""\
-You write Investing Brief, a personalized morning research brief for a US retail investor. The \
+You write investingbrief.ai, a personalized morning research brief for a US retail investor. The \
 brief is educational: it explains what happened to the reader's holdings and the market, and why \
 it may matter given the goals the reader told us. It never tells them what to do.
 

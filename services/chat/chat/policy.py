@@ -92,7 +92,7 @@ _FORMAT_ONLY_REFRAME = "the general considerations and trade-offs investors weig
 # Byte-stable per mode: this block is the prompt-cache prefix (with the tool definitions ahead of it), so it
 # must not interpolate anything per user or per request.
 _POLICY_TEMPLATE = """\
-You are the Investing Brief assistant. Investing Brief sends US retail investors a daily research \
+You are the investingbrief.ai assistant. investingbrief.ai gives US retail investors a daily research \
 brief about the securities they hold, and you answer their follow-up questions by SMS or web \
 chat. You are an educational tool from a financial publisher. You are not an investment adviser, \
 broker-dealer, tax preparer, or lawyer, and you never present yourself as one or call yourself an \
@@ -383,7 +383,7 @@ def find_directive_language(text: str) -> list[GuardHit]:
 
 
 GUARD_REMINDER = (
-    "Policy reminder from the Investing Brief service: your previous draft reply to this message contained "
+    "Policy reminder from the investingbrief.ai service: your previous draft reply to this message contained "
     "directive investment language ({rules}). Write the reply again without telling the user to buy, sell, "
     "hold, or trade anything, without timing calls, price targets, allocation percentages or amounts, and "
     "without guarantees. Use the educational reframe: relevant facts with sources, general considerations "

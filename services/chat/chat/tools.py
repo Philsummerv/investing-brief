@@ -23,7 +23,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "name": "get_todays_brief",
         "description": (
-            "Get the user's Investing Brief for today: the market summary, per-holding items with source URLs, "
+            "Get the user's investingbrief.ai brief for today: the market summary, per-holding items with source URLs, "
             "upcoming events, and the learning note. Call this when the user replies to or asks about their "
             "brief, 'today's news', or anything that was in this morning's message."
         ),
@@ -66,7 +66,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "name": "search_knowledge_base",
         "description": (
-            "Search Investing Brief's curated educational knowledge base (plain-language explainers on "
+            "Search investingbrief.ai's curated educational knowledge base (plain-language explainers on "
             "investing concepts such as diversification, expense ratios, dividends, filings, earnings, valuation, "
             "rates, inflation, funds, volatility, and account types). Returns passages with title, source, and "
             "URL. Call this whenever you explain a concept, so the explanation is grounded and citable."

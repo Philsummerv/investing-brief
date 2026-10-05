@@ -44,10 +44,12 @@ export const EMAIL_UNSUBSCRIBE_TEXT = "Stop the daily brief email?";
 
 export const SMS_OPT_OUT_TEXT = "Opted out of Investing Brief text messages from account settings.";
 
-export const APP_NAME = "Investing Brief";
-
 /**
- * Placeholder wordmark shown next to the logo in the site header (visual design v2). The brand is
- * undecided, so page titles, legal pages and consent text keep APP_NAME.
+ * The brand (founder decision F28, 2026-10-05): "investingbrief.ai", always lowercase as written. Used for the header
+ * wordmark, page titles and product copy. Consent sentences above and the legal pages' body text still say
+ * "Investing Brief": they are versioned records and change only with counsel's approval (PRD F28).
  */
-export const BRAND_WORDMARK = "[Name]";
+export const APP_NAME = "investingbrief.ai";
+
+/** Wordmark next to the logo in the site header (visual design v2). */
+export const BRAND_WORDMARK = APP_NAME;
