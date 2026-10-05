@@ -20,6 +20,24 @@ gcloud config set project $PROJECT_ID
 | Finnhub, FRED, Resend | Free plans | Free |
 | Domain (if bought) | About $12 a year | Renews yearly unless you turn off auto-renew |
 
+## Check what's running, what it costs and how locked down it is
+
+One read-only script lists everything that can cost money and checks the security basics. It changes nothing, and it prints secret and env var names only, never their values.
+
+```bash
+cd ~/investing-brief && git pull
+bash infra/audit.sh
+```
+
+To keep a copy, run `bash infra/audit.sh | tee ~/audit.txt` instead.
+
+It covers:
+
+- **Cost:** the billing account and budgets; Cloud Run services (flags any that stay on 24/7); each job's runs over the last 7 days and how long they took; the schedules; stored images, build history, storage buckets and secret versions. It also flags VMs, disks, static IPs or databases, which this app should never have.
+- **Security:** who has which role on the project (flags service accounts with Owner/Editor and anything public); service-account keys, which should be zero; whether the chat service is public (expected, since Twilio and the website call it); which account the jobs run as; who can read the secrets; and any env var that looks like a secret but isn't stored in Secret Manager.
+
+Anything marked `!!` needs a look, and the script repeats those lines at the end. Actual spend isn't readable from the command line, so the script prints the link to **Billing → Reports**. Run it after each deploy, before you pause, and whenever the bill looks odd.
+
 ## Option 1: Pause the daily briefs (recommended)
 
 This stops all automatic research and emails. The website keeps working, and users can still log in, read past briefs and use chat. Chat still uses Claude, but only when someone asks a question.
