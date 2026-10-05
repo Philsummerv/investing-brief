@@ -42,10 +42,10 @@ If you have invited users, tell them first. The dashboard keeps promising "your 
 
 ## Option 2: Pause everything except the website
 
-Do Option 1 first. Then stop the chat service from using Claude by pointing it at no running instances:
+Do Option 1 first. Then close the chat service to outside traffic, so nothing can reach it or use Claude through it:
 
 ```bash
-gcloud run services update chat --region $REGION --max-instances 0
+gcloud run services update chat --region $REGION --ingress internal
 ```
 
 The chat page will then show an error until you resume. To keep chat working, skip this step.
@@ -56,7 +56,7 @@ The chat page will then show an error until you resume. To keep chat working, sk
 for j in research-collect-weekdays research-analyze-weekdays research-compose-weekdays research-deliver-every-15m; do
   gcloud scheduler jobs resume $j --location $REGION
 done
-gcloud run services update chat --region $REGION --max-instances 5
+gcloud run services update chat --region $REGION --ingress all
 ```
 
 The next weekday's 4:30 AM ET run picks up where it left off. If it's been months:
