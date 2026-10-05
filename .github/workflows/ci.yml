@@ -140,10 +140,10 @@ jobs:
           echo "supabase status keys (values hidden):"; cut -d= -f1 supabase.env
           set -a; . ./supabase.env; set +a
           echo "DATABASE_URL=${DB_URL:?DB_URL missing from supabase status}" >> "$GITHUB_ENV"
-      - name: RLS isolation tests (supabase/tests/rls.sql)
+      - name: Database tests (supabase/tests/*.sql, pgTAP)
         run: |
           command -v psql || { sudo apt-get update -q && sudo apt-get install -y -q postgresql-client; }
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/rls.sql
+          for f in supabase/tests/*.sql; do echo "== $f"; psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"; done
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

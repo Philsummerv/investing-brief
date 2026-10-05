@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   RECOVERY_WINDOW_SECONDS,
   isRecoverySession,
+  recoverySecret,
   recentRecoveryAmr,
   recoveryToken,
   sessionIdFromAccessToken,
@@ -15,6 +16,17 @@ const KEY = "test-secret";
 
 beforeEach(() => vi.stubEnv("UNSUBSCRIBE_SIGNING_SECRET", KEY));
 afterEach(() => vi.unstubAllEnvs());
+
+describe("recovery secret", () => {
+  it("prefers PASSWORD_RECOVERY_SECRET and falls back to UNSUBSCRIBE_SIGNING_SECRET", () => {
+    expect(recoverySecret()).toBe(KEY);
+    vi.stubEnv("PASSWORD_RECOVERY_SECRET", "dedicated");
+    expect(recoverySecret()).toBe("dedicated");
+    vi.stubEnv("PASSWORD_RECOVERY_SECRET", "");
+    vi.stubEnv("UNSUBSCRIBE_SIGNING_SECRET", "");
+    expect(recoverySecret()).toBeNull();
+  });
+});
 
 describe("recovery cookie", () => {
   it("verifies only for the same session, before it expires, with the server key", () => {

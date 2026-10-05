@@ -1,6 +1,6 @@
 import type { EmailOtpType, Session } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
-import { RESET_PASSWORD_PATH } from "@/lib/auth-copy";
+import { RESET_PASSWORD_PATH, linkErrorKind } from "@/lib/auth-copy";
 import { RECOVERY_COOKIE, RECOVERY_WINDOW_SECONDS, recoverySecret, recoveryToken, sessionIdFromAccessToken } from "@/lib/recovery";
 import { createClient } from "@/lib/supabase/server";
 import { safeNextPath } from "@/lib/request";
@@ -26,7 +26,9 @@ export async function GET(request: NextRequest) {
     session = data?.session ?? null;
   }
 
-  const response = NextResponse.redirect(new URL(ok ? next : "/login?error=confirm", request.url));
+  // A failed link says which kind it was, so the login page can offer the right next step (a new reset link, or log in).
+  const failed = `/login?error=confirm&link=${linkErrorKind(type, next)}`;
+  const response = NextResponse.redirect(new URL(ok ? next : failed, request.url));
   // A verified password-reset link: mark this session (and only this one) as allowed to set a new password without
   // the current one, for 30 minutes (QA L1; lib/recovery.ts).
   const isRecovery = type === "recovery" || (Boolean(code) && next === RESET_PASSWORD_PATH);

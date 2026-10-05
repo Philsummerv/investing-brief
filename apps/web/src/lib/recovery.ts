@@ -12,9 +12,12 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 export const RECOVERY_COOKIE = "ib_pw_recovery";
 export const RECOVERY_WINDOW_SECONDS = 30 * 60;
 
-/** Server secret for signing the cookie (domain-separated from its other use by the message prefix). */
+/**
+ * Server secret for signing the cookie: PASSWORD_RECOVERY_SECRET, else UNSUBSCRIBE_SIGNING_SECRET so deploys keep
+ * working until the dedicated one is added (domain-separated from the unsubscribe use by the message prefix).
+ */
 export function recoverySecret(): string | null {
-  return process.env.UNSUBSCRIBE_SIGNING_SECRET || null;
+  return process.env.PASSWORD_RECOVERY_SECRET || process.env.UNSUBSCRIBE_SIGNING_SECRET || null;
 }
 
 function sign(key: string, sessionId: string, exp: number): string {
