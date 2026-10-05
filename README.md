@@ -1,4 +1,4 @@
-# Investing Brief
+# investingbrief.ai
 
 A daily AI research brief for US retail investors.
 
@@ -8,7 +8,7 @@ A daily AI research brief for US retail investors.
 4. Brief emails are one-way (no-reply). Users ask questions in the **web chat** (and later by SMS), with an **educational-only** assistant. It answers from their brief, their holdings, the day's research digests, and a curated knowledge base, never from the open web.
 
 > ## ⚠️ Compliance: educational information only
-> Investing Brief is designed as an **educational publisher, not an investment adviser or broker-dealer**. Neither the brief nor the chat assistant tells anyone to buy, sell, or hold a security, gives price targets or allocations, or makes tax or legal determinations. Disclaimers are inserted by code (see [`docs/CONTRACTS.md`](docs/CONTRACTS.md)). SMS follows TCPA/CTIA opt-in and STOP/HELP rules, and email includes CAN-SPAM unsubscribe and address.
+> investingbrief.ai is designed as an **educational publisher, not an investment adviser or broker-dealer**. Neither the brief nor the chat assistant tells anyone to buy, sell, or hold a security, gives price targets or allocations, or makes tax or legal determinations. Disclaimers are inserted by code (see [`docs/CONTRACTS.md`](docs/CONTRACTS.md)). SMS follows TCPA/CTIA opt-in and STOP/HELP rules, and email includes CAN-SPAM unsubscribe and address.
 >
 > **This is an MVP. Have a securities lawyer review the product, disclaimers, terms, and messaging flows before any public launch.**
 >

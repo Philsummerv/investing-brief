@@ -72,7 +72,7 @@ async def raise_alert(
             json={
                 "from": settings.email_from,
                 "to": [settings.admin_alert_email],
-                "subject": f"[Investing Brief] {subject}",
+                "subject": f"[investingbrief.ai] {subject}",
                 "text": body,
             },
             headers={

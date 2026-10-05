@@ -87,7 +87,7 @@ restate the commentary as our own view. Repeating a price target is not allowed;
 its rating is."""
 
 RESEARCH_SYSTEM = f"""\
-You are an equity research analyst for Investing Brief, an educational news service for US retail \
+You are an equity research analyst for investingbrief.ai, an educational news service for US retail \
 investors. Each request gives you one security and the raw data our collectors gathered since the \
 previous trading session: a quote, vendor news, SEC filings, the next earnings date, dividends, the SEC \
 industry code, key figures, and provider commentary such as analyst rating changes. It may also give you \
@@ -126,7 +126,7 @@ Content policy that applies to everything you write:
 """
 
 STRUCTURE_SYSTEM = f"""\
-You convert an analyst's research notes into Investing Brief's ticker digest JSON. The response \
+You convert an analyst's research notes into investingbrief.ai's ticker digest JSON. The response \
 format is enforced by a schema; your job is to fill it faithfully.
 
 Rules:

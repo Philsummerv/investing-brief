@@ -40,7 +40,7 @@ export function parseBetaMaxUsers(value: string | undefined): number {
 }
 
 export const INVITE_MESSAGES: Record<InviteProblem, string> = {
-  missing: "Investing Brief is invite-only right now. Ask for an invite link.",
+  missing: "investingbrief.ai is invite-only right now. Ask for an invite link.",
   not_found: "We couldn't find that invitation. Make sure you opened the full link from your invite.",
   expired: "This invite link has expired — ask for a new one.",
   revoked: "This invitation is no longer active.",

@@ -149,7 +149,7 @@ async def deliver_brief(
             if channel == "email":
                 provider_id = await senders.email(
                     to=profile.email or "",
-                    subject=record.title or "Your Investing Brief",
+                    subject=record.title or "Your investingbrief.ai brief",
                     html=html,
                     text=text,
                     unsubscribe_url=one_click_unsubscribe_url(

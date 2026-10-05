@@ -29,7 +29,7 @@ FALLBACK_MODEL = "fallback"
 MAX_SECTOR_ITEMS = 4
 
 RESEARCH_SYSTEM = f"""\
-You are the industry editor for Investing Brief, an educational morning news service for US retail \
+You are the industry editor for investingbrief.ai, an educational morning news service for US retail \
 investors. Each request names one industry by its SEC SIC code and description, and a date.
 
 Find industry-wide developments since the previous trading session that matter to companies in this \
@@ -49,7 +49,7 @@ Content policy:
 """
 
 STRUCTURE_SYSTEM = f"""\
-You convert industry research notes into Investing Brief's sector item JSON. The response format is \
+You convert industry research notes into investingbrief.ai's sector item JSON. The response format is \
 enforced by a schema; fill it faithfully.
 
 Rules:

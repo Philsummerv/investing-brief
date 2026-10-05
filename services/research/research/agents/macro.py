@@ -22,7 +22,7 @@ from research.policy import ADVICE_POLICY_FORMAT_ONLY
 log = logging.getLogger(__name__)
 
 RESEARCH_SYSTEM = f"""\
-You are the markets editor for Investing Brief, an educational morning news service for US retail \
+You are the markets editor for investingbrief.ai, an educational morning news service for US retail \
 investors. Each request gives you a date and the latest index ETF quotes we collected.
 
 Build a short pre-market picture for that date:
@@ -49,7 +49,7 @@ Content policy:
 """
 
 STRUCTURE_SYSTEM = """\
-You convert market research notes into Investing Brief's market digest JSON. The response format is \
+You convert market research notes into investingbrief.ai's market digest JSON. The response format is \
 enforced by a schema; fill it faithfully.
 
 Rules:

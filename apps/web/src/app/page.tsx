@@ -105,7 +105,7 @@ export default function Home() {
       </section>
 
       <section className="rounded-[22px] border border-line bg-card p-6 sm:p-8">
-        <h2 className="mb-3 text-xl font-semibold tracking-[-0.01em] text-fg">What Investing Brief doesn&apos;t do</h2>
+        <h2 className="mb-3 text-xl font-semibold tracking-[-0.01em] text-fg">What investingbrief.ai doesn&apos;t do</h2>
         <p className="max-w-3xl leading-relaxed text-fg-3">
           We don&apos;t tell you what to buy, sell, or hold, predict prices, or manage your money. We explain what
           happened and why it may matter, so you can make your own decisions or have better conversations with a licensed

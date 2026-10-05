@@ -1,11 +1,11 @@
 # Investing Brief PRD: Sharded Epics
 
-> Re-sharded by the PO ("Sarah") on 2026-10-04 from `docs/prd.md` v0.7.3 for the Scrum Master (first sharded 2026-09-16 from v0.3).
+> Re-sharded by the PO ("Sarah") on 2026-10-05 from `docs/prd.md` v0.7.4 for the Scrum Master (first sharded 2026-09-16 from v0.3).
 > **`docs/prd.md` stays the source of truth.** Goals, settled decisions, FR/NFR text, UI goals, technical assumptions, and the PM checklist live only there. Edit the PRD, then re-shard.
 > PO validation, follow-ups, and pending founder decisions: `docs/po-validation.md`.
 
 ## Precedence
-Product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F27) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > `docs/architecture.md` > the plan.
+Product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F29) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > `docs/architecture.md` > the plan.
 
 ## Epics
 
@@ -51,11 +51,11 @@ Product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F27) > adopted over
   - **F11 (replaces D20):** while `COMMENTARY_SECTION_ENABLED=false`, every reader, admins included, sees Market commentary as "This part of the brief is coming soon."; nothing is collected or researched for it, and it never wakes a quiet ticker.
   - **F12:** D21 confirmed; unrated (code-built) items read "Unable to determine accurate importance rating".
   - **F13:** production signs in to Claude with Anthropic Workload Identity Federation from Cloud Run; no Anthropic API key is stored anywhere (API key for local development only). Vertex AI was rejected.
-  - **F14:** "Investing Brief" is a working description, not the brand; outward-facing text must not present it as the brand.
+  - **F14:** *(superseded by F28: the brand is investingbrief.ai)* "Investing Brief" is a working description, not the brand; outward-facing text must not present it as the brand.
 - **Founder decisions of 2026-10-02 (PRD §1.3.2):**
   - **F15/F16:** until Story 4.6 ships, email links go straight to the site (`LINK_TRACKING_ENABLED=false`) and emails have no "Report an issue" link.
   - **F17:** only sector items rated importance ≥ `SECTOR_WAKE_MIN_IMPORTANCE` (default 3) wake a quiet ticker.
-  - **F18:** macro runs first (soft deadline 05:05 ET, `DEADLINE_MACRO_ET`), then the sector step (soft deadline 05:15 ET, `DEADLINE_SECTOR_ET`), then the analysts.
+  - **F18:** macro runs first (soft deadline 05:05 ET, `DEADLINE_MACRO_ET`), then the sector step (soft deadline 05:15 ET, `DEADLINE_SECTOR_ET`), then the analysts. *(Amended by F29: macro and sector run side by side, both by 05:15.)*
   - **F19:** on the free Finnhub plan, revenue (TTM) = market cap ÷ price-to-sales, shown as approximate or "not available"; a commercial data vendor is still required before invites.
   - **F20:** visual redesign ("modern finance app" look) in new Story 2.9; it supersedes Story 2.8 AC4 (fonts) and AC5.
 - **Founder decisions of 2026-10-03 (PRD §1.3.2):**
@@ -66,6 +66,9 @@ Product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F27) > adopted over
 - **Founder decisions of 2026-10-04 (PRD §1.3.2):**
   - **F26:** web-first: the website is the product; email and SMS are optional notifications (wording only, no behaviour change).
   - **F27:** more figures on each web stock card, all from data by code with a plain explanation each (Story 3.11); price-history figures behind `TECHNICALS_ENABLED` (off on the free plan); no trading-signal words anywhere.
+- **Founder decisions of 2026-10-05 (PRD §1.3.2):**
+  - **F28:** the brand is **investingbrief.ai** (lowercase); email sender "investingbrief.ai <brief@investingbrief.ai>" on the verified Resend domain; supersedes F14. Consent sentences and legal-page body text keep "Investing Brief" until counsel approves a versioned change.
+  - **F29:** hybrid batching: macro runs alongside the sector step from 04:45 (soft deadline 05:15, attempt timeout + one retry, always synchronous); sector and analyst research batch first (cutoffs 05:05 and 05:20, `BATCH_MIN_WAIT_MINUTES` 8), then synchronous; `RESEARCH_BATCH_ENABLED` switches batching off; amends F18.
 - **Pre-invite gates (Story 6.4 AC6):** data license, securities counsel, PO box (D14), production models (F7), `ticker_digests` access lock (QA "L1"), Supabase leaked-password protection, Google Cloud decision before the trial ends 2026-12-30.
 
 ## Suggested cross-epic sequence

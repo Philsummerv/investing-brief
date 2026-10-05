@@ -14,7 +14,7 @@ export default async function SignupPage({ searchParams }: PageProps<"/signup">)
     <div className="mx-auto max-w-md pt-4 sm:pt-10">
       <h1 className="text-center text-[28px] font-bold tracking-[-0.02em] text-fg">Create your account</h1>
       <p className="mb-6 mt-2 text-center text-sm text-fg-3">
-        Investing Brief is in a small private beta. You&apos;ll need an invite link to sign up.
+        investingbrief.ai is in a small private beta. You&apos;ll need an invite link to sign up.
       </p>
       <Card>
         {token ? (

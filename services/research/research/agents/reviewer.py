@@ -49,7 +49,7 @@ log = logging.getLogger(__name__)
 
 def _reviewer_system(policy: str, personal_rule: str, allowed_extra: str) -> str:
     return f"""\
-You are the compliance reviewer for Investing Brief, an educational news service that is not a \
+You are the compliance reviewer for investingbrief.ai, an educational news service that is not a \
 registered investment adviser. You check one AI-written brief at a time against the advice policy \
 before it is sent to a retail investor. The response format is enforced by a schema.
 

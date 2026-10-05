@@ -89,14 +89,14 @@ def handle_sms(svc: Services, from_phone: str, body: str) -> str | None:
         if known is not None and known.sms_opted_out:
             return None
         return sms_notice(
-            "Investing Brief: SMS chat isn't available yet - ask on the web at "
+            "investingbrief.ai: SMS chat isn't available yet - ask on the web at "
             f"{svc.settings.app_base_url.rstrip('/')}/chat."
         )
 
     profile = svc.storage.get_profile_by_phone(from_phone, verified_only=True)
     if profile is None:
         return sms_notice(
-            "Investing Brief doesn't recognize this number. To chat by text, sign up or verify your phone at "
+            "investingbrief.ai doesn't recognize this number. To chat by text, sign up or verify your phone at "
             f"{svc.settings.app_base_url.rstrip('/')}/settings."
         )
     if profile.sms_opted_out:
@@ -146,7 +146,7 @@ def create_app(services: Services | None = None) -> FastAPI:
         if close:
             close()
 
-    app = FastAPI(title="Investing Brief chat", lifespan=lifespan)
+    app = FastAPI(title="investingbrief.ai chat", lifespan=lifespan)
     app.state.executor = executor
     app.state.get_services = get_services
 
