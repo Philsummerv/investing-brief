@@ -93,7 +93,13 @@ def finalize_sector_digest(
     )
     items = [
         item.model_copy(
-            update={"category": "sector", "source_ids": ids, "importance": _rating(item.importance)}
+            # No collected data to date web-search results, so the model's date is dropped (QA L4).
+            update={
+                "category": "sector",
+                "source_ids": ids,
+                "importance": _rating(item.importance),
+                "published_at": None,
+            }
         )
         for item in narrative.items
         if (ids := remap_ids(item.source_ids, remap))

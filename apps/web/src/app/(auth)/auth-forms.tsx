@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useActionState } from "react";
-import { login, signup, type AuthState } from "@/app/(auth)/actions";
+import { login, requestPasswordReset, signup, updatePassword, type AuthState } from "@/app/(auth)/actions";
 import { Alert, Button, CheckboxRow, Field, Input } from "@/components/ui";
 import { DISCLAIMER_LONG, EMAIL_SIGNUP_CONSENT_TEXT } from "@/lib/constants";
 
@@ -19,6 +19,11 @@ export function LoginForm({ next }: { next?: string }) {
       <Field label="Password" htmlFor="password">
         <Input id="password" name="password" type="password" autoComplete="current-password" required minLength={8} />
       </Field>
+      <p className="-mt-1 text-right text-sm">
+        <Link href="/forgot-password" className="font-medium text-link underline underline-offset-2 hover:text-link-hover">
+          Forgot password?
+        </Link>
+      </p>
       <Button type="submit" className="w-full" disabled={pending}>
         {pending ? "Logging in…" : "Log in"}
       </Button>
@@ -143,6 +148,94 @@ export function SignupForm({ invite }: { invite: string }) {
           Log in
         </Link>
       </p>
+    </form>
+  );
+}
+
+/** "Forgot password?" (Story 2.1 AC2). The answer is the same whether or not the address has an account. */
+export function ForgotPasswordForm() {
+  const [state, action, pending] = useActionState<AuthState, FormData>(requestPasswordReset, undefined);
+
+  if (state?.message) {
+    return (
+      <div className="space-y-4">
+        <Alert tone="success">{state.message}</Alert>
+        <Link href="/login" className="text-sm font-medium text-link underline underline-offset-2 hover:text-link-hover">
+          Back to log in
+        </Link>
+      </div>
+    );
+  }
+
+  return (
+    <form action={action} className="space-y-4">
+      {state?.error ? <Alert tone="error">{state.error}</Alert> : null}
+      <Field label="Email" htmlFor="email" hint="The address you use to log in.">
+        <Input id="email" name="email" type="email" autoComplete="email" required defaultValue={state?.email} />
+      </Field>
+      <Button type="submit" className="w-full" disabled={pending}>
+        {pending ? "Sending…" : "Send reset link"}
+      </Button>
+      <p className="text-center text-sm text-fg-3">
+        Remembered it?{" "}
+        <Link href="/login" className="font-medium text-link underline underline-offset-2 hover:text-link-hover">
+          Log in
+        </Link>
+      </p>
+    </form>
+  );
+}
+
+/**
+ * "Set a new password": from the reset link (no current password), or from Settings → Change password, which asks
+ * for the current password first (QA L1). The server decides which; this flag only shows or hides the field.
+ */
+export function SetPasswordForm({ needsCurrent }: { needsCurrent: boolean }) {
+  const [state, action, pending] = useActionState<AuthState, FormData>(updatePassword, undefined);
+  const errors = state?.fieldErrors ?? {};
+
+  return (
+    <form action={action} className="space-y-4">
+      {state?.error ? <Alert tone="error">{state.error}</Alert> : null}
+      {needsCurrent ? (
+        <Field label="Current password" htmlFor="current" error={errors.current}>
+          <Input
+            id="current"
+            name="current"
+            type="password"
+            autoComplete="current-password"
+            required
+            aria-invalid={Boolean(errors.current)}
+          />
+        </Field>
+      ) : null}
+      <Field label="New password" htmlFor="password" hint="At least 8 characters." error={errors.password}>
+        <Input
+          id="password"
+          name="password"
+          type="password"
+          autoComplete="new-password"
+          required
+          minLength={8}
+          maxLength={72}
+          aria-invalid={Boolean(errors.password)}
+        />
+      </Field>
+      <Field label="Confirm new password" htmlFor="confirm" error={errors.confirm}>
+        <Input
+          id="confirm"
+          name="confirm"
+          type="password"
+          autoComplete="new-password"
+          required
+          minLength={8}
+          maxLength={72}
+          aria-invalid={Boolean(errors.confirm)}
+        />
+      </Field>
+      <Button type="submit" className="w-full" disabled={pending}>
+        {pending ? "Saving…" : "Save new password"}
+      </Button>
     </form>
   );
 }

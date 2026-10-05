@@ -39,7 +39,7 @@ def _answer(req, tag):
         )  # fmt: skip
     return {
         "items": [
-            {"headline": "Chip supply eases", "summary": "s", "category": "sector", "published_at": None,
+            {"headline": "Chip supply eases", "summary": "s", "category": "sector", "published_at": "2031-01-01",
              "source_ids": [3], "importance": 4},
             {"headline": "Uncited rumor", "summary": "s", "category": "sector", "published_at": None,
              "source_ids": [9]},
@@ -76,6 +76,7 @@ async def test_one_call_pair_per_unique_industry_and_funds_skipped() -> None:
     assert semis.items[0].source_ids == [0] and [s.url for s in semis.sources] == [SECTOR_URL]
     assert semis.sic_description == "Semiconductors & Related Devices"
     assert semis.items[0].importance == 4  # industry-level rating; decides whether quiet tickers wake
+    assert all(i.published_at is None for i in semis.items)  # dates are never model-written (QA L4)
     assert storage.get_sector_digests(RUN_DATE)["3674"].model == "claude-opus-5"
 
     # A rerun reuses stored digests and makes no calls.
@@ -211,7 +212,7 @@ async def test_macro_stage_writes_cited_shared_macro_items() -> None:
             "headline": "Fed day", "summary": "s", "calendar": [], "themes": [],
             "sources": [{"id": 0, "title": "Fed", "url": fed, "publisher": "Federal Reserve"}],
             "macro_items": [
-                {"headline": "Fed holds rates", "summary": "s", "category": "macro", "published_at": None,
+                {"headline": "Fed holds rates", "summary": "s", "category": "macro", "published_at": "2031-01-01",
                  "source_ids": [0]},
                 {"headline": "New tariff rule", "summary": "s", "category": "policy", "published_at": None,
                  "source_ids": [0]},
@@ -227,3 +228,4 @@ async def test_macro_stage_writes_cited_shared_macro_items() -> None:
         ("New tariff rule", "policy"),
     ]
     assert storage.get_market_digest(RUN_DATE).digest.macro_items == digest.macro_items
+    assert all(i.published_at is None for i in digest.macro_items)  # never model-written (QA L4)

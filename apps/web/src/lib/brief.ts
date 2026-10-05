@@ -30,6 +30,8 @@ const sectionItemSchema = z.object({
   link_to_company: str,
   attribution: str,
   source_urls: strArray,
+  // Story 4.12: copied from the digest by code; null (or absent in older briefs) renders no date.
+  published_at: z.string().nullable().catch(null),
 });
 
 const fundamentalsSchema = z
@@ -97,6 +99,7 @@ export const briefContentSchema = z.object({
         relevance_to_goals: str,
         materiality: z.number().min(0).max(5).catch(0),
         source_urls: strArray,
+        published_at: z.string().nullable().catch(null),
       }),
     )
     .catch([]),
@@ -201,4 +204,24 @@ export function keyFigures(
     .filter(Boolean)
     .join(", ");
   return { parts, meta };
+}
+
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Story 4.12: a short publication date ("Oct 2") for an item. Date-only values are shown as written; timestamps are
+ * shown in US Eastern time (the market's calendar), so a story filed late on Oct 2 Eastern still reads "Oct 2".
+ * Missing or unparseable values give null, and the page shows no date.
+ */
+export function publishedLabel(value: string | null): { text: string; dateTime: string } | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  const dateOnly = DATE_ONLY.test(trimmed);
+  // Timestamps without an offset are UTC (QA nit); date-only values are calendar dates, not instants.
+  const hasOffset = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
+  const date = dateOnly ? new Date(`${trimmed}T12:00:00Z`) : new Date(hasOffset ? trimmed : `${trimmed}Z`);
+  if (Number.isNaN(date.getTime())) return null;
+  const timeZone = dateOnly ? "UTC" : "America/New_York";
+  const text = new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric" }).format(date);
+  return { text, dateTime: dateOnly ? trimmed : date.toISOString() };
 }

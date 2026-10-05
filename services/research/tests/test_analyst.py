@@ -640,3 +640,38 @@ async def test_digest_copies_the_quote_and_keeps_technicals_out_of_the_prompt() 
     quiet.upsert_raw_ticker_data(RUN_DATE, _quiet().model_copy(update={"technicals": tech}))
     q = (await analyze(quiet, FakeLLM(lambda r, t: None), make_settings(), RUN_DATE, ["MSFT"]))["MSFT"]
     assert q.quote is not None and q.technicals == tech
+
+
+async def test_item_dates_come_from_collected_data_never_from_the_model() -> None:
+    """Story 4.12 / QA L4: each item's published_at is the collected date of its source, else null."""
+    other = "https://www.cnbc.com/2026/09/15/apple-web-search-find.html"
+    raw = _newsy().model_copy(
+        update={"news": [NewsItem(headline="Apple shares rise", source="Reuters", url=REUTERS_URL,
+                                   published_at="2026-09-15T13:00:00+00:00")]}
+    )  # fmt: skip
+    storage = InMemoryStorage()
+    storage.upsert_raw_ticker_data(RUN_DATE, raw)
+    output = analyst_output(
+        "AAPL",
+        company=[
+            section_item("From the vendor feed", 3, published_at="2031-01-01T00:00:00Z"),
+            section_item("From the filing", 2, source_ids=[2], published_at="1999-01-01"),
+            section_item("From web search", 1, source_ids=[1], published_at="2031-01-01"),
+        ],
+    ) | {
+        "sources": [
+            {"id": 0, "title": "Reuters", "url": REUTERS_URL, "publisher": "Reuters"},
+            {"id": 1, "title": "CNBC", "url": other, "publisher": "CNBC"},
+            {"id": 2, "title": "8-K", "url": "https://www.sec.gov/x.htm", "publisher": "SEC"},
+        ]
+    }
+    llm = FakeLLM(_handler([output]))
+
+    d = (await analyze(storage, llm, make_settings(), RUN_DATE, ["AAPL"]))["AAPL"]
+
+    dates = {i.headline: i.published_at for i in d.sections.company}
+    assert dates == {
+        "From the vendor feed": "2026-09-15T13:00:00+00:00",  # the collected news time, not the model's
+        "From the filing": "2026-09-15",  # the filing date from EDGAR
+        "From web search": None,  # nothing collected to date it
+    }

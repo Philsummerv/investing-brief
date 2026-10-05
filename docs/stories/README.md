@@ -48,6 +48,7 @@
 | [4.6](4.6.story.md) | Brief archive & email events webhook | web-app + chat-service | Draft | not reviewed | none for code; live webhook needs Resend setup [Founder] | L |
 | [4.7](4.7.story.md) | Admin console: flagged queue, invites, runs & spend | web-app | Draft | not reviewed | none for code (spend view needs 3.6, reports need 4.6) | L |
 | [4.11](4.11.story.md) | Four-section brief page, teaser email, and commentary gate *(v0.5, F8/F9)* | research-service + web-app | Review | not reviewed | 3.10; `/r/` links need 4.6 deployed; D20/D21 defaults apply | L |
+| [4.12](4.12.story.md) | Dates and sources on every news item *(founder request 2026-10-05)* | research-service + web-app | Review | not reviewed | none | S |
 | [5.1](5.1.story.md) | Chat service core, policy & storage | chat-service | Draft | not reviewed | none | S |
 | [5.2](5.2.story.md) | Chat tools | chat-service | Review | [CONCERNS](../qa/gates/5.2-chat-tools.yml) | none | S |
 | [5.3](5.3.story.md) | Curated knowledge base & ingestion | chat-service | Review | [CONCERNS](../qa/gates/5.3-knowledge-base-ingestion.yml) | none | S |
@@ -63,7 +64,7 @@
 | [6.6](6.6.story.md) | Engagement metrics & feedback | web-app (+ research-service) | Draft | not reviewed | 4.6, 4.7; soak data | L |
 | [6.7](6.7.story.md) | Staging soak & go-live gate | founder (+ research-service, web-app) | Draft | not reviewed | G1; founder accounts §6 steps 1–10; A6; 1.5, 2.1, 3.6, 4.2–4.4, 4.6, 6.1; 6.4 sign-offs | M |
 
-**Counts:** 44 story files (the PRD v0.5 stories that have files, plus 2 SM-added; 5.5 is removed and kept for its removal tasks). **Review: 14** (10 gated CONCERNS after the 2026-09-29 re-review, plus 3.9, 3.10, 4.11, and 3.11 not yet gated). **InProgress: 0.** **Approved: 2** (2.8, 3.7). **Draft: 28.** **Removed: 1** (5.5). Done: 0. The v0.4 story files 3.8, 4.8, 4.9, and 4.10 are still to be written (PRD §8.3).
+**Counts:** 44 story files (the PRD v0.5 stories that have files, plus 2 SM-added; 5.5 is removed and kept for its removal tasks). **Review: 15** (10 gated CONCERNS after the 2026-09-29 re-review, plus 3.9, 3.10, 4.11, 3.11, and 4.12 not yet gated). **InProgress: 0.** **Approved: 2** (2.8, 3.7). **Draft: 28.** **Removed: 1** (5.5). Done: 0. The v0.4 story files 3.8, 4.8, 4.9, and 4.10 are still to be written (PRD §8.3).
 
 ## QA gate results (2026-09-16)
 QA reviewed all 10 Review-status stories. Gate files are in `docs/qa/gates/`.
