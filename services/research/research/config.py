@@ -187,7 +187,9 @@ class Settings(BaseSettings):
     macro_web_search_max_uses: int = 8
     analyst_concurrency: int = Field(default=6, ge=1)
     collector_concurrency: int = Field(default=8, ge=1)
-    llm_sync_concurrency: int = Field(default=4, ge=1)
+    # Synchronous calls in flight at once (also the batch fallback). 8 lets the fallback for ~30 stocks finish
+    # inside the analyze window (2026-10-05).
+    llm_sync_concurrency: int = Field(default=8, ge=1)
     max_pause_continuations: int = 5
 
     batch_poll_initial_seconds: float = 15.0
@@ -211,10 +213,14 @@ class Settings(BaseSettings):
     deadline_review_et: time = time(6, 50)
     # Batches stop being polled, and analysts stop being dispatched, this long before the deadline.
     batch_fallback_margin_minutes: float = 10.0
-    # Sector and analyst calls go through the Batches API when the run has deadlines (research.agents.claude_client
-    # BatchingLLM). Research batches stop waiting this much earlier than the structuring batches, so a research
-    # call that falls back to sync still leaves time for its structuring call.
-    research_batch_reserve_minutes: float = 10.0
+    # Founder decision 2026-10-05, hybrid: in a scheduled run the sector and analyst calls go to the Batches API
+    # first (50% off); whatever isn't back by the cutoff runs synchronously. False: every call is synchronous
+    # (sector, analysts, compose and review). Macro is always synchronous.
+    research_batch_enabled: bool = True
+    # Research batches are waited for until these times; structuring batches until their stage deadline -
+    # BATCH_FALLBACK_MARGIN_MINUTES. Sized so the sync fallback for ~5 users / ~30 stocks still finishes in time.
+    batch_cutoff_sector_et: time = time(5, 5)
+    batch_cutoff_analyze_et: time = time(5, 20)
     batch_gather_seconds: float = 2.0
     # With batching, analysts wait on the batch rather than on the API, so more of them are dispatched at once and
     # share one batch. The budget gate then sees only spend recorded before dispatch.

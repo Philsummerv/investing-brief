@@ -17,7 +17,7 @@ from typing import Any, Protocol
 import anthropic
 from pydantic import BaseModel
 
-from research.calendar_utils import market_today
+from research.calendar_utils import MARKET_TZ, market_today
 from research.claude_auth import ClaudeAuth
 from research.config import FALLBACK_BETA, FALLBACK_MODELS, WEB_SEARCH_TOOL_TYPE, Settings, model_capabilities
 from research.ops.usage import Outcome, UsageRecorder, UsageRow, cost_usd, stage_from_tag
@@ -132,7 +132,12 @@ class LLMClient(Protocol):
     async def complete(self, req: LLMRequest, *, tag: str) -> LLMResult: ...
 
     async def run_batch(
-        self, reqs: dict[str, LLMRequest], *, tag: str, deadline: datetime | None = None
+        self,
+        reqs: dict[str, LLMRequest],
+        *,
+        tag: str,
+        deadline: datetime | None = None,
+        wait_until: datetime | None = None,
     ) -> dict[str, LLMResult | LLMError]: ...
 
 
@@ -382,11 +387,16 @@ class ClaudeClient:
         )
 
     async def run_batch(
-        self, reqs: dict[str, LLMRequest], *, tag: str, deadline: datetime | None = None
+        self,
+        reqs: dict[str, LLMRequest],
+        *,
+        tag: str,
+        deadline: datetime | None = None,
+        wait_until: datetime | None = None,
     ) -> dict[str, LLMResult | LLMError]:
         """Batches API with a hard stage deadline (docs/CONTRACTS.md#pipeline-schedule).
 
-        Polling stops at `deadline - BATCH_FALLBACK_MARGIN_MINUTES`. The batch is then canceled (waiting up to
+        Polling stops at `wait_until` (default `deadline - BATCH_FALLBACK_MARGIN_MINUTES`). The batch is then canceled (waiting up to
         2 minutes for `ended`), results that already succeeded are kept, and every remaining item (plus any
         refused, errored, or expired item) runs in real time with `fallbacks="default"`, which the Batches
         API rejects, under LLM_SYNC_CONCURRENCY. Work still unfinished at the deadline is canceled and
@@ -398,7 +408,7 @@ class ClaudeClient:
         results: dict[str, LLMResult | LLMError] = {}
         retry: list[str] = []
 
-        stop_waiting = (
+        stop_waiting = wait_until or (
             deadline - timedelta(minutes=self._settings.batch_fallback_margin_minutes) if deadline else None
         )
 
@@ -629,33 +639,43 @@ class LazyClaudeClient:
         return await self._get().complete(req, tag=tag)
 
     async def run_batch(
-        self, reqs: dict[str, LLMRequest], *, tag: str, deadline: datetime | None = None
+        self,
+        reqs: dict[str, LLMRequest],
+        *,
+        tag: str,
+        deadline: datetime | None = None,
+        wait_until: datetime | None = None,
     ) -> dict[str, LLMResult | LLMError]:
-        return await self._get().run_batch(reqs, tag=tag, deadline=deadline)
+        return await self._get().run_batch(reqs, tag=tag, deadline=deadline, wait_until=wait_until)
 
 
 class BatchingLLM:
     """Sends concurrent `complete` calls through the Batches API (50% off) instead of one by one.
 
     Calls that arrive within `gather_seconds` of each other share a batch, so the analysts' (or the sector step's)
-    research calls go out together, then their structuring calls. Each batch goes through `run_batch`, which
-    waits until `deadline_for(tag) - BATCH_FALLBACK_MARGIN_MINUTES` and then finishes what is left with
-    synchronous calls, so a slow batch costs full price, not a missed digest. Past that cutoff `run_batch`
-    goes straight to synchronous calls. Callers keep their own per-item timeouts; a caller that gives up just
-    stops waiting for its result.
+    research calls go out together, then their structuring calls. `wait_until_for(tag)` says how long a call's
+    batch is waited for (None: `deadline - BATCH_FALLBACK_MARGIN_MINUTES`); after that `run_batch` finishes
+    what is left with synchronous calls bounded by the stage `deadline`, so a slow batch costs full price, not a
+    missed digest. Callers keep their own per-item timeouts; a caller that gives up just stops waiting.
     """
 
     def __init__(
         self,
         inner: LLMClient,
         *,
-        deadline_for: Callable[[str], datetime],
+        deadline: datetime,
+        wait_until_for: Callable[[str], datetime | None] = lambda tag: None,
         gather_seconds: float = 2.0,
+        fallback_margin_minutes: float = 10.0,
+        clock: Callable[[], datetime] | None = None,
         sleep: Callable[[float], Awaitable[None]] | None = None,
     ) -> None:
         self._inner = inner
-        self._deadline_for = deadline_for
+        self._deadline = deadline
+        self._wait_until_for = wait_until_for
         self._gather_seconds = gather_seconds
+        self._margin = timedelta(minutes=fallback_margin_minutes)
+        self._now = clock or (lambda: datetime.now(UTC))
         self._sleep = sleep or asyncio.sleep
         self._pending: list[tuple[str, LLMRequest, asyncio.Future[LLMResult]]] = []
         self._flusher: asyncio.Task[None] | None = None
@@ -669,23 +689,28 @@ class BatchingLLM:
         return await future
 
     async def run_batch(
-        self, reqs: dict[str, LLMRequest], *, tag: str, deadline: datetime | None = None
+        self,
+        reqs: dict[str, LLMRequest],
+        *,
+        tag: str,
+        deadline: datetime | None = None,
+        wait_until: datetime | None = None,
     ) -> dict[str, LLMResult | LLMError]:
-        return await self._inner.run_batch(reqs, tag=tag, deadline=deadline)
+        return await self._inner.run_batch(reqs, tag=tag, deadline=deadline, wait_until=wait_until)
 
     async def _flush_soon(self) -> None:
         await self._sleep(self._gather_seconds)
         pending, self._pending, self._flusher = self._pending, [], None
-        groups: dict[datetime, list[tuple[str, LLMRequest, asyncio.Future[LLMResult]]]] = {}
+        groups: dict[datetime | None, list[tuple[str, LLMRequest, asyncio.Future[LLMResult]]]] = {}
         for item in pending:
-            groups.setdefault(self._deadline_for(item[0]), []).append(item)
-        for deadline, items in groups.items():
-            task = asyncio.create_task(self._send(items, deadline))
+            groups.setdefault(self._wait_until_for(item[0]), []).append(item)
+        for wait_until, items in groups.items():
+            task = asyncio.create_task(self._send(items, wait_until))
             self._batches.add(task)
             task.add_done_callback(self._batches.discard)
 
     async def _send(
-        self, items: list[tuple[str, LLMRequest, asyncio.Future[LLMResult]]], deadline: datetime
+        self, items: list[tuple[str, LLMRequest, asyncio.Future[LLMResult]]], wait_until: datetime | None
     ) -> None:
         # Batch tag = the stage prefix ("analyst", "sector") so usage rows keep their stage; custom ids carry the rest.
         tag = items[0][0].split(":", 1)[0]
@@ -698,9 +723,17 @@ class BatchingLLM:
                 n += 1
                 cid = f"{base}-{n}"
             reqs[cid], ids[cid] = req, future
+        stop = wait_until or self._deadline - self._margin
+        if self._now() >= stop:
+            log.info(
+                "llm mode tag=%s: %d calls run sync (batch cutoff %s reached)", tag, len(reqs), _et(stop)
+            )
+        else:
+            log.info("llm mode tag=%s: %d calls sent as one batch; any not back by %s run sync",
+                     tag, len(reqs), _et(stop))  # fmt: skip
         try:
             results: dict[str, LLMResult | LLMError] = await self._inner.run_batch(
-                reqs, tag=tag, deadline=deadline
+                reqs, tag=tag, deadline=self._deadline, wait_until=wait_until
             )
         except LLMError as exc:
             results = dict.fromkeys(reqs, exc)
@@ -712,6 +745,10 @@ class BatchingLLM:
                 future.set_result(result)
             else:
                 future.set_exception(result)
+
+
+def _et(at: datetime) -> str:
+    return at.astimezone(MARKET_TZ).strftime("%H:%M ET")
 
 
 async def execute(

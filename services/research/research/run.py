@@ -8,7 +8,7 @@ import json
 import logging
 import sys
 from collections.abc import Callable, Sequence
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from pathlib import Path
 
 import httpx
@@ -21,7 +21,7 @@ from research.agents.macro import run_macro
 from research.agents.reviewer import review
 from research.agents.sector import run_sector
 from research.agents.ticker_analyst import analyze
-from research.calendar_utils import is_trading_day, market_today, stage_deadline
+from research.calendar_utils import MARKET_TZ, is_trading_day, market_today, stage_deadline
 from research.collect.collector import collect, unique_symbols
 from research.collect.market_data import build_provider
 from research.config import Settings, get_settings
@@ -183,15 +183,37 @@ def write_dry_run_outputs(
         log.info("dry-run: wrote %s (review_status=%s)", folder, record.review_status)
 
 
-def batched(llm: LLMClient, settings: Settings, deadline: datetime) -> BatchingLLM:
-    """Sector and analyst calls through the Batches API. Research calls stop waiting on their batch
-    RESEARCH_BATCH_RESERVE_MINUTES before the structuring calls do, so a sync fallback still leaves room for both."""
-    reserve = timedelta(minutes=settings.research_batch_reserve_minutes)
+def batched(
+    llm: LLMClient,
+    settings: Settings,
+    deadline: datetime,
+    research_cutoff: datetime,
+    clock: Callable[[], datetime],
+) -> BatchingLLM:
+    """Hybrid (founder decision 2026-10-05): research calls go to the Batches API and are waited for until
+    `research_cutoff`; structuring calls until `deadline - BATCH_FALLBACK_MARGIN_MINUTES`. Anything not back by
+    then runs synchronously before `deadline`."""
     return BatchingLLM(
         llm,
-        deadline_for=lambda tag: deadline - reserve if tag.endswith(":research") else deadline,
+        deadline=deadline,
+        wait_until_for=lambda tag: research_cutoff if tag.endswith(":research") else None,
         gather_seconds=settings.batch_gather_seconds,
+        fallback_margin_minutes=settings.batch_fallback_margin_minutes,
+        clock=clock,
     )
+
+
+def llm_mode(
+    args: argparse.Namespace, settings: Settings, deadlines: dict[str, datetime]
+) -> tuple[bool, str]:
+    """(use batches?, why) for the stages that can batch. Logged once per run and per stage."""
+    if args.no_batch:
+        return False, "--no-batch"
+    if not settings.research_batch_enabled:
+        return False, "RESEARCH_BATCH_ENABLED=false"
+    if not deadlines:
+        return False, "no deadlines (manual run)"
+    return True, "RESEARCH_BATCH_ENABLED=true"
 
 
 def stage_deadlines(settings: Settings, run_date: date) -> dict[str, datetime]:
@@ -262,7 +284,9 @@ async def run_pipeline(
 
     enforce_deadlines = not (args.ignore_deadlines or args.dry_run or args.no_batch)
     deadlines = stage_deadlines(settings, run_date) if enforce_deadlines else {}
-    use_batch = not args.no_batch
+    # Compose and review batch in manual runs too (they wait for the batch); sector and analysts only with deadlines.
+    use_batch = not args.no_batch and settings.research_batch_enabled
+    research_batching, batch_reason = llm_mode(args, settings, deadlines)
     profiles = storage.list_profiles(args.users)
     symbols = (
         sorted({s.strip().upper() for s in args.symbols.split(",") if s.strip()})
@@ -292,6 +316,7 @@ async def run_pipeline(
                 run.partial, run.deadline_missed = missed > 0, missed > 0
 
         async def macro_stage() -> None:
+            log.info("llm mode stage=macro: sync (always; one call pair a day)")
             with StageRun(storage, run_date, "macro", deadline=deadlines.get("macro"), clock=clock) as run:
                 await run_macro(
                     storage, llm, settings, run_date, force=args.force, http=http, market=market,
@@ -314,13 +339,22 @@ async def run_pipeline(
                 ) as run:
                     # Shared sector items, once per SIC industry (Story 3.9), before the analysts that attach them.
                     budget = BudgetGate(storage, settings, http=http, clock=clock)
-                    sector_deadline, analyze_deadline = deadlines.get("sector"), deadlines.get("analyze")
-                    batching = use_batch and sector_deadline is not None and analyze_deadline is not None
-                    concurrency = settings.analyst_batch_concurrency if batching else None
+                    sector_llm, analyst_llm, concurrency = llm, llm, None
+                    if research_batching:
+                        sector_cutoff = stage_deadline(run_date, settings.batch_cutoff_sector_et)
+                        analyst_cutoff = stage_deadline(run_date, settings.batch_cutoff_analyze_et)
+                        sector_llm = batched(llm, settings, deadlines["sector"], sector_cutoff, clock)
+                        analyst_llm = batched(llm, settings, deadlines["analyze"], analyst_cutoff, clock)
+                        concurrency = settings.analyst_batch_concurrency
+                        for stage, cutoff in (("sector", sector_cutoff), ("analyze", analyst_cutoff)):
+                            log.info("llm mode stage=%s: batch first; research not back by %s runs sync (%s)",
+                                     stage, cutoff.astimezone(MARKET_TZ).strftime("%H:%M ET"), batch_reason)  # fmt: skip
+                    else:
+                        log.info("llm mode stage=sector,analyze: sync only (%s)", batch_reason)
                     await run_sector(
-                        storage, batched(llm, settings, sector_deadline) if batching else llm, settings, run_date,
+                        storage, sector_llm, settings, run_date,
                         storage.get_raw_ticker_data(run_date, symbols).values(),
-                        force=args.force, budget=budget, deadline=sector_deadline, clock=clock,
+                        force=args.force, budget=budget, deadline=deadlines.get("sector"), clock=clock,
                         dispatch_margin_minutes=0, concurrency=concurrency,
                     )  # fmt: skip
                     if macro_task is not None:
@@ -328,8 +362,8 @@ async def run_pipeline(
                             macro_task, return_exceptions=True
                         )  # its StageRun records a failure
                     await analyze(
-                        storage, batched(llm, settings, analyze_deadline) if batching else llm, settings, run_date,
-                        symbols, force=args.force, deadline=analyze_deadline, clock=clock, budget=budget,
+                        storage, analyst_llm, settings, run_date,
+                        symbols, force=args.force, deadline=deadlines.get("analyze"), clock=clock, budget=budget,
                         holdings=storage.list_holdings([p.user_id for p in profiles]) if profiles else [],
                         concurrency=concurrency,
                     )  # fmt: skip
@@ -339,6 +373,10 @@ async def run_pipeline(
             outcome = await asyncio.gather(macro_task, return_exceptions=True) if macro_task else []
         if outcome and isinstance(outcome[0], BaseException):
             raise outcome[0]  # as before the macro step ran concurrently: a crash fails the job
+        if {"compose", "review"} & set(research_stages):
+            log.info("llm mode stage=compose,review: %s",
+                     "batch first, sync after deadline - BATCH_FALLBACK_MARGIN_MINUTES" if use_batch
+                     else "sync only (" + ("--no-batch" if args.no_batch else "RESEARCH_BATCH_ENABLED=false") + ")")  # fmt: skip
         if "compose" in research_stages:
             with StageRun(
                 storage, run_date, "compose", deadline=deadlines.get("compose"), clock=clock

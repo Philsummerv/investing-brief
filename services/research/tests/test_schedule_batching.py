@@ -29,15 +29,22 @@ def req(user: str = "u") -> LLMRequest:
 # ---------------------------------------------------------------------------
 
 
-async def test_concurrent_calls_share_one_batch_and_research_stops_waiting_earlier() -> None:
-    inner = FakeLLM(lambda r, tag: f"answer to {r.user}")
-    llm = batched(inner, make_settings(batch_gather_seconds=0.01), DEADLINE)
+CUTOFF = datetime(2026, 9, 16, 5, 20, tzinfo=ET)
+EARLY = lambda: datetime(2026, 9, 16, 5, 0, tzinfo=ET)  # noqa: E731
 
-    research = await asyncio.gather(
-        llm.complete(req("a"), tag="analyst:AAPL:research"),
-        llm.complete(req("b"), tag="analyst:BRK.B:research"),
-    )
-    structure = await llm.complete(req("c"), tag="analyst:AAPL:structure")
+
+async def test_concurrent_calls_share_one_batch_and_research_waits_until_the_cutoff(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    inner = FakeLLM(lambda r, tag: f"answer to {r.user}")
+    llm = batched(inner, make_settings(batch_gather_seconds=0.01), DEADLINE, CUTOFF, EARLY)
+
+    with caplog.at_level("INFO"):
+        research = await asyncio.gather(
+            llm.complete(req("a"), tag="analyst:AAPL:research"),
+            llm.complete(req("b"), tag="analyst:BRK.B:research"),
+        )
+        structure = await llm.complete(req("c"), tag="analyst:AAPL:structure")
 
     assert [r.text for r in research] == ["answer to a", "answer to b"]
     assert structure.text == "answer to c"
@@ -45,27 +52,26 @@ async def test_concurrent_calls_share_one_batch_and_research_stops_waiting_earli
         ("analyst", ["AAPL-research", "BRK-B-research"]),
         ("analyst", ["AAPL-structure"]),
     ]
-    # Research batches stop waiting RESEARCH_BATCH_RESERVE_MINUTES (10) before the structuring batches.
-    assert inner.deadlines["analyst"] == DEADLINE  # the last batch: structuring
+    # Research is waited for until the cutoff; structuring until deadline - BATCH_FALLBACK_MARGIN_MINUTES.
+    assert inner.wait_untils == [CUTOFF, None]
+    assert inner.deadlines["analyst"] == DEADLINE  # sync fallback is bounded by the stage deadline
+    assert "2 calls sent as one batch; any not back by 05:20 ET run sync" in caplog.text
+    assert "1 calls sent as one batch; any not back by 05:35 ET run sync" in caplog.text
 
 
-async def test_research_batch_deadline_is_reserved() -> None:
-    seen: list[datetime | None] = []
-
-    class Recorder(FakeLLM):
-        async def run_batch(self, reqs, *, tag, deadline=None):
-            seen.append(deadline)
-            return await super().run_batch(reqs, tag=tag, deadline=deadline)
-
-    llm = batched(Recorder(lambda r, tag: "ok"), make_settings(batch_gather_seconds=0.01), DEADLINE)
-    await llm.complete(req(), tag="sector:3571:research")
-    await llm.complete(req(), tag="sector:3571:structure")
-    assert seen == [DEADLINE - timedelta(minutes=10), DEADLINE]
+async def test_past_the_cutoff_the_log_says_sync(caplog: pytest.LogCaptureFixture) -> None:
+    late = lambda: datetime(2026, 9, 16, 5, 25, tzinfo=ET)  # noqa: E731
+    llm = batched(
+        FakeLLM(lambda r, t: "ok"), make_settings(batch_gather_seconds=0.01), DEADLINE, CUTOFF, late
+    )
+    with caplog.at_level("INFO"):
+        await llm.complete(req(), tag="analyst:AAPL:research")
+    assert "llm mode tag=analyst: 1 calls run sync (batch cutoff 05:20 ET reached)" in caplog.text
 
 
 async def test_batch_errors_reach_the_caller_and_a_caller_that_gave_up_is_skipped() -> None:
     inner = FakeLLM(lambda r, tag: LLMError("refused") if r.user == "bad" else "ok")
-    llm = BatchingLLM(inner, deadline_for=lambda tag: DEADLINE, gather_seconds=0.01)
+    llm = BatchingLLM(inner, deadline=DEADLINE, gather_seconds=0.01, clock=EARLY)
 
     gave_up = asyncio.ensure_future(llm.complete(req("slow"), tag="analyst:X:research"))
     ok = asyncio.ensure_future(llm.complete(req("good"), tag="analyst:Y:research"))
@@ -80,12 +86,23 @@ async def test_batch_errors_reach_the_caller_and_a_caller_that_gave_up_is_skippe
 
 async def test_a_batch_that_cannot_start_fails_every_waiting_call() -> None:
     class NoCredentials(FakeLLM):
-        async def run_batch(self, reqs, *, tag, deadline=None):
+        async def run_batch(self, reqs, *, tag, deadline=None, wait_until=None):
             raise LLMError("no Claude credentials")
 
-    llm = BatchingLLM(NoCredentials(lambda r, t: "x"), deadline_for=lambda tag: DEADLINE, gather_seconds=0)
+    llm = BatchingLLM(NoCredentials(lambda r, t: "x"), deadline=DEADLINE, gather_seconds=0, clock=EARLY)
     with pytest.raises(LLMError, match="no Claude credentials"):
         await llm.complete(req(), tag="sector:1:research")
+
+
+async def test_claude_client_stops_waiting_at_the_research_cutoff() -> None:
+    """run_batch(wait_until=...) skips the batch when the cutoff has passed, but the sync calls still run
+    until the stage deadline."""
+    from tests.test_claude_client import client_with, message, text
+
+    client, messages, batches = client_with([message("end_turn", [text("ok")])])
+    client._now = lambda: datetime(2026, 9, 16, 5, 21, tzinfo=ET)
+    out = await client.run_batch({"a": req()}, tag="analyst", deadline=DEADLINE, wait_until=CUTOFF)
+    assert out["a"].text == "ok" and batches.created is None and len(messages.requests) == 1
 
 
 def test_batch_results_keep_the_web_search_urls() -> None:
@@ -131,7 +148,7 @@ async def test_analysts_send_their_research_and_structuring_calls_as_batches() -
     clock = lambda: DEADLINE - timedelta(minutes=30)  # noqa: E731
 
     out = await analyze(
-        storage, batched(inner, settings, DEADLINE), settings, RUN_DATE, ["AAPL", "NVDA"],
+        storage, batched(inner, settings, DEADLINE, CUTOFF, clock), settings, RUN_DATE, ["AAPL", "NVDA"],
         deadline=DEADLINE, clock=clock, concurrency=settings.analyst_batch_concurrency,
     )  # fmt: skip
 
@@ -183,7 +200,7 @@ class SlowFirstAttempt(FakeLLM):
                 await asyncio.sleep(self.hang_seconds)
         return await super().complete(r, tag=tag)
 
-    async def run_batch(self, reqs, *, tag, deadline=None):
+    async def run_batch(self, reqs, *, tag, deadline=None, wait_until=None):
         raise AssertionError("macro must not use the Batches API")
 
 
@@ -228,3 +245,45 @@ async def test_macro_never_runs_past_its_deadline() -> None:
 
     assert datetime.now(UTC) - started < timedelta(seconds=3)
     assert storage.get_market_digest(RUN_DATE).model == "fallback"
+
+
+# ---------------------------------------------------------------------------
+# RESEARCH_BATCH_ENABLED
+# ---------------------------------------------------------------------------
+
+
+def test_research_batch_enabled_defaults_true_and_reads_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    from research.config import Settings
+
+    assert Settings(_env_file=None).research_batch_enabled is True
+    monkeypatch.setenv("RESEARCH_BATCH_ENABLED", "false")
+    assert Settings(_env_file=None).research_batch_enabled is False
+
+
+@pytest.mark.parametrize(
+    ("argv", "enabled", "deadlines", "expected"),
+    [
+        ([], True, {"analyze": DEADLINE}, (True, "RESEARCH_BATCH_ENABLED=true")),
+        ([], False, {"analyze": DEADLINE}, (False, "RESEARCH_BATCH_ENABLED=false")),
+        (["--no-batch"], True, {}, (False, "--no-batch")),
+        ([], True, {}, (False, "no deadlines (manual run)")),
+    ],
+)
+def test_llm_mode_says_why(argv: list[str], enabled: bool, deadlines: dict, expected: tuple) -> None:
+    from research.run import llm_mode, parse_args
+
+    args = parse_args(["--stage", "analyze", *argv])
+    assert llm_mode(args, make_settings(research_batch_enabled=enabled), deadlines) == expected
+
+
+async def test_disabled_batches_make_compose_synchronous(caplog: pytest.LogCaptureFixture) -> None:
+    from research.run import parse_args, run_pipeline
+    from tests.helpers import good_brief, profile, seeded_storage
+
+    llm = FakeLLM(lambda r, tag: good_brief().model_dump(mode="json") | {"email_teaser": "Hi"})
+    args = parse_args(["--stage", "compose", "--date", RUN_DATE.isoformat(), "--ignore-deadlines"])
+    with caplog.at_level("INFO"):
+        await run_pipeline(args, make_settings(research_batch_enabled=False), seeded_storage(profile()), llm)
+    assert llm.batches == []
+    assert any(t.startswith("compose") for t in llm.tags())
+    assert "llm mode stage=compose,review: sync only (RESEARCH_BATCH_ENABLED=false)" in caplog.text
