@@ -15,7 +15,8 @@ from research.collect.http import CollectorError, stage_deadline
 from research.collect.market_data import MarketDataProvider, build_provider
 from research.config import Settings
 from research.db import Storage
-from research.models import RawTickerData, Security
+from research.models import RawTickerData, Security, Technicals
+from research.technicals import technicals_from_candles
 
 log = logging.getLogger(__name__)
 
@@ -49,6 +50,7 @@ async def collect_symbol(
     max_news: int = 8,
     max_commentary: int = 5,
     commentary_enabled: bool = False,
+    technicals_enabled: bool = False,
 ) -> RawTickerData:
     errors: list[str] = []
     since = collection_window_start(run_date)
@@ -74,10 +76,16 @@ async def collect_symbol(
     async def nothing(value):
         return value
 
+    async def technicals() -> Technicals | None:
+        # ~300 calendar days covers the 200 sessions the 200-day average needs.
+        candles = await market.daily_candles(symbol, run_date - timedelta(days=300), run_date)
+        return technicals_from_candles(candles, source=market.name)
+
     is_fund = sec_type == "mutual_fund"  # funds get no key figures or commentary (D9: price line only)
     # Commentary is only collected while COMMENTARY_SECTION_ENABLED is true (founder decision 2026-10-01).
     skip_commentary = is_fund or not commentary_enabled
-    quote, news, filing_list, earnings, dividends, sic, figures, comments = await asyncio.gather(
+    skip_technicals = is_fund or not technicals_enabled
+    quote, news, filing_list, earnings, dividends, sic, figures, comments, tech = await asyncio.gather(
         _capture("quote", errors, market.quote(symbol), None),
         _capture(
             "news",
@@ -107,6 +115,8 @@ async def collect_symbol(
             else market.commentary(symbol, news_start, run_date, limit=max_commentary),
             [],
         ),
+        # PRD F27: daily candles only while TECHNICALS_ENABLED is true (not on Finnhub's free plan).
+        _capture("technicals", errors, nothing(None) if skip_technicals else technicals(), None),
     )
     return RawTickerData(
         symbol=symbol,
@@ -120,6 +130,7 @@ async def collect_symbol(
         industry=sic,
         fundamentals=figures,
         commentary=comments,
+        technicals=tech,
         errors=errors,
     )
 
@@ -162,6 +173,7 @@ async def collect(
                     max_news=settings.max_news_per_symbol,
                     max_commentary=settings.max_commentary_per_symbol,
                     commentary_enabled=settings.commentary_section_enabled,
+                    technicals_enabled=settings.technicals_enabled,
                 )
             storage.upsert_raw_ticker_data(run_date, data)
             if data.errors:

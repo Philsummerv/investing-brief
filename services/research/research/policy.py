@@ -112,6 +112,8 @@ DIRECTIVE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("guarantee", re.compile(r"\bguarantee(?:d|s)? (?:returns?|profits?|gains?|income)\b", re.I)),
     ("guarantee", re.compile(r"\b(?:risk-free|can'?t lose|cannot lose)\b", re.I)),
     ("prediction_as_fact", re.compile(r"\bwill (?:definitely|certainly|surely) (?:rise|fall|rally|drop|go up|go down|climb|crash)\b", re.I)),
+    # PRD F27 (2026-10-04): price-history figures are shown as plain facts; trading-signal words never appear.
+    ("signal_language", re.compile(r"\b(?:over-?bought|over-?sold|golden cross|death cross|bullish|bearish|buy(?:ing)? zone|sell(?:ing)? zone|buy signal|sell signal|support level|resistance level)\b", re.I)),
 )  # fmt: skip
 
 

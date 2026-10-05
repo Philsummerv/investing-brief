@@ -36,6 +36,7 @@ As a newer investor, I want to tap a finance term in my brief and see a plain ex
 3. **On the web brief page,** code (not the model) marks the first use of each glossary term in each holding's sections with a subtle underline. Tap (mobile) or hover or keyboard focus (desktop) opens a small popover with the explanation for the user's questionnaire **experience level** (FR6), a "simpler / more detail" toggle, the source link, and an "Ask in chat" link that opens `/chat` with the term filled in.
 4. **No AI at read time:** explanations are pre-written, so a view costs nothing. Settings has a "Show term explanations" switch (default on).
 5. **Accessible:** keyboard reachable, closes with Esc, labeled for screen readers, works at 375px, no layout shift, and a marked term never hides an existing link (NFR23, NFR24). The email teaser is unchanged.
+6. *(v0.7.3, F27)* **First slice shipped with Story 3.11:** the stock card's figures (P/E, EPS, beta, RSI, and the rest) already open a one-line plain explanation from a static map in the web app (`apps/web/src/lib/glossary.ts`). When 11.2 is built, move those entries into the curated glossary with experience levels and sources.
 
 **Story 11.3: What changed in filings** — *a pointer, not a separate story.* This differentiator is **Story 8.2** in E8, promoted by F24 (with AC4–AC5 added in v0.7). It is built third in the D22 order. The number 11.3 is kept so the four F24 features stay easy to find.
 

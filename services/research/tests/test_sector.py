@@ -174,16 +174,21 @@ def test_raw_ticker_data_matches_the_contract_keys() -> None:
     data = raw.model_dump(mode="json")
     assert set(data) == {
         "symbol", "name", "type", "quote", "news", "filings", "earnings", "dividends",
-        "industry", "fundamentals", "commentary", "errors",
+        "industry", "fundamentals", "commentary", "technicals", "errors",
     }  # fmt: skip
     assert set(data["industry"]) == {"sic_code", "sic_description"}
     assert set(data["fundamentals"]) == {
         "pe_ratio", "eps_ttm", "revenue_ttm", "market_cap", "currency", "as_of", "source", "url",
+        # PRD F27
+        "high_52w", "low_52w", "beta", "dividend_yield_pct", "net_margin_pct", "revenue_growth_pct",
+        "eps_growth_pct", "debt_to_equity", "forward_pe", "avg_volume_10d",
     }  # fmt: skip
     assert set(data["commentary"][0]) == {"kind", "headline", "summary", "source", "url", "published_at"}
     # Rows collected before v0.5 still parse.
     old = RawTickerData.model_validate({"symbol": "MSFT", "news": [], "errors": []})
-    assert old.industry is None and old.fundamentals is None and old.commentary == []
+    assert (
+        old.industry is None and old.fundamentals is None and old.commentary == [] and old.technicals is None
+    )
 
 
 class IndexVendor:

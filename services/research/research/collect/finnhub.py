@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 
 from research.collect.http import CollectorError, RateLimiter, get_json
-from research.models import CommentaryItem, Dividend, Earnings, Fundamentals, NewsItem, Quote
+from research.models import Candle, CommentaryItem, Dividend, Earnings, Fundamentals, NewsItem, Quote
 
 FINNHUB_BASE = "https://finnhub.io/api/v1"
 
@@ -87,11 +87,15 @@ class FinnhubClient:
         change_pct = data.get("dp")
         if change_pct is None:
             change_pct = (price - prev_close) / prev_close * 100 if prev_close else 0.0
+        change = data.get("d")
+        if change is None and prev_close:
+            change = price - prev_close
         return Quote(
             price=price,
             prev_close=prev_close,
             change_pct=round(float(change_pct), 2),
             as_of=_iso_from_unix(data.get("t")),
+            change=round(float(change), 2) if change is not None else None,
         )
 
     async def company_news(
@@ -170,11 +174,23 @@ class FinnhubClient:
         cap = _number(metric, "marketCapitalization")  # millions of USD
         price_to_sales = _number(metric, "psTTM")
         revenue = cap / price_to_sales * 1_000_000 if cap and price_to_sales and price_to_sales > 0 else None
+        avg_volume = _number(metric, "10DayAverageTradingVolume")  # millions of shares
         figures = Fundamentals(
             pe_ratio=_number(metric, "peTTM", "peBasicExclExtraTTM", "peNormalizedAnnual"),
             eps_ttm=_number(metric, "epsTTM", "epsBasicExclExtraItemsTTM", "epsInclExtraItemsTTM"),
             revenue_ttm=round(revenue, -6) if revenue is not None else None,
             market_cap=cap * 1_000_000 if cap is not None else None,
+            # PRD F27. Finnhub field names from its basic-financials response; percent fields are already percents.
+            high_52w=_number(metric, "52WeekHigh"),
+            low_52w=_number(metric, "52WeekLow"),
+            beta=_number(metric, "beta"),
+            dividend_yield_pct=_number(metric, "dividendYieldIndicatedAnnual", "currentDividendYieldTTM"),
+            net_margin_pct=_number(metric, "netProfitMarginTTM"),
+            revenue_growth_pct=_number(metric, "revenueGrowthTTMYoy"),
+            eps_growth_pct=_number(metric, "epsGrowthTTMYoy"),
+            debt_to_equity=_number(metric, "totalDebt/totalEquityQuarterly", "totalDebt/totalEquityAnnual"),
+            forward_pe=_number(metric, "forwardPE"),
+            avg_volume_10d=avg_volume * 1_000_000 if avg_volume is not None else None,
             currency="USD",
             as_of=as_of.isoformat(),
             source="finnhub",
@@ -218,4 +234,28 @@ class FinnhubClient:
             )
             if len(out) >= limit:
                 break
+        return out
+
+    async def daily_candles(self, symbol: str, start: date, end: date) -> list[Candle]:
+        """Daily bars from /stock/candle. Not on Finnhub's free plan (it answers 403), which the collector records as
+        a `technicals:` error; that's why TECHNICALS_ENABLED defaults to false (PRD F27)."""
+        start_ts = int(datetime.combine(start, datetime.min.time(), tzinfo=UTC).timestamp())
+        end_ts = int(datetime.combine(end, datetime.max.time(), tzinfo=UTC).timestamp())
+        data = await self._get(
+            "/stock/candle", {"symbol": symbol, "resolution": "D", "from": start_ts, "to": end_ts}
+        )
+        if not isinstance(data, dict):
+            raise CollectorError("unexpected candle payload")
+        if data.get("s") == "no_data":
+            return []
+        closes, volumes, times = data.get("c") or [], data.get("v") or [], data.get("t") or []
+        out: list[Candle] = []
+        for i, (close, ts) in enumerate(zip(closes, times, strict=False)):
+            day = _iso_from_unix(ts)[:10]
+            if close is None or not day:
+                continue
+            volume = volumes[i] if i < len(volumes) else None
+            out.append(
+                Candle(date=day, close=float(close), volume=float(volume) if volume is not None else None)
+            )
         return out

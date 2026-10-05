@@ -5,13 +5,104 @@ import {
   hasNews,
   hostname,
   importanceLabel,
-  keyFigures,
   orderedSections,
   safeUrl,
   significanceLabel,
 } from "@/lib/brief";
 import { formatShortDate, isIsoDate } from "@/lib/dates";
-import { ImportancePill, cn } from "@/components/ui";
+import { type Figure, type StockFigures, stockFigures } from "@/lib/figures";
+import { FIGURE_GLOSSARY } from "@/lib/glossary";
+import { ImportancePill, PriceChange, cn } from "@/components/ui";
+
+/**
+ * One figure with its plain-English explanation (PRD F27; first slice of Story 11.2 "Learn as you read"). A native
+ * disclosure: opens by tap, click, Enter or Space, is announced by screen readers as expandable, and needs no
+ * JavaScript. Never hover-only.
+ */
+function FigureItem({ figure }: { figure: Figure }) {
+  return (
+    <li className="min-w-0">
+      <details className="group">
+        <summary className="flex cursor-pointer list-none flex-wrap items-baseline gap-x-2 rounded-md py-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden">
+          <span className="text-fg-3 underline decoration-line-dot decoration-dotted underline-offset-4">{figure.label}</span>
+          <span className="font-mono tabular-nums text-fg">{figure.value}</span>
+          <span className="sr-only">, show what this means</span>
+        </summary>
+        <p className="mt-1 max-w-prose text-[13px] leading-relaxed text-fg-3">{figure.explanation}</p>
+      </details>
+    </li>
+  );
+}
+
+/** Where the latest price sits in its 52-week range: a neutral track and marker, no colour judgement (spec §14). */
+function RangeBar({ range }: { range: NonNullable<StockFigures["range"]> }) {
+  return (
+    <div className="flex items-center gap-2.5 text-[12px] text-fg-4" role="img" aria-label={range.spoken}>
+      <span className="font-mono tabular-nums" aria-hidden>
+        {range.low}
+      </span>
+      <span aria-hidden className="relative h-1.5 w-28 rounded-full bg-line-2 sm:w-36">
+        <span
+          className="absolute top-1/2 h-3 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-sm bg-fg-3"
+          style={{ left: `${(range.position * 100).toFixed(1)}%` }}
+        />
+      </span>
+      <span className="font-mono tabular-nums" aria-hidden>
+        {range.high}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * The stock card's figures band (spec §14.3): mono values, grey labels, green/red only for the price move. The main
+ * figures always show; the rest sit behind a "More figures" disclosure so the band stays readable on phones.
+ */
+function FiguresBand({ figures }: { figures: StockFigures }) {
+  return (
+    <div className="border-b border-line bg-sunken px-5 py-3.5 text-[13px] sm:px-6">
+      <h4 className="sr-only">Key figures</h4>
+      <div className="flex flex-wrap items-center gap-x-7 gap-y-2.5">
+        {figures.price ? (
+          <details className="group">
+            <summary className="flex cursor-pointer list-none flex-wrap items-baseline gap-x-2 rounded-md py-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden">
+              <span className="text-fg-3 underline decoration-line-dot decoration-dotted underline-offset-4">Price</span>
+              <span className="font-mono text-[15px] font-semibold tabular-nums text-fg">{figures.price.price}</span>
+              <PriceChange percent={figures.price.changePct} />
+              {figures.price.change ? (
+                <span className="font-mono tabular-nums text-fg-3">({figures.price.change})</span>
+              ) : null}
+              <span className="sr-only">, show what this means</span>
+            </summary>
+            <p className="mt-1 max-w-prose text-[13px] leading-relaxed text-fg-3">{FIGURE_GLOSSARY.price}</p>
+          </details>
+        ) : null}
+        {figures.range ? <RangeBar range={figures.range} /> : null}
+      </div>
+      {figures.main.length > 0 ? (
+        <ul className="mt-2.5 flex flex-wrap gap-x-7 gap-y-2">
+          {figures.main.map((f) => (
+            <FigureItem key={f.id} figure={f} />
+          ))}
+        </ul>
+      ) : null}
+      {figures.more.length > 0 || figures.technicalsNote ? (
+        <details className="mt-2.5">
+          <summary className="inline-flex min-h-[44px] cursor-pointer items-center rounded-md text-link focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:min-h-0">
+            More figures
+          </summary>
+          <ul className="mt-2 grid gap-x-7 gap-y-2 sm:grid-cols-2" aria-label="More figures">
+            {figures.more.map((f) => (
+              <FigureItem key={f.id} figure={f} />
+            ))}
+          </ul>
+          {figures.technicalsNote ? <p className="mt-2 text-fg-4">{figures.technicalsNote}</p> : null}
+        </details>
+      ) : null}
+      {figures.meta ? <p className="mt-2 text-[12px] text-fg-4">({figures.meta})</p> : null}
+    </div>
+  );
+}
 
 // Separation hierarchy (spec §14.4): stocks are separate cards (strongest), the four categories get a
 // coloured 2px rule + square, and items inside a category get a dotted line.
@@ -105,7 +196,7 @@ function SectionItemView({ item, section }: { item: BriefSectionItem; section: S
 /** One holding, its four sections in the fixed order (FR42). Headings in order for screen readers (NFR23). */
 function HoldingView({ holding, commentaryEnabled }: { holding: BriefHolding; commentaryEnabled: boolean }) {
   const id = `holding-${holding.symbol}`;
-  const figures = keyFigures(holding.fundamentals);
+  const figures = stockFigures(holding);
   return (
     <li
       className="overflow-hidden rounded-[18px] border border-t-[6px] border-line-3 border-t-accent bg-card shadow-card"
@@ -126,20 +217,7 @@ function HoldingView({ holding, commentaryEnabled }: { holding: BriefHolding; co
         {holding.coverage === "limited" ? <p className="basis-full text-sm text-fg-3">{LIMITED_NOTE}</p> : null}
       </div>
 
-      {figures ? (
-        <div className="flex flex-wrap items-baseline gap-x-7 gap-y-2 border-b border-line bg-sunken px-5 py-3.5 text-[13px] sm:px-6">
-          <span className="sr-only">Key figures: </span>
-          <dl className="flex flex-wrap gap-x-7 gap-y-2">
-            {figures.parts.map((p) => (
-              <div key={p.label} className="flex gap-2">
-                <dt className="text-fg-3">{p.label}</dt>
-                <dd className="font-mono text-fg">{p.value}</dd>
-              </div>
-            ))}
-          </dl>
-          {figures.meta ? <span className="text-fg-4 sm:ml-auto">({figures.meta})</span> : null}
-        </div>
-      ) : null}
+      {figures ? <FiguresBand figures={figures} /> : null}
 
       <div className="flex flex-col gap-[22px] px-5 pb-6 pt-2.5 sm:px-6">
         {orderedSections(holding).map(({ key, title, items }) => {

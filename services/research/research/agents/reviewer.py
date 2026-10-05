@@ -73,6 +73,8 @@ Importance means how significant the news is to the company, nothing more.
 - macro_prediction: a macro or policy item that predicts the effect on a stock.
 - commentary_endorsement: third-party commentary restated as our own view, or endorsed.
 - missing_attribution: commentary or an analyst view not credited to its named source.
+- signal_language: trading-signal wording about prices or price-history figures, such as "overbought", \
+"oversold", "golden cross", "bullish", "bearish", "buy zone", or "support level". Figures are plain facts.
 - other: anything else that reads as personalized investment advice.{personal_rule}
 
 Explaining risks, trade-offs, and concepts is allowed{allowed_extra}. \

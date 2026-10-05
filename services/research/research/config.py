@@ -218,6 +218,9 @@ class Settings(BaseSettings):
     # Founder decision 2026-10-02: only shared sector items rated at least this important (1-5, significance to the
     # industry) wake a quiet ticker. Lower-rated items still reach tickers that are researched anyway.
     sector_wake_min_importance: int = Field(default=3, ge=1, le=5)
+    # PRD F27 / Story 3.11: 50- and 200-day averages, 14-day RSI and volume vs the 10-day average need daily candles.
+    # Finnhub's daily candles are not on the free plan, so this stays false until a plan that has them.
+    technicals_enabled: bool = False
 
     finnhub_api_key: SecretStr | None = None
     sec_user_agent: str = "InvestingBrief/0.1 you@example.com"

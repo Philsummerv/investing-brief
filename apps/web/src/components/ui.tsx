@@ -178,8 +178,8 @@ export function ImportancePill({ label, className }: { label: string; className?
 
 /**
  * A price move: the only place green/red appears, always with ▲/▼ and a +/− sign so colour is never the
- * only signal (a move that rounds to 0.00% is grey with no arrow). Unused until the brief contract carries
- * quotes; kept here so the rule lives in one place.
+ * only signal (a move that rounds to 0.00% is grey with no arrow). Used for the latest price move on the stock card
+ * (PRD F27).
  */
 export function PriceChange({ percent, className }: { percent: number; className?: string }) {
   const move = priceMove(percent);

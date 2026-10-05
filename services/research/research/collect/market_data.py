@@ -8,7 +8,7 @@ from typing import Protocol
 import httpx
 
 from research.config import Settings
-from research.models import CommentaryItem, Dividend, Earnings, Fundamentals, NewsItem, Quote
+from research.models import Candle, CommentaryItem, Dividend, Earnings, Fundamentals, NewsItem, Quote
 
 
 class MarketDataProvider(Protocol):
@@ -36,6 +36,10 @@ class MarketDataProvider(Protocol):
     async def commentary(
         self, symbol: str, start: date, end: date, *, limit: int = 5
     ) -> list[CommentaryItem]: ...
+
+    # PRD F27 (Story 3.11): daily bars, oldest first, for the price-history figures. Called only while
+    # TECHNICALS_ENABLED is true.
+    async def daily_candles(self, symbol: str, start: date, end: date) -> list[Candle]: ...
 
 
 def build_provider(settings: Settings, http: httpx.AsyncClient) -> MarketDataProvider:
