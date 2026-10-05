@@ -14,7 +14,7 @@ from pathlib import Path
 import httpx
 from pydantic import SecretStr
 
-from research.agents.claude_client import BatchingLLM, LazyClaudeClient, LLMClient
+from research.agents.claude_client import BatchingLLM, LazyClaudeClient, LLMClient, batch_skip_reason
 from research.agents.composer import compose, context_for
 from research.agents.digest_utils import is_degraded, is_limited, is_unavailable
 from research.agents.macro import run_macro
@@ -199,8 +199,35 @@ def batched(
         wait_until_for=lambda tag: research_cutoff if tag.endswith(":research") else None,
         gather_seconds=settings.batch_gather_seconds,
         fallback_margin_minutes=settings.batch_fallback_margin_minutes,
+        min_wait_minutes=settings.batch_min_wait_minutes,
         clock=clock,
     )
+
+
+def research_llm(
+    llm: LLMClient,
+    settings: Settings,
+    stage: str,
+    run_date: date,
+    deadlines: dict[str, datetime],
+    clock: Callable[[], datetime],
+    *,
+    enabled: bool,
+) -> tuple[LLMClient, int | None]:
+    """The client (and dispatch concurrency) for the sector or analyze stage. Batch first only if batching is on
+    and at least BATCH_MIN_WAIT_MINUTES remain before the stage's research cutoff; otherwise all sync."""
+    if not enabled:
+        return llm, None
+    cutoff = stage_deadline(
+        run_date, settings.batch_cutoff_sector_et if stage == "sector" else settings.batch_cutoff_analyze_et
+    )
+    skip = batch_skip_reason(cutoff, clock(), settings.batch_min_wait_minutes)
+    if skip is not None:
+        log.info("llm mode stage=%s: sync only (%s)", stage, skip)
+        return llm, None
+    log.info("llm mode stage=%s: batch first; research not back by %s runs sync (RESEARCH_BATCH_ENABLED=true)",
+             stage, cutoff.astimezone(MARKET_TZ).strftime("%H:%M ET"))  # fmt: skip
+    return batched(llm, settings, deadlines[stage], cutoff, clock), settings.analyst_batch_concurrency
 
 
 def llm_mode(
@@ -339,33 +366,30 @@ async def run_pipeline(
                 ) as run:
                     # Shared sector items, once per SIC industry (Story 3.9), before the analysts that attach them.
                     budget = BudgetGate(storage, settings, http=http, clock=clock)
-                    sector_llm, analyst_llm, concurrency = llm, llm, None
-                    if research_batching:
-                        sector_cutoff = stage_deadline(run_date, settings.batch_cutoff_sector_et)
-                        analyst_cutoff = stage_deadline(run_date, settings.batch_cutoff_analyze_et)
-                        sector_llm = batched(llm, settings, deadlines["sector"], sector_cutoff, clock)
-                        analyst_llm = batched(llm, settings, deadlines["analyze"], analyst_cutoff, clock)
-                        concurrency = settings.analyst_batch_concurrency
-                        for stage, cutoff in (("sector", sector_cutoff), ("analyze", analyst_cutoff)):
-                            log.info("llm mode stage=%s: batch first; research not back by %s runs sync (%s)",
-                                     stage, cutoff.astimezone(MARKET_TZ).strftime("%H:%M ET"), batch_reason)  # fmt: skip
-                    else:
+                    if not research_batching:
                         log.info("llm mode stage=sector,analyze: sync only (%s)", batch_reason)
+                    sector_llm, sector_concurrency = research_llm(
+                        llm, settings, "sector", run_date, deadlines, clock, enabled=research_batching
+                    )
                     await run_sector(
                         storage, sector_llm, settings, run_date,
                         storage.get_raw_ticker_data(run_date, symbols).values(),
                         force=args.force, budget=budget, deadline=deadlines.get("sector"), clock=clock,
-                        dispatch_margin_minutes=0, concurrency=concurrency,
+                        dispatch_margin_minutes=0, concurrency=sector_concurrency,
                     )  # fmt: skip
                     if macro_task is not None:
                         await asyncio.gather(
                             macro_task, return_exceptions=True
                         )  # its StageRun records a failure
+                    # Decided now, when the analysts actually start: a late start runs them sync from the start.
+                    analyst_llm, analyst_concurrency = research_llm(
+                        llm, settings, "analyze", run_date, deadlines, clock, enabled=research_batching
+                    )
                     await analyze(
                         storage, analyst_llm, settings, run_date,
                         symbols, force=args.force, deadline=deadlines.get("analyze"), clock=clock, budget=budget,
                         holdings=storage.list_holdings([p.user_id for p in profiles]) if profiles else [],
-                        concurrency=concurrency,
+                        concurrency=analyst_concurrency,
                     )  # fmt: skip
                     run.counts, run.deadline_missed = _analyze_counts(storage, run_date, symbols)
                     run.partial = run.counts["degraded"] > 0 or run.counts["failed"] > 0

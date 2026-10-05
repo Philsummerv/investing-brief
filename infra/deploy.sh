@@ -293,7 +293,7 @@ step_jobs() {
   # would start past the stage deadline (each stage degrades at its deadline instead), and a retried deliver
   # could re-send messages that already went out.
   deploy_job research-collect 15m 0 --command= --args=--stage,collect
-  deploy_job research-analyze 60m 0 --command= "--args=^@^--stage@analyze,macro"
+  deploy_job research-analyze 65m 0 --command= "--args=^@^--stage@analyze,macro"
   # compose (deadline 06:15) then review (06:50); batches fall back to synchronous calls near each deadline.
   deploy_job research-compose 70m 0 --command= "--args=^@^--stage@compose,review"
   # 10m keeps one deliver run from overlapping the next 15-minute trigger.

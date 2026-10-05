@@ -222,6 +222,11 @@ class Settings(BaseSettings):
     batch_cutoff_sector_et: time = time(5, 5)
     batch_cutoff_analyze_et: time = time(5, 20)
     batch_gather_seconds: float = 2.0
+    # QA S1: don't submit a batch with less than this long to wait for it (it would mostly be cancelled, then run
+    # sync anyway); a stage that starts that late runs sync from the start. A cancelled batch is drained for at
+    # most BATCH_CANCEL_DRAIN_SECONDS before the sync fallback.
+    batch_min_wait_minutes: float = 8.0
+    batch_cancel_drain_seconds: float = 45.0
     # With batching, analysts wait on the batch rather than on the API, so more of them are dispatched at once and
     # share one batch. The budget gate then sees only spend recorded before dispatch.
     analyst_batch_concurrency: int = Field(default=50, ge=1)

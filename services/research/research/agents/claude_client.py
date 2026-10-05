@@ -39,9 +39,6 @@ class TruncatedError(LLMError):
     """stop_reason was max_tokens even after raising the limit."""
 
 
-BATCH_CANCEL_WAIT_SECONDS = 120.0
-
-
 class DeadlineMissedError(LLMError):
     """The stage deadline passed before a result was available. str() is "deadline" (CONTRACTS C7)."""
 
@@ -63,6 +60,9 @@ class BatchReport:
     missed: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     batch_error: str | None = None
+    # Batched web-search items that stopped at `pause_turn`; they are re-run synchronously, so paid twice.
+    paused_reruns: int = 0
+    skipped_reason: str | None = None  # why no batch was submitted
 
     def log(self) -> None:
         level = logging.WARNING if self.missed or self.errors else logging.INFO
@@ -397,7 +397,7 @@ class ClaudeClient:
         """Batches API with a hard stage deadline (docs/CONTRACTS.md#pipeline-schedule).
 
         Polling stops at `wait_until` (default `deadline - BATCH_FALLBACK_MARGIN_MINUTES`). The batch is then canceled (waiting up to
-        2 minutes for `ended`), results that already succeeded are kept, and every remaining item (plus any
+        BATCH_CANCEL_DRAIN_SECONDS for `ended`), results that already succeeded are kept, and every remaining item (plus any
         refused, errored, or expired item) runs in real time with `fallbacks="default"`, which the Batches
         API rejects, under LLM_SYNC_CONCURRENCY. Work still unfinished at the deadline is canceled and
         returned as `DeadlineMissedError` ("deadline"). `deadline=None` (manual runs) waits for the batch.
@@ -412,12 +412,10 @@ class ClaudeClient:
             deadline - timedelta(minutes=self._settings.batch_fallback_margin_minutes) if deadline else None
         )
 
-        if stop_waiting is not None and self._now() >= stop_waiting:
-            log.warning(
-                "batch tag=%s: past the batch cutoff %s; not submitting a batch",
-                tag,
-                stop_waiting.isoformat(),
-            )
+        skip = batch_skip_reason(stop_waiting, self._now(), self._settings.batch_min_wait_minutes)
+        if skip is not None:
+            report.skipped_reason = skip
+            log.warning("batch tag=%s: not submitting a batch (%s); %d calls run sync", tag, skip, len(reqs))
             retry = list(reqs)
         else:
             try:
@@ -463,7 +461,7 @@ class ClaudeClient:
         batch = await self._wait_for_batch(batch, stop_waiting, tag=tag, report=report)
         if batch.processing_status == "ended":
             async for item in await self._client.messages.batches.results(batch.id):
-                self._take_batch_item(item, reqs, results, retry, tag=tag)
+                self._take_batch_item(item, reqs, results, retry, tag=tag, report=report)
 
     async def _cancel_quietly(self, batch_id: str | None, *, tag: str) -> None:
         """Best effort, so a batch we stopped tracking doesn't keep running (and billing) next to the sync calls."""
@@ -497,8 +495,9 @@ class ClaudeClient:
         return batch
 
     async def _drain_canceled(self, batch_id: str) -> Any:
-        """Wait up to 2 minutes for a canceled batch to reach `ended` so finished results can be read."""
-        grace_until = self._now() + timedelta(seconds=BATCH_CANCEL_WAIT_SECONDS)
+        """Wait up to BATCH_CANCEL_DRAIN_SECONDS for a canceled batch to reach `ended` so finished results can be
+        read. Short, because a synchronous fallback follows and needs the time more."""
+        grace_until = self._now() + timedelta(seconds=self._settings.batch_cancel_drain_seconds)
         batch = await self._client.messages.batches.retrieve(batch_id)
         while batch.processing_status != "ended" and self._now() < grace_until:
             await self._sleep(min(5.0, max((grace_until - self._now()).total_seconds(), 0.0)))
@@ -513,6 +512,7 @@ class ClaudeClient:
         retry: list[str],
         *,
         tag: str,
+        report: BatchReport | None = None,
     ) -> None:
         cid = item.custom_id
         outcome = item.result
@@ -534,6 +534,11 @@ class ClaudeClient:
             except LLMError as exc:
                 results[cid] = exc
                 retry.append(cid)
+                if message.stop_reason == "pause_turn":
+                    if report is not None:
+                        report.paused_reruns += 1
+                    log.warning("batch tag=%s item=%s stopped at pause_turn; re-running it sync (paid twice)",
+                                tag, cid)  # fmt: skip
         elif (
             outcome.type == "errored" and getattr(outcome.error.error, "type", "") == "invalid_request_error"
         ):
@@ -649,6 +654,19 @@ class LazyClaudeClient:
         return await self._get().run_batch(reqs, tag=tag, deadline=deadline, wait_until=wait_until)
 
 
+def batch_skip_reason(stop_waiting: datetime | None, now: datetime, min_wait_minutes: float) -> str | None:
+    """Why a batch shouldn't be submitted (None: submit). A batch only pays off with at least BATCH_MIN_WAIT_MINUTES
+    to wait; with less, it mostly gets cancelled and its calls run sync anyway, after a wasted cancel and drain."""
+    if stop_waiting is None:
+        return None
+    if now >= stop_waiting:
+        return f"batch cutoff {_et(stop_waiting)} reached"
+    left = (stop_waiting - now).total_seconds() / 60
+    if left < min_wait_minutes:
+        return f"only {left:.0f} min until the batch cutoff {_et(stop_waiting)}, under BATCH_MIN_WAIT_MINUTES"
+    return None
+
+
 class BatchingLLM:
     """Sends concurrent `complete` calls through the Batches API (50% off) instead of one by one.
 
@@ -667,6 +685,7 @@ class BatchingLLM:
         wait_until_for: Callable[[str], datetime | None] = lambda tag: None,
         gather_seconds: float = 2.0,
         fallback_margin_minutes: float = 10.0,
+        min_wait_minutes: float = 0.0,
         clock: Callable[[], datetime] | None = None,
         sleep: Callable[[float], Awaitable[None]] | None = None,
     ) -> None:
@@ -675,6 +694,7 @@ class BatchingLLM:
         self._wait_until_for = wait_until_for
         self._gather_seconds = gather_seconds
         self._margin = timedelta(minutes=fallback_margin_minutes)
+        self._min_wait = min_wait_minutes
         self._now = clock or (lambda: datetime.now(UTC))
         self._sleep = sleep or asyncio.sleep
         self._pending: list[tuple[str, LLMRequest, asyncio.Future[LLMResult]]] = []
@@ -724,10 +744,9 @@ class BatchingLLM:
                 cid = f"{base}-{n}"
             reqs[cid], ids[cid] = req, future
         stop = wait_until or self._deadline - self._margin
-        if self._now() >= stop:
-            log.info(
-                "llm mode tag=%s: %d calls run sync (batch cutoff %s reached)", tag, len(reqs), _et(stop)
-            )
+        skip = batch_skip_reason(stop, self._now(), self._min_wait)
+        if skip is not None:
+            log.info("llm mode tag=%s: %d calls run sync (%s)", tag, len(reqs), skip)
         else:
             log.info("llm mode tag=%s: %d calls sent as one batch; any not back by %s run sync",
                      tag, len(reqs), _et(stop))  # fmt: skip
@@ -735,8 +754,10 @@ class BatchingLLM:
             results: dict[str, LLMResult | LLMError] = await self._inner.run_batch(
                 reqs, tag=tag, deadline=self._deadline, wait_until=wait_until
             )
-        except LLMError as exc:
-            results = dict.fromkeys(reqs, exc)
+        except Exception as exc:  # never leave a caller waiting forever
+            log.error("llm mode tag=%s: batch of %d calls failed: %s", tag, len(reqs), exc)
+            error = exc if isinstance(exc, LLMError) else LLMError(f"{tag}: {exc.__class__.__name__}: {exc}")
+            results = dict.fromkeys(reqs, error)
         for cid, future in ids.items():
             if future.done():  # the caller stopped waiting (its own deadline)
                 continue

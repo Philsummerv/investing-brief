@@ -530,8 +530,12 @@ deadline − `BATCH_FALLBACK_MARGIN_MINUTES`. Whatever isn't back runs synchrono
 until the stage deadline; the cutoffs leave the sync fallback for ~5 users / ~30 stocks enough time. In batch mode
 `ANALYST_BATCH_CONCURRENCY` (50) tickers are dispatched at once, and the D5 budget gate sees only spend recorded
 before dispatch. `RESEARCH_BATCH_ENABLED=false` makes every call synchronous (sector, analysts, compose, review).
-Macro never uses batches. Every stage logs `llm mode stage=<stage>: ...` with the mode and the reason (cutoff
-reached, disabled, `--no-batch`, manual run).
+Macro never uses batches. A batch is submitted only with at least `BATCH_MIN_WAIT_MINUTES` (8) to wait for it;
+with less, those calls go straight to sync, and a sector or analyze stage that starts later than its research
+cutoff − 8 min runs all sync from the start. A cancelled batch is drained for at most `BATCH_CANCEL_DRAIN_SECONDS`
+(45) before the sync fallback. Batched web-search items that stop at `pause_turn` are re-run sync (paid twice) and
+counted as `paused_reruns` in the `batch_summary` log. Every stage logs `llm mode stage=<stage>: ...` with the
+mode and the reason (batch first, cutoff reached, too little time left, disabled, `--no-batch`, manual run).
 
 Brief date: the pipeline's ET date. It equals the user-local date at every allowed delivery time
 (07:00–21:00 local in any US timezone), which keeps the "brief date = user-local date" rule true.
@@ -800,7 +804,8 @@ Batching (research service; §pipeline-schedule):
 |---|---|---|
 | `RESEARCH_BATCH_ENABLED` | `true` | Hybrid: sector and analyst research batch first, sync after the cutoff; compose and review batch with the deadline fallback. `false`: every call synchronous. Macro is always synchronous. |
 | `BATCH_CUTOFF_SECTOR_ET`, `BATCH_CUTOFF_ANALYZE_ET` | `05:05`, `05:20` | When research batches stop being waited for. |
-| `LLM_SYNC_CONCURRENCY` | `8` | Synchronous calls in flight at once (also the batch fallback). |
+| `LLM_SYNC_CONCURRENCY` | `8` | Synchronous calls in flight at once (also the batch fallback). On a low Anthropic rate-limit tier this can hit 429s (the SDK retries); check the limits in the Claude Console and lower it if needed. |
+| `BATCH_MIN_WAIT_MINUTES`, `BATCH_CANCEL_DRAIN_SECONDS` | `8`, `45` | No batch with less wait than this; at most this long draining a cancelled batch. |
 
 Models (research service; `research/config.py`; founder decisions F7 and its 2026-10-04 amendment):
 
