@@ -36,7 +36,11 @@ export function safeNextPath(next: unknown, fallback = "/dashboard"): string {
     return fallback;
   }
   if (url.origin !== "http://x") return fallback;
-  return `${url.pathname}${url.search}${url.hash}`;
+  // Dot-segment normalisation can turn "/.//evil.com" or "/a/..//evil.com" into "//evil.com", which a browser opens
+  // as another host, so check the result again after normalising.
+  const result = `${url.pathname}${url.search}${url.hash}`;
+  if (result.startsWith("//") || result.startsWith("/\\")) return fallback;
+  return result;
 }
 
 /** Client IP and user agent for consent records. */
