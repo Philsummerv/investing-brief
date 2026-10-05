@@ -72,3 +72,8 @@ export function isRecoverySession(claims: Claims, cookieValue: string | undefine
   const sessionId = typeof claims?.session_id === "string" ? claims.session_id : undefined;
   return verifyRecoveryToken(cookieValue, sessionId, nowSeconds, recoverySecret());
 }
+
+/** `isRecoverySession` at the current time (keeps the clock out of React render code). */
+export function isRecoverySessionNow(claims: Claims, cookieValue: string | undefined): boolean {
+  return isRecoverySession(claims, cookieValue, Math.floor(Date.now() / 1000));
+}
