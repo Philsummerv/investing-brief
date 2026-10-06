@@ -166,8 +166,21 @@ measures are not collected (options are out of the MVP, PRD E7 item 15).
   "link_to_company": "",        // required (non-empty) in `macro`; recommended in `sector`; "" elsewhere
   "attribution": "",            // required (non-empty) in `commentary`: the named source, e.g. "Yahoo Finance"; "" elsewhere
   "published_at": "ISO8601" | null,   // set by code from collected data by source URL, never the model (Story 4.12)
+  "event_date": EventDate | null,     // Story 4.13: when the company says it happened or was announced; null if not stated
   "source_ids": [0]             // >= 1; ids in this digest's `sources` (same convention as developments)
 }
+
+// EventDate (Story 4.13). The model takes it from the source text or a filing's date, never guesses; code checks it.
+{
+  "value": "2026-09-24" | "2026-09" | "2026-Q3",   // matches `precision`
+  "precision": "day|month|quarter",
+  "kind": "announced|occurred|reported|scheduled"  // reported = results or figures for that period
+}
+// Code (digest_utils.clean_event_date) normalizes the value ("2026-9-4" -> "2026-09-04", "Q3 2026" -> "2026-Q3"; a
+// time is dropped; when the value and the precision disagree the coarser one wins) and drops it (null) when it is
+// malformed, starts after the run date (except kind "scheduled"), is a scheduled date that has passed, or is more than
+// about two years (730 days) from the run date. Limited-coverage filing items get the filing date as "announced", set
+// by code.
 ```
 
 ## Market digest (`market_digests.digest`) {#market-digest}
@@ -189,6 +202,7 @@ measures are not collected (options are out of the MVP, PRD E7 item 15).
   "headline": "", "summary": "",          // neutral, factual, summarized
   "category": "macro|policy|sector",
   "published_at": null,                    // always null: never model-written, nothing collected dates these (Story 4.12)
+  "event_date": EventDate | null,          // Story 4.13: from the source text, checked by code (see #ticker-digest)
   "source_ids": [0],                       // >= 1; ids in the same digest's `sources`
   "importance": 1-5 | null                 // sector items: significance to the industry (FR43 rubric); null on macro items
                                            // (code clears it, so it can't anchor the per-company rating)
@@ -225,7 +239,8 @@ reason.
     // format_only: ordered by materiality desc, then symbol; relevance_to_goals is always "".
     // goal_aware: ordered by materiality x position weight; relevance_to_goals may be filled.
     { "symbol": "AAPL", "headline": "", "body": "", "relevance_to_goals": "", "materiality": 0-5, "source_urls": [""],
-      "published_at": "ISO8601" | null }   // the top item's publication time, copied by code (Story 4.12)
+      "published_at": "ISO8601" | null,    // the top item's publication time, copied by code (Story 4.12)
+      "event_date": EventDate | null }     // the top item's event date, copied by code (Story 4.13)
   ],
   "quiet_holdings": ["MSFT", "VTI"],          // no material news today (DEPRECATED v0.5: derived from `holdings`)
   "upcoming": [ { "date": "", "symbol": "", "event": "" } ],
@@ -265,11 +280,20 @@ reason.
 // position still has the same category, importance, and source_urls as in the brief under review; otherwise it is
 // skipped and the item keeps its digest wording (QA L3). The re-review then checks the whole brief.
 { "headline": "", "summary": "", "importance": 1-5 | null, "category": "", "link_to_company": "", "attribution": "", "source_urls": [""],
-  "published_at": "ISO8601" | null }   // Story 4.12: copied from the digest's SectionItem by code. Never model-written:
+  "published_at": "ISO8601" | null,   // Story 4.12: copied from the digest's SectionItem by code. Never model-written:
                                       // the digest's date is the collected date (news/commentary time or filing date)
                                       // of the first of the item's sources the collectors saw; null otherwise, and
                                       // always null on shared sector/macro items. Null (or absent) shows no date
+  "event_date": EventDate | null }    // Story 4.13: copied from the digest's SectionItem by code; the composer and the
+                                      // reviewer's rewrites can't change it. Null (or absent in older briefs) falls back
+                                      // to published_at
 ```
+
+Item date line (web, Story 4.13): the event date with as much detail as there is ("Announced Sep 24", "Happened Sep
+2026", "Q3 2026 results", "Scheduled Oct 21"); then "Published Oct 2" when the publication date falls outside the
+event's day, month, or quarter; then "(older news)" when the event ended more than 7 days before the brief's date
+(never for scheduled events). Without an event date, the publication date alone ("Oct 2"); with neither, nothing.
+All in neutral grey. No database migration: `briefs.items` and the digest columns are JSON.
 
 ## Four-section research and importance ratings {#four-sections}
 
@@ -850,5 +874,6 @@ Don't point the web-search agents at Haiku 4.5: it lacks the `web_search_2026020
 | 2026-10-05 | Founder decision, hybrid batching: `RESEARCH_BATCH_ENABLED` (default true), research batch cutoffs `BATCH_CUTOFF_SECTOR_ET` 05:05 and `BATCH_CUTOFF_ANALYZE_ET` 05:20, `LLM_SYNC_CONCURRENCY` 8, per-stage `llm mode` logs (§pipeline-schedule, §Environment variables) | Dev (James) |
 | 2026-10-05 | Story 4.12: brief `BriefSectionItem` and the deprecated `items[]` gain `published_at` (copied from the digest by code, nullable); the web shows it as a short grey date ("Oct 2", US Eastern) next to the sources on the brief page and the dashboard. | Dev (James) |
 | 2026-10-05 | QA for Story 4.12: item dates are never model-written. `finalize_digest` sets each `SectionItem.published_at` to the collected date of the first of its sources that matches raw news, commentary or filings (by URL), else null; shared sector and macro items always have null. | Dev (James) |
+| 2026-10-05 | Story 4.13: `SectionItem`, `SharedItem`, `BriefSectionItem`, and the deprecated brief `items[]` gain an optional `event_date` (`EventDate`: `value`, `precision` day/month/quarter, `kind` announced/occurred/reported/scheduled). The analyst, sector, and macro structure calls take it from the source text or a filing's date; code normalizes it and drops malformed, future (except scheduled), or more-than-two-years-away dates; the composer copies it by code. The web shows it before the publication date, with an "(older news)" hint after 7 days. Nullable and additive: older rows stay valid; no migration. | Dev (James) |
 | 2026-10-05 | PRD F28: brand investingbrief.ai; §brief-email sender is `investingbrief.ai <brief@investingbrief.ai>` (still no Reply-To, mailbox not monitored). Consent and disclaimer constants still say "Investing Brief" (counsel item). | Dev (James) |
 | 2026-10-05 | Security review: §beta-access cap also enforced in the database (`public.beta_settings.max_users`, checked by the `require_invite` trigger, migration 20261005000000). Web: `PASSWORD_RECOVERY_SECRET` (web only, optional; falls back to `UNSUBSCRIBE_SIGNING_SECRET`) signs the password-reset cookie; security headers on every route. | Dev (James) |

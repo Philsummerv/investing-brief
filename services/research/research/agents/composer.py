@@ -359,6 +359,7 @@ def brief_holding(
                 attribution=item.attribution,
                 source_urls=[urls[i] for i in item.source_ids if i in urls],
                 published_at=item.published_at,
+                event_date=item.event_date,  # Story 4.13: copied by code; the composer never writes it
             )
             for item in _sorted_items(getattr(d.sections, key))
         ][:max_items]
@@ -691,6 +692,7 @@ def finalize_brief(output: ComposerOutput | Brief, ctx: ComposeContext, base: Br
                 materiality=c.materiality,
                 source_urls=list(dict.fromkeys(top.source_urls)),
                 published_at=top.published_at,
+                event_date=top.event_date,
             )
         )
     market_urls = [u for u in dict.fromkeys(output.market.source_urls) if u in ctx.market_urls]

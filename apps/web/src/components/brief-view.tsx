@@ -10,7 +10,7 @@ import {
 import { formatShortDate, isIsoDate } from "@/lib/dates";
 import { type Figure, type StockFigures, stockFigures } from "@/lib/figures";
 import { FIGURE_GLOSSARY } from "@/lib/glossary";
-import { PublishedDate, SourceLinks } from "@/components/source-links";
+import { ItemDate, SourceLinks } from "@/components/source-links";
 import { ImportancePill, PriceChange, cn } from "@/components/ui";
 
 /**
@@ -144,7 +144,7 @@ const SECTION_STYLE: Record<SectionKey, { rule: string; square: string; label: s
 
 const emptyNote = "text-[15px] text-fg-4";
 
-function SectionItemView({ item, section }: { item: BriefSectionItem; section: SectionKey }) {
+function SectionItemView({ item, section, asOf }: { item: BriefSectionItem; section: SectionKey; asOf?: string }) {
   return (
     <li className="flex flex-col gap-1.5 border-t border-dotted border-line-dot pt-4 first:border-t-0 first:pt-0">
       <p className="text-base font-semibold text-fg">{item.headline}</p>
@@ -165,7 +165,7 @@ function SectionItemView({ item, section }: { item: BriefSectionItem; section: S
       <div className="mt-0.5 flex flex-wrap items-center gap-x-3.5 gap-y-2">
         {/* FR43: one neutral style for every value; no colour, arrows, or icons. */}
         <ImportancePill label={importanceLabel(item.importance)} />
-        <PublishedDate value={item.published_at} />
+        <ItemDate eventDate={item.event_date} publishedAt={item.published_at} asOf={asOf} />
         <SourceLinks urls={item.source_urls} />
       </div>
     </li>
@@ -173,7 +173,15 @@ function SectionItemView({ item, section }: { item: BriefSectionItem; section: S
 }
 
 /** One holding, its four sections in the fixed order (FR42). Headings in order for screen readers (NFR23). */
-function HoldingView({ holding, commentaryEnabled }: { holding: BriefHolding; commentaryEnabled: boolean }) {
+function HoldingView({
+  holding,
+  commentaryEnabled,
+  asOf,
+}: {
+  holding: BriefHolding;
+  commentaryEnabled: boolean;
+  asOf?: string;
+}) {
   const id = `holding-${holding.symbol}`;
   const figures = stockFigures(holding);
   return (
@@ -217,7 +225,7 @@ function HoldingView({ holding, commentaryEnabled }: { holding: BriefHolding; co
               ) : (
                 <ul className="flex flex-col gap-4">
                   {items.map((item, i) => (
-                    <SectionItemView key={`${key}-${i}`} item={item} section={key} />
+                    <SectionItemView key={`${key}-${i}`} item={item} section={key} asOf={asOf} />
                   ))}
                 </ul>
               )}
@@ -232,7 +240,15 @@ function HoldingView({ holding, commentaryEnabled }: { holding: BriefHolding; co
 const sectionHeading = "mb-4 text-lg font-semibold text-fg";
 
 /** PRD v0.5 layout (FR27, Story 4.11): holdings with news, then quiet holdings compactly, then unavailable ones. */
-function FourSectionHoldings({ holdings, commentaryEnabled }: { holdings: BriefHolding[]; commentaryEnabled: boolean }) {
+function FourSectionHoldings({
+  holdings,
+  commentaryEnabled,
+  asOf,
+}: {
+  holdings: BriefHolding[];
+  commentaryEnabled: boolean;
+  asOf?: string;
+}) {
   const withNews = holdings.filter(hasNews);
   const quiet = holdings.filter((h) => !hasNews(h) && h.coverage !== "unavailable");
   const unavailable = holdings.filter((h) => h.coverage === "unavailable");
@@ -247,7 +263,7 @@ function FourSectionHoldings({ holdings, commentaryEnabled }: { holdings: BriefH
       {withNews.length > 0 ? (
         <ul className="flex flex-col gap-14">
           {withNews.map((h) => (
-            <HoldingView key={h.symbol} holding={h} commentaryEnabled={commentaryEnabled} />
+            <HoldingView key={h.symbol} holding={h} commentaryEnabled={commentaryEnabled} asOf={asOf} />
           ))}
         </ul>
       ) : null}
@@ -283,14 +299,23 @@ function FourSectionHoldings({ holdings, commentaryEnabled }: { holdings: BriefH
 
 const panel = "rounded-[18px] border border-line bg-card p-5 sm:p-6";
 
-export function BriefView({ brief, commentaryEnabled = false }: { brief: BriefContent; commentaryEnabled?: boolean }) {
+export function BriefView({
+  brief,
+  commentaryEnabled = false,
+  asOf,
+}: {
+  brief: BriefContent;
+  commentaryEnabled?: boolean;
+  /** The brief's date (YYYY-MM-DD), for the "(older news)" hint on item dates (Story 4.13). */
+  asOf?: string;
+}) {
   return (
     <article className="space-y-10">
       {/* Order per spec §4.5: intro, your holdings, market overview, coming up, learn a term. */}
       {brief.intro ? <p className="text-lg leading-relaxed text-fg-2">{brief.intro}</p> : null}
 
       {brief.holdings.length > 0 ? (
-        <FourSectionHoldings holdings={brief.holdings} commentaryEnabled={commentaryEnabled} />
+        <FourSectionHoldings holdings={brief.holdings} commentaryEnabled={commentaryEnabled} asOf={asOf} />
       ) : (
         <section aria-labelledby="holdings-heading">
           <h2 id="holdings-heading" className={sectionHeading}>

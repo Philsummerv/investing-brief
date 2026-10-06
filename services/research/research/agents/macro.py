@@ -11,13 +11,13 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from research.agents.claude_client import LLMClient, LLMError, LLMRequest, output_schema, web_search_tool
-from research.agents.digest_utils import clean_sources, dumps, remap_ids
+from research.agents.digest_utils import clean_event_date, clean_sources, dumps, remap_ids
 from research.collect.http import CollectorError, stage_deadline
 from research.collect.market_data import MarketDataProvider, build_provider
 from research.config import INDEX_PROXIES, Settings
 from research.db import Storage
 from research.models import CalendarEntry, IndexMove, MarketDigest, SharedItem, Source, Theme
-from research.policy import ADVICE_POLICY_FORMAT_ONLY
+from research.policy import ADVICE_POLICY_FORMAT_ONLY, EVENT_DATE_RULES
 
 log = logging.getLogger(__name__)
 
@@ -42,13 +42,14 @@ separate, never state a forecast as fact, and never recommend any action.
 
 Output plain-text notes with the exact source URL for each claim:
 HEADLINE, SUMMARY (2-4 sentences), INDICES (name and % change), CALENDAR (time ET and event), THEMES, \
-MACRO_ITEMS (each with its category, macro or policy).
+MACRO_ITEMS (each with its category, macro or policy, and the date the source says it happened or was \
+announced, or "date not stated"; never guess).
 
 Content policy:
 {ADVICE_POLICY_FORMAT_ONLY}
 """
 
-STRUCTURE_SYSTEM = """\
+STRUCTURE_SYSTEM = f"""\
 You convert market research notes into investingbrief.ai's market digest JSON. The response format is \
 enforced by a schema; fill it faithfully.
 
@@ -60,8 +61,10 @@ in the provided quotes or cited notes.
 - `calendar`: today's scheduled events with `time` like "08:30 ET" (or "" if unknown).
 - `themes`: at most 4, each citing at least one source id.
 - `macro_items`: at most 6 economy, Fed, and government-policy items from the notes, each with a neutral \
-`headline`, a 1-2 sentence factual `summary`, `category` "macro" or "policy", `published_at` (ISO 8601 or \
-null), and at least one source id. Never predict how any stock will react. Empty list if there are none.
+`headline`, a 1-2 sentence factual `summary`, `category` "macro" or "policy", `published_at` (null; code \
+fills it), `event_date` (below), and at least one source id. Never predict how any stock will react. Empty list if there are none.
+- `event_date` on macro items: when the source says it happened or was announced, from the notes only, or null. \
+{EVENT_DATE_RULES}
 - `sources`: every cited URL, numbered from 0. Only URLs that appear in the notes. Never invent a URL.
 - No recommendations, price targets, or predictions stated as fact.
 """
@@ -112,7 +115,9 @@ def fallback_market_digest(indices: list[IndexMove]) -> MarketDigest:
     )
 
 
-def finalize_market_digest(digest: MarketDigest, known_urls: set[str], settings: Settings) -> MarketDigest:
+def finalize_market_digest(
+    digest: MarketDigest, known_urls: set[str], settings: Settings, run_date: date
+) -> MarketDigest:
     sources, remap = clean_sources(
         digest.sources, known_urls=known_urls, allowed_domains=settings.source_domains
     )
@@ -130,6 +135,7 @@ def finalize_market_digest(digest: MarketDigest, known_urls: set[str], settings:
                 "category": "policy" if item.category == "policy" else "macro",
                 "importance": None,
                 "published_at": None,  # never model-written (QA L4); no collected data dates these
+                "event_date": clean_event_date(item.event_date, run_date),  # Story 4.13
             }
         )
         for item in digest.macro_items
@@ -245,7 +251,10 @@ async def _macro_with_model(
         )
         narrative = structured.parse(MarketNarrative)
         digest = finalize_market_digest(
-            MarketDigest(indices=indices, **narrative.model_dump()), set(research.source_urls), settings
+            MarketDigest(indices=indices, **narrative.model_dump()),
+            set(research.source_urls),
+            settings,
+            run_date,
         )
         model: str = structured.model
     except (LLMError, ValidationError) as exc:

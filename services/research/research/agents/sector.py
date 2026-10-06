@@ -16,12 +16,12 @@ from datetime import UTC, date, datetime, timedelta
 from pydantic import BaseModel, ValidationError
 
 from research.agents.claude_client import LLMClient, LLMError, LLMRequest, output_schema, web_search_tool
-from research.agents.digest_utils import clean_sources, remap_ids
+from research.agents.digest_utils import clean_event_date, clean_sources, remap_ids
 from research.config import Settings
 from research.db import Storage
 from research.models import Industry, RawTickerData, SectorDigest, SharedItem, Source
 from research.ops.budget import BudgetGate
-from research.policy import ADVICE_POLICY_FORMAT_ONLY, IMPORTANCE_RUBRIC
+from research.policy import ADVICE_POLICY_FORMAT_ONLY, EVENT_DATE_RULES, IMPORTANCE_RUBRIC
 
 log = logging.getLogger(__name__)
 
@@ -42,7 +42,8 @@ If nothing new and industry-wide happened, say so plainly. An empty answer is a 
 Use web search, preferring primary sources and established newswires. Keep facts and interpretation \
 separate, never state a forecast as fact, never say how any stock will move, and never recommend any action.
 
-Output plain-text notes: for each development, the facts and the exact source URL(s).
+Output plain-text notes: for each development, the facts, the date the source says it happened or was \
+announced (or "date not stated"; never guess), and the exact source URL(s).
 
 Content policy:
 {ADVICE_POLICY_FORMAT_ONLY}
@@ -56,10 +57,12 @@ Rules:
 - Use only facts in the notes. Do not add claims. Return an empty `items` list when the notes found \
 nothing new and industry-wide.
 - At most {MAX_SECTOR_ITEMS} items. `headline`: one neutral line. `summary`: 1-2 factual sentences, summarized \
-in your own words, never copied. `category`: "sector". `published_at`: ISO 8601 if known, else null.
+in your own words, never copied. `category`: "sector". `published_at`: null (code fills it).
 - `importance`: an integer 1-5 for how significant the development is to the industry as a whole, never a \
 price direction or a call to act. Rubric (read "the company" as "the industry"):
 {IMPORTANCE_RUBRIC}
+- `event_date`: when the source says the development happened or was announced, from the notes only, or null. \
+{EVENT_DATE_RULES}
 - Every item cites at least one source by id. `sources`: every cited URL, numbered from 0. Only URLs that \
 appear in the notes. Never invent a URL.
 - Never predict a stock's move; no recommendations, price targets, or predictions stated as fact.
@@ -86,7 +89,7 @@ def _rating(value: int | None) -> int | None:
 
 
 def finalize_sector_digest(
-    industry: Industry, narrative: SectorNarrative, known_urls: set[str], settings: Settings
+    industry: Industry, narrative: SectorNarrative, known_urls: set[str], settings: Settings, run_date: date
 ) -> SectorDigest:
     sources, remap = clean_sources(
         narrative.sources, known_urls=known_urls, allowed_domains=settings.source_domains
@@ -99,6 +102,7 @@ def finalize_sector_digest(
                 "source_ids": ids,
                 "importance": _rating(item.importance),
                 "published_at": None,
+                "event_date": clean_event_date(item.event_date, run_date),  # Story 4.13
             }
         )
         for item in narrative.items
@@ -156,7 +160,7 @@ async def research_industry(
         return SectorDigest(
             sic_code=industry.sic_code, sic_description=industry.sic_description
         ), FALLBACK_MODEL
-    digest = finalize_sector_digest(industry, narrative, set(research.source_urls), settings)
+    digest = finalize_sector_digest(industry, narrative, set(research.source_urls), settings, run_date)
     return digest, structured.model
 
 

@@ -49,6 +49,7 @@ Founder decision (PRD F26): **the website is the product; email and SMS are opti
 | 2026-10-02 | 0.3 | §14 Visual design v2 (founder-approved "modern finance app" look): dark-first tokens, Geist type, stock-card separation hierarchy, category colours, price-move colours. Supersedes the web parts of §5.1 and §6 where they conflict. Email (§4.10) is unchanged. | Sally (UX) |
 | 2026-10-05 | 0.3.2 | §11.6: forgot/reset/change password copy (Story 2.1, G8 done); item dates on the brief page and dashboard, and source links on dashboard headlines (Story 4.12). | Dev (James) |
 | 2026-10-05 | 0.3.3 | Brand: "investingbrief.ai" wordmark, titles and copy (PRD F28); §14.3 nav and §14.5 updated. | Dev (James) |
+| 2026-10-05 | 0.3.4 | §11.6: item date line shows the event date first ("Announced Sep 24", "Q3 2026 results"), then "Published Oct 2" when it differs, and "(older news)" after 7 days (Story 4.13). | Dev (James) |
 
 ---
 
@@ -863,6 +864,7 @@ Tone rules: no apology spirals, no "great question", no judgment of the user's h
 | Expired or used link | On `/login?error=confirm&link=reset\|signup\|other` (wording in `lib/auth-copy.ts` `LINK_ERROR_MESSAGES`). Reset: "That password reset link has already been used or has expired. Reset links work only once. [Get a new reset link]". Signup: "That confirmation link has already been used or has expired. If you've already confirmed, just log in. Log in below." Other: "That link has already been used or has expired. [Need a new password reset link?]" |
 | Settings → Account | Row "Password" / "Change the password you use to log in." with a secondary button "Change password" → `/account/reset-password` |
 | Item date (Story 4.12) | A short grey date ("Oct 2") after the importance pill and before the source links, on brief-page items and dashboard headlines; screen readers hear "Published Oct 2". Timestamps use US Eastern time. No date when the item has none |
+| Event date (Story 4.13) | Same place and grey. When the company says when it happened, that comes first, with as much detail as we have: "Announced Sep 24", "Happened Oct 2", "Happened Sep 2026", "Q3 2026 results", "Scheduled Oct 21" (a day in another year adds it: "Announced Dec 18, 2025"). Then "· Published Oct 2" only if the story came out outside that day, month, or quarter. Then a muted italic "(older news)" when the event ended more than 7 days before the brief's date (never on scheduled events). No event date: the Story 4.12 date alone. Each part stays on one line; parts wrap on phones |
 
 ### 11.7 Beginner glossary tooltip pattern
 - Trigger: the first occurrence of a KB term per section, as a dotted-underlined button. Panel (≤ 40 words): **Term** + a plain definition + "Learn more in chat".

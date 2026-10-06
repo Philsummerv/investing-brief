@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { BriefDayNotice } from "@/components/brief-status";
-import { PublishedDate, SourceLinks } from "@/components/source-links";
+import { ItemDate, SourceLinks } from "@/components/source-links";
 import { DisclaimerBanner } from "@/components/disclaimer";
 import { Alert, Badge, ButtonLink, Card, PageHeader, linkClass } from "@/components/ui";
 import { parseBriefContent } from "@/lib/brief";
@@ -116,9 +116,9 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
                         <span className="mr-2 font-mono font-semibold text-fg">{item.symbol}</span>
                         {item.headline}
                       </p>
-                      {/* Story 4.12: when it was published and where it came from, like the brief page. */}
+                      {/* Stories 4.12, 4.13: when it happened and where it came from, like the brief page. */}
                       <div className="mt-1 flex flex-wrap items-center gap-x-3.5 gap-y-1">
-                        <PublishedDate value={item.published_at} />
+                        <ItemDate eventDate={item.event_date} publishedAt={item.published_at} asOf={today} />
                         <SourceLinks urls={item.source_urls} />
                       </div>
                     </li>
