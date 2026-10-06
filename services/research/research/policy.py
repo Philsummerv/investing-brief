@@ -40,6 +40,22 @@ IMPORTANCE_RUBRIC = """\
 - 2 = minor.
 - 1 = routine mention or filing."""
 
+# Story 4.13: how structure calls fill an item's `event_date`. Code re-checks every value (digest_utils.clean_event_date).
+EVENT_DATE_RULES = """\
+Shape: {"value": ..., "precision": ..., "kind": ...}. `precision` "day" with `value` "YYYY-MM-DD", "month" with \
+"YYYY-MM", or "quarter" with "YYYY-Qn". Use the most precise date the source states, and no more precise. `kind`: \
+"announced" (the company or agency announced it that day; an SEC filing's filing date counts when no other date is \
+stated), "occurred" (the event itself happened then), "reported" (results or figures for that period, such as a \
+quarter's earnings), or "scheduled" (a future event with a set date). Only "scheduled" may be after the run date. \
+Use null when the source states no date; never use the run date or today's date as a stand-in. Examples:
+- "On September 24, the company announced 30 logical qubits" -> {"value": "2026-09-24", "precision": "day", \
+"kind": "announced"}
+- An 8-K filed 2026-09-24 that gives no other date -> {"value": "2026-09-24", "precision": "day", "kind": "announced"}
+- "completed the acquisition in September" -> {"value": "2026-09", "precision": "month", "kind": "occurred"}
+- "reported third-quarter 2026 results" -> {"value": "2026-Q3", "precision": "quarter", "kind": "reported"}
+- "will report results on October 21" -> {"value": "2026-10-21", "precision": "day", "kind": "scheduled"}
+- "recently signed a deal" with no date -> null"""
+
 # PRD FR42 display names, in the fixed order.
 SECTION_TITLES = {
     "company": "Company",

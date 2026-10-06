@@ -21,6 +21,19 @@ export const SECTION_TITLES: Record<SectionKey, string> = {
 /** Founder decision 2026-10-01: shown in place of commentary items while COMMENTARY_SECTION_ENABLED is false. */
 export const COMMENTARY_COMING_SOON = "This part of the brief is coming soon.";
 
+// Story 4.13: when the company says the event happened or was announced ("2026-09-24", "2026-09", or "2026-Q3"),
+// checked and normalized by research and copied by code. Null (or absent in older briefs) falls back to published_at.
+const eventDateSchema = z
+  .object({
+    value: z.string(),
+    precision: z.enum(["day", "month", "quarter"]),
+    kind: z.enum(["announced", "occurred", "reported", "scheduled"]),
+  })
+  .nullable()
+  .catch(null);
+
+export type EventDate = NonNullable<z.infer<typeof eventDateSchema>>;
+
 const sectionItemSchema = z.object({
   headline: str,
   summary: str,
@@ -32,6 +45,7 @@ const sectionItemSchema = z.object({
   source_urls: strArray,
   // Story 4.12: copied from the digest by code; null (or absent in older briefs) renders no date.
   published_at: z.string().nullable().catch(null),
+  event_date: eventDateSchema,
 });
 
 const fundamentalsSchema = z
@@ -100,6 +114,7 @@ export const briefContentSchema = z.object({
         materiality: z.number().min(0).max(5).catch(0),
         source_urls: strArray,
         published_at: z.string().nullable().catch(null),
+        event_date: eventDateSchema,
       }),
     )
     .catch([]),
@@ -214,6 +229,12 @@ const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
  * Missing or unparseable values give null, and the page shows no date.
  */
 export function publishedLabel(value: string | null): { text: string; dateTime: string } | null {
+  const parts = publishedParts(value);
+  return parts ? { text: parts.text, dateTime: parts.dateTime } : null;
+}
+
+/** publishedLabel plus the calendar day it falls on (YYYY-MM-DD, Eastern for timestamps). */
+function publishedParts(value: string | null): { text: string; dateTime: string; day: string } | null {
   if (!value) return null;
   const trimmed = value.trim();
   const dateOnly = DATE_ONLY.test(trimmed);
@@ -223,5 +244,100 @@ export function publishedLabel(value: string | null): { text: string; dateTime: 
   if (Number.isNaN(date.getTime())) return null;
   const timeZone = dateOnly ? "UTC" : "America/New_York";
   const text = new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric" }).format(date);
-  return { text, dateTime: dateOnly ? trimmed : date.toISOString() };
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(
+    date,
+  );
+  return { text, dateTime: dateOnly ? trimmed : date.toISOString(), day };
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const EVENT_VERB: Record<EventDate["kind"], string> = {
+  announced: "Announced",
+  occurred: "Happened",
+  reported: "Reported",
+  scheduled: "Scheduled",
+};
+/** Story 4.13: an event that ended more than this many days before the brief's date gets an "(older news)" hint. */
+export const OLDER_NEWS_DAYS = 7;
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const dayNumber = (iso: string) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 86_400_000;
+
+/** First and last day (YYYY-MM-DD) an event date covers, its label, and a `<time dateTime>` value (null for a
+ * quarter, which has no HTML form). Null if the value doesn't match its precision. */
+function eventParts(
+  event: EventDate,
+  asOfYear: number | null,
+): { start: string; end: string; text: string; dateTime: string | null } | null {
+  const verb = EVENT_VERB[event.kind];
+  const dayMatch = event.precision === "day" ? event.value.match(/^(\d{4})-(\d{2})-(\d{2})$/) : null;
+  if (dayMatch) {
+    const [y, mo, d] = [+dayMatch[1], +dayMatch[2], +dayMatch[3]];
+    const date = new Date(Date.UTC(y, mo - 1, d));
+    if (date.getUTCMonth() !== mo - 1 || date.getUTCDate() !== d) return null;
+    const year = asOfYear !== null && y !== asOfYear ? `, ${y}` : "";
+    const text = `${verb} ${MONTHS[mo - 1]} ${d}${year}`;
+    return { start: event.value, end: event.value, text, dateTime: event.value };
+  }
+  const monthMatch = event.precision === "month" ? event.value.match(/^(\d{4})-(\d{2})$/) : null;
+  if (monthMatch) {
+    const [y, mo] = [+monthMatch[1], +monthMatch[2]];
+    if (mo < 1 || mo > 12) return null;
+    const last = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+    return {
+      start: `${y}-${pad(mo)}-01`,
+      end: `${y}-${pad(mo)}-${pad(last)}`,
+      text: `${verb} ${MONTHS[mo - 1]} ${y}`,
+      dateTime: event.value,
+    };
+  }
+  const quarterMatch = event.precision === "quarter" ? event.value.match(/^(\d{4})-Q([1-4])$/) : null;
+  if (quarterMatch) {
+    const [y, q] = [+quarterMatch[1], +quarterMatch[2]];
+    const last = new Date(Date.UTC(y, 3 * q, 0)).getUTCDate();
+    // "Q3 2026 results" reads better than "Reported Q3 2026" for a quarter's results.
+    const text = event.kind === "reported" ? `Q${q} ${y} results` : `${verb} Q${q} ${y}`;
+    return { start: `${y}-${pad(3 * q - 2)}-01`, end: `${y}-${pad(3 * q)}-${pad(last)}`, text, dateTime: null };
+  }
+  return null;
+}
+
+export type ItemDateLabel = {
+  /** The event date ("Announced Sep 24") or, without one, the publication date ("Oct 2"). */
+  primary: { text: string; dateTime: string | null; srPrefix: string };
+  /** The publication date when it differs from the event date ("Published Oct 2"). */
+  secondary: { text: string; dateTime: string } | null;
+  /** The event (or publication) ended more than OLDER_NEWS_DAYS before `asOf`. Never for scheduled events. */
+  older: boolean;
+};
+
+/**
+ * Story 4.13: the date line for one news item, with as much detail as we have: the event date (day, month, or
+ * quarter), else the publication date (Story 4.12), else nothing. `asOf` is the brief's date (YYYY-MM-DD); it decides
+ * the "(older news)" hint and whether a day needs its year.
+ */
+export function itemDateLabel(
+  item: { event_date?: EventDate | null; published_at?: string | null },
+  asOf?: string | null,
+): ItemDateLabel | null {
+  const today = asOf && /^\d{4}-\d{2}-\d{2}$/.test(asOf) ? asOf : null;
+  const published = publishedParts(item.published_at ?? null);
+  const olderThan = (end: string) => today !== null && dayNumber(today) - dayNumber(end) > OLDER_NEWS_DAYS;
+  const event = item.event_date ? eventParts(item.event_date, today ? +today.slice(0, 4) : null) : null;
+  if (event && item.event_date) {
+    const outside = published !== null && (published.day < event.start || published.day > event.end);
+    return {
+      primary: { text: event.text, dateTime: event.dateTime, srPrefix: "" },
+      secondary: published && outside ? { text: `Published ${published.text}`, dateTime: published.dateTime } : null,
+      older: item.event_date.kind !== "scheduled" && olderThan(event.end),
+    };
+  }
+  if (published) {
+    return {
+      primary: { text: published.text, dateTime: published.dateTime, srPrefix: "Published " },
+      secondary: null,
+      older: olderThan(published.day),
+    };
+  }
+  return null;
 }

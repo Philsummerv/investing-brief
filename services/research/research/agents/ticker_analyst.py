@@ -30,6 +30,7 @@ from research.agents.claude_client import (
 from research.agents.digest_utils import (
     LIMITED_MODEL_TAG,
     UNAVAILABLE_MODEL_TAG,
+    clean_event_date,
     clean_sources,
     degraded_tag,
     dumps,
@@ -43,6 +44,7 @@ from research.models import (
     AnalystOutput,
     Development,
     DevelopmentCategory,
+    EventDate,
     Holding,
     MarketDigest,
     RawTickerData,
@@ -58,6 +60,7 @@ from research.ops.budget import BudgetGate
 from research.policy import (
     ADVICE_POLICY_FORMAT_ONLY,
     COVERAGE_UNAVAILABLE_HEADLINE,
+    EVENT_DATE_RULES,
     IMPORTANCE_RUBRIC,
     LIMITED_COVERAGE_PREFIX,
     SIGNAL_WORDS,
@@ -113,11 +116,16 @@ Importance: rate every item with an integer from 1 to 5 for how significant the 
 It is never a likely price direction, a price impact, or a call to act. Use this rubric:
 {IMPORTANCE_RUBRIC}
 
+Event date: for each item, note when the company or the source says the event happened or was announced, \
+exactly as the source states it. Use the most precise date the source gives: a day, else a month, else a quarter \
+for results. For an SEC filing with no stated event date, its filing date is when it was announced. A shared item's \
+`event_date` may be reused. Never guess or infer a date; write "date not stated" when the source gives none.
+
 Output plain-text research notes, not JSON:
 1. PRICE: one line on the latest move and its reported cause, if any.
 2. COMPANY, SECTOR, MACRO, COMMENTARY: for each item, the facts, why it may matter, a category \
 (earnings, filing, news, analyst, dividend, macro, policy, sector, other), the importance 1-5 with a one-line \
-reason, and the exact source URL(s). MACRO items also give the link to this company; COMMENTARY items name \
+reason, the event date (see above), and the exact source URL(s). MACRO items also give the link to this company; COMMENTARY items name \
 the source they are attributed to. Write "nothing new" for an empty section.
 3. UPCOMING: dated events (earnings, ex-dividend, shareholder votes) with dates as YYYY-MM-DD.
 
@@ -137,8 +145,10 @@ Rules:
 section is an empty list. At most 5 items per section.
 - Each item: `headline` (one neutral line), `summary` (1-3 factual sentences in your own words), \
 `why_it_matters` (relevance to a long-term holder, never an action or a price call; may be empty), \
-`importance` (integer 1-5 from the notes, per the rubric below), `category`, `published_at` (ISO 8601 or \
-null), and `source_ids` (at least one).
+`importance` (integer 1-5 from the notes, per the rubric below), `category`, `published_at` (null; code \
+fills it), `event_date` (below), and `source_ids` (at least one).
+- `event_date`: when the company or the source says the event happened or was announced, or null. Take it only \
+from the notes, the raw data, or a filing's date; never guess. {EVENT_DATE_RULES}
 - `macro` items: `link_to_company` must say why the item relates to this company; never predict the stock's move.
 - `commentary` items: `attribution` must name the source (for example "Example Securities"); never endorse it.
 - Other sections: `link_to_company` and `attribution` may be empty strings.
@@ -191,6 +201,7 @@ def _shared_items(items: Sequence[SharedItem], sources: Sequence[Source]) -> lis
                     "summary": item.summary,
                     "category": item.category,
                     "published_at": item.published_at,
+                    "event_date": item.event_date.model_dump() if item.event_date else None,
                     "importance": item.importance,
                     "source_urls": [s.url for s in cited],
                     "publishers": [s.publisher for s in cited],
@@ -338,6 +349,12 @@ def degraded_digest(
                 importance=None,
                 category="filing",
                 published_at=filing.filed_at or None,
+                # Code, not the model: a filing's own date is when it was announced (Story 4.13).
+                event_date=clean_event_date(
+                    EventDate(value=filing.filed_at, precision="day", kind="announced"), run_date
+                )
+                if filing.filed_at
+                else None,
                 source_ids=[len(sources) - 1],
             )
         )
@@ -500,6 +517,8 @@ def finalize_digest(
             update: dict[str, Any] = {
                 "source_ids": ids,
                 "published_at": next((dates[url_by_id[i]] for i in ids if url_by_id.get(i) in dates), None),
+                # Story 4.13: the model reads this from the source; code drops anything malformed or implausible.
+                "event_date": clean_event_date(item.event_date, run_date),
             }
             if key not in ("macro", "sector"):
                 update["link_to_company"] = ""

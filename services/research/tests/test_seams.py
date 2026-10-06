@@ -77,6 +77,12 @@ async def test_full_pipeline_with_seams_uses_no_network(respx_mock: respx.MockRo
     assert record is not None
     assert (record.status, record.review_status) == ("delivered", "passed")
     assert [i["symbol"] for i in record.items["items"]] == ["AAPL"]
+    # Story 4.13: the analyst's event date reaches the stored brief, copied by code.
+    assert record.items["items"][0]["event_date"] == {
+        "value": "2026-09-15",
+        "precision": "day",
+        "kind": "announced",
+    }
     deliveries = storage.list_deliveries(record.id)
     assert [(d.channel, d.status) for d in deliveries] == [("email", "sent")]
     assert deliveries[0].provider_id.startswith("fake-email-")

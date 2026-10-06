@@ -80,7 +80,7 @@ export default async function BriefPage({ params }: PageProps<"/briefs/[date]">)
           />
         </Card>
       ) : content ? (
-        <BriefView brief={content} commentaryEnabled={commentaryEnabled()} />
+        <BriefView brief={content} commentaryEnabled={commentaryEnabled()} asOf={date} />
       ) : markdown ? (
         // Fallback for briefs without structured items. Rendered as plain text, never as HTML.
         <div className="whitespace-pre-wrap rounded-[18px] border border-line bg-card p-6 leading-relaxed text-fg-2">

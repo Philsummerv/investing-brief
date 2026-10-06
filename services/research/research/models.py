@@ -306,6 +306,19 @@ SectionCategory = Literal[
 ]
 SECTION_KEYS = ("company", "sector", "macro", "commentary")
 
+EventDatePrecision = Literal["day", "month", "quarter"]
+EventDateKind = Literal["announced", "occurred", "reported", "scheduled"]
+
+
+class EventDate(BaseModel):
+    """docs/CONTRACTS.md#ticker-digest EventDate (Story 4.13): when the company says the event happened or was
+    announced, taken from the source text or a filing's date, never guessed. `value` is "2026-09-24" (day), "2026-09"
+    (month), or "2026-Q3" (quarter). Code checks and normalizes it (`digest_utils.clean_event_date`)."""
+
+    value: str = Field(description='"YYYY-MM-DD", "YYYY-MM", or "YYYY-Qn", matching `precision`')
+    precision: EventDatePrecision
+    kind: EventDateKind
+
 
 class SectionItem(BaseModel):
     """docs/CONTRACTS.md#ticker-digest SectionItem. `importance` is LLM-assigned (1-5); null only in degraded
@@ -321,6 +334,7 @@ class SectionItem(BaseModel):
     )
     attribution: str = Field(default="", description="Required in `commentary`: the named source")
     published_at: str | None = None
+    event_date: EventDate | None = None  # Story 4.13: from the source text only; checked by code
     source_ids: list[int]
 
 
@@ -395,6 +409,7 @@ class SharedItem(BaseModel):
     summary: str
     category: Literal["macro", "policy", "sector"]
     published_at: str | None = None
+    event_date: EventDate | None = None  # Story 4.13: from the source text only; checked by code
     source_ids: list[int]
     # Sector items: significance to the industry, 1-5 (FR43 rubric). Decides whether the item wakes quiet tickers
     # (SECTOR_WAKE_MIN_IMPORTANCE). Optional, so macro items and older rows stay valid.
@@ -437,6 +452,7 @@ class BriefItem(BaseModel):
     materiality: int
     source_urls: list[str]
     published_at: str | None = None  # the top item's publication time, copied by code (Story 4.12)
+    event_date: EventDate | None = None  # the top item's event date, copied by code (Story 4.13)
 
     @field_validator("materiality", mode="before")
     @classmethod
@@ -471,6 +487,7 @@ class BriefSectionItem(BaseModel):
     attribution: str = ""
     source_urls: list[str]
     published_at: str | None = None  # copied from the digest item by code, never model-written (Story 4.12)
+    event_date: EventDate | None = None  # copied from the digest item by code (Story 4.13)
 
 
 class BriefHolding(BaseModel):

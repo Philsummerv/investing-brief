@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from research.agents.claude_client import LLMError, LLMRequest, LLMResult
@@ -84,7 +84,8 @@ class FakeLLM:
         if system == ticker_analyst.STRUCTURE_SYSTEM:
             match = re.search(r"Symbol: ([A-Z0-9.\-]+)", req.user)
             symbol = match.group(1) if match else "UNKNOWN"
-            return self._ticker_digest(symbol), []
+            run = re.search(r"Run date: (\d{4}-\d{2}-\d{2})", req.user)
+            return self._ticker_digest(symbol, date.fromisoformat(run.group(1)) if run else None), []
         if system == macro.RESEARCH_SYSTEM:
             return f"HEADLINE: Stocks steady before the open. {FAKE_MARKET_URL}", [FAKE_MARKET_URL]
         if system == macro.STRUCTURE_SYSTEM:
@@ -132,8 +133,9 @@ class FakeLLM:
         raise LLMError(f"fake LLM has no canned answer for {tag}")
 
     @staticmethod
-    def _ticker_digest(symbol: str) -> dict[str, Any]:
-        """An `AnalystOutput`: one item per section; the company item (importance 3) sets materiality 3."""
+    def _ticker_digest(symbol: str, run_date: date | None = None) -> dict[str, Any]:
+        """An `AnalystOutput`: one item per section; the company item (importance 3) sets materiality 3 and says it
+        was announced the day before the run (Story 4.13)."""
 
         def item(headline: str, importance: int, category: str, **extra: str) -> dict[str, Any]:
             return {
@@ -148,11 +150,15 @@ class FakeLLM:
                 "source_ids": [0],
             }
 
+        company = item(f"{symbol} company update", 3, "news")
+        if run_date is not None:
+            announced = (run_date - timedelta(days=1)).isoformat()
+            company["event_date"] = {"value": announced, "precision": "day", "kind": "announced"}
         return {
             "headline": f"{symbol} shares moved on company news",
             "price_context": "",
             "sections": {
-                "company": [item(f"{symbol} company update", 3, "news")],
+                "company": [company],
                 "sector": [
                     item("Industry supply update", 2, "sector", link="The company buys from these suppliers.")
                 ],

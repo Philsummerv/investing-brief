@@ -124,5 +124,5 @@ def test_finalize_drops_importance_from_macro_items() -> None:
         sources=[Source(id=0, title="Fed", url=url, publisher="AP")],
         macro_items=[SharedItem(headline="Fed holds", summary="s", category="macro", source_ids=[0], importance=4)],
     )  # fmt: skip
-    out = finalize_market_digest(digest, {url}, make_settings())
+    out = finalize_market_digest(digest, {url}, make_settings(), RUN_DATE)
     assert [i.importance for i in out.macro_items] == [None]
