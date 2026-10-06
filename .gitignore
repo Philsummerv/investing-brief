@@ -17,3 +17,11 @@ dist/
 supabase/.temp/
 playwright-report/
 test-results/
+# Local scratch and worktrees (stay inside the repo, never committed)
+.local/
+.worktrees/
+# Keys and credentials
+*.pem
+*-key.json
+service-account*.json
+*.p12

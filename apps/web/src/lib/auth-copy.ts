@@ -15,3 +15,23 @@ export const PASSWORD_UPDATED_PATH = "/dashboard?password=updated";
 export function resetRedirectUrl(appBaseUrl: string): string {
   return `${appBaseUrl.replace(/\/$/, "")}/auth/confirm?next=${RESET_PASSWORD_PATH}`;
 }
+
+/** Which email link failed at /auth/confirm, so the login page can say what to do next. */
+export type LinkErrorKind = "reset" | "signup" | "other";
+
+/** A reset link is single-use; a signup link that fails was usually clicked twice, so the account is confirmed. */
+export function linkErrorKind(type: string | null, next: string): LinkErrorKind {
+  if (type === "recovery" || next === RESET_PASSWORD_PATH) return "reset";
+  if (type === "signup" || type === "email") return "signup";
+  return "other";
+}
+
+export const LINK_ERROR_MESSAGES: Record<LinkErrorKind, string> = {
+  reset: "That password reset link has already been used or has expired. Reset links work only once.",
+  signup: "That confirmation link has already been used or has expired. If you've already confirmed, just log in.",
+  other: "That link has already been used or has expired.",
+};
+
+export function parseLinkErrorKind(value: unknown): LinkErrorKind {
+  return value === "reset" || value === "signup" ? value : "other";
+}

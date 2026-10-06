@@ -1,6 +1,6 @@
 # Founder setup: every value you need
 
-Last updated 2026-10-01. One list of every key, password and setting for the founder-only setup: where each one comes from, and where it goes.
+Last updated 2026-10-05. One list of every key, password and setting for the founder-only setup: where each one comes from, and where it goes.
 
 **Never paste a 🔒 value into chat, a commit, or this file.** Keep 🔒 values in a password manager or a private note. You type them only into Vercel's settings page and into the env file in Google Cloud Shell. Values marked 🌐 are not secret.
 
@@ -18,6 +18,7 @@ Last updated 2026-10-01. One list of every key, password and setting for the fou
 | 8 | `CHAT_SERVICE_SHARED_SECRET` | 🔒 | Make it in Cloud Shell (command below) | **Both** (must match) | ✅ made |
 | 9 | Website address | 🌐 | `https://investing-brief.vercel.app` | Both | ✅ live |
 | 10 | Chat service address | 🌐 | Printed by the Google Cloud deploy | Vercel | ⬜ (after deploy) |
+| 11 | `PASSWORD_RECOVERY_SECRET` | 🔒 | Make it in Cloud Shell: `openssl rand -hex 32` | Vercel only | ⬜ optional (until then the website reuses #6) |
 
 Make values 6–8 in Cloud Shell:
 
@@ -42,6 +43,7 @@ Vercel → Add New → Project → import `Philsummerv/investing-brief`.
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | 🌐 `sb_publishable_P0Ea6qxpq_14QmmtTYuPng_iBYGv68l` |
 | `SUPABASE_SERVICE_ROLE_KEY` | 🔒 #5 |
 | `UNSUBSCRIBE_SIGNING_SECRET` | 🔒 #6 |
+| `PASSWORD_RECOVERY_SECRET` | 🔒 #11. Optional; signs the "came from a reset link" cookie. Add it, then redeploy |
 | `CHAT_SERVICE_SHARED_SECRET` | 🔒 #8 |
 | `NEXT_PUBLIC_PERSONALIZATION_MODE` | `format_only` |
 | `NEXT_PUBLIC_SMS_ENABLED` | `false` |
