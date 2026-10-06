@@ -8,9 +8,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+# Dependencies come only from the hash-locked file (scripts/lock_python_deps.sh): a changed or unexpected
+# package fails the build. The service itself is then installed without resolving anything else.
+COPY requirements.lock ./
+RUN pip install --require-hashes --no-deps -r requirements.lock
+
 COPY pyproject.toml README.md ./
 COPY chat ./chat
-RUN pip install . && useradd --create-home --uid 10001 app
+RUN pip install --no-deps --no-build-isolation . && pip check && useradd --create-home --uid 10001 app
 
 USER app
 EXPOSE 8080

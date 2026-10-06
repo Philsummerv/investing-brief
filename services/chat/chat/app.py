@@ -146,7 +146,8 @@ def create_app(services: Services | None = None) -> FastAPI:
         if close:
             close()
 
-    app = FastAPI(title="investingbrief.ai chat", lifespan=lifespan)
+    # No /docs, /redoc, or /openapi.json: the service is public on Cloud Run, and its API map is nobody's business.
+    app = FastAPI(title="investingbrief.ai chat", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.executor = executor
     app.state.get_services = get_services
 

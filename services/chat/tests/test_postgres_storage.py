@@ -3,6 +3,9 @@ InMemoryStorage, and the web /chat endpoint answering through PostgresStorage wi
 
 Marked `postgres`; skipped unless DATABASE_URL is set (the CI `integration` job sets it after
 `supabase start`). Creates its own users, symbols, and KB corpus, and deletes them afterwards.
+
+Fixtures always use DATABASE_URL (admin). The storage under test uses CHAT_DATABASE_URL when it is set, so CI
+runs this file a second time as the least-privilege `chat_service` login (migration 20261005010000).
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from chat.policy import DISCLAIMER_SHORT
 from tests.conftest import NOW, TODAY, FakeClaude, response, text_block
 
 DATABASE_URL = os.environ.get("DATABASE_URL")
+CHAT_DATABASE_URL = os.environ.get("CHAT_DATABASE_URL") or DATABASE_URL
 
 pytestmark = [
     pytest.mark.postgres,
@@ -116,7 +120,9 @@ def env() -> Iterator[dict[str, Any]]:
             (d, Jsonb(body)),
         )
 
-    pg = PostgresStorage(DATABASE_URL, max_size=4)  # type: ignore[arg-type]
+    pg = PostgresStorage(CHAT_DATABASE_URL, max_size=4)  # type: ignore[arg-type]
+    # The KB ingest is an operator job that keeps the admin login (deploy.sh step "kb").
+    admin = PostgresStorage(DATABASE_URL, max_size=1)  # type: ignore[arg-type]
     mem = InMemoryStorage()
     for uid in (a, b):
         prof = pg.get_profile(uid)
@@ -129,10 +135,11 @@ def env() -> Iterator[dict[str, Any]]:
     for d, body in digests:
         mem.digests[("ZCHATA", d)] = body
     try:
-        yield {"conn": conn, "pg": pg, "mem": mem, "a": a, "b": b, "a_email": a_email, "b_email": b_email,
-               "a_phone": a_phone, "b_phone": b_phone}  # fmt: skip
+        yield {"conn": conn, "pg": pg, "admin": admin, "mem": mem, "a": a, "b": b, "a_email": a_email,
+               "b_email": b_email, "a_phone": a_phone, "b_phone": b_phone}  # fmt: skip
     finally:
         pg.close()
+        admin.close()
         _sql(conn, "delete from public.kb_chunks where corpus_version like 'pytest-%%'")
         _sql(conn, "delete from public.ticker_digests where symbol = any(%s)", (list(SYMBOLS),))
         _sql(conn, "delete from public.consents where user_id in (%s, %s) or channel_address = %s", (a, b, b_phone))
@@ -258,7 +265,7 @@ def test_consents_and_opt_out_flags(env) -> None:
 
 
 def test_kb_replace_corpus_and_search(env) -> None:
-    pg, mem = env["pg"], env["mem"]
+    pg, admin, mem = env["pg"], env["admin"], env["mem"]
     version = f"pytest-{uuid.uuid4().hex[:8]}"
     chunks = [
         NewKbChunk("investor.gov", "Dividend basics", "https://www.investor.gov/div", "dividends",
@@ -268,7 +275,7 @@ def test_kb_replace_corpus_and_search(env) -> None:
         NewKbChunk("glossary", "Ex-dividend date", None, "dividends",
                    "Buy before the ex-dividend date to receive the next dividend payment.", None),
     ]  # fmt: skip
-    for store in (pg, mem):
+    for store in (admin, mem):
         assert store.kb_replace_corpus(version, chunks[:1]) == 1
         assert store.kb_replace_corpus(version, chunks) == 3  # replaces, not appends
 
@@ -327,3 +334,11 @@ def test_web_chat_endpoint_answers_through_postgres(env, settings) -> None:
         headers={"X-Service-Secret": settings.chat_service_shared_secret},
     )
     assert unknown.status_code == 404
+
+
+@pytest.mark.skipif(not os.environ.get("CHAT_DATABASE_URL"), reason="CHAT_DATABASE_URL not set")
+def test_chat_login_cannot_change_the_knowledge_base(env) -> None:
+    import psycopg
+
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        env["pg"].kb_replace_corpus("pytest-denied", [])

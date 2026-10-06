@@ -90,8 +90,11 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: services/research/pyproject.toml
-      - run: pip install -e ".[dev]"
+          cache-dependency-path: services/research/requirements-dev.lock
+      # Same hash-locked install as the Docker image (scripts/lock_python_deps.sh), plus the dev tools. Not
+      # editable: hatchling would need the unlocked `editables` package, and tests import from the source dir.
+      - run: pip install --require-hashes --no-deps -r requirements-dev.lock
+      - run: pip install --no-deps --no-build-isolation . && pip check
       - run: ruff check .
       - run: pytest -q
 
@@ -108,10 +111,32 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: services/chat/pyproject.toml
-      - run: pip install -e ".[dev]"
+          cache-dependency-path: services/chat/requirements-dev.lock
+      # Same hash-locked install as the Docker image (scripts/lock_python_deps.sh), plus the dev tools. Not
+      # editable: hatchling would need the unlocked `editables` package, and tests import from the source dir.
+      - run: pip install --require-hashes --no-deps -r requirements-dev.lock
+      - run: pip install --no-deps --no-build-isolation . && pip check
       - run: ruff check .
       - run: pytest -q
+
+  # The same Docker builds Cloud Build runs (infra/cloudbuild.yaml), so a broken lock or Dockerfile shows up
+  # here instead of during a deploy. Not pushed anywhere.
+  images:
+    needs: changes
+    if: >-
+      needs.changes.outputs.research == 'true' || needs.changes.outputs.chat == 'true'
+      || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the chat image
+        run: docker build --tag chat:ci services/chat
+      - name: Build the research image
+        run: docker build --tag research:ci services/research
+      - name: Smoke-test the images
+        run: |
+          docker run --rm --entrypoint python chat:ci -c "import chat.app, chat.kb.ingest; print('chat ok')"
+          docker run --rm research:ci --help > /dev/null && echo "research ok"
 
   # Story 3.7: both Python services against a real local Supabase Postgres (migrations + seed.sql), with
   # no network: fake LLM, stub market data, SEC fixtures, and recording senders (all refused in Cloud Run).
@@ -144,21 +169,33 @@ jobs:
         run: |
           command -v psql || { sudo apt-get update -q && sudo apt-get install -y -q postgresql-client; }
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/rls.sql
+      - name: chat_service least-privilege tests (supabase/tests/chat_service.sql)
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/chat_service.sql
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: |
-            services/research/pyproject.toml
-            services/chat/pyproject.toml
+            services/research/requirements-dev.lock
+            services/chat/requirements-dev.lock
       - name: Install both services
-        run: pip install -e "services/research[dev]" -e "services/chat[dev]"
+        # scripts/lock_python_deps.sh locks both services together, so shared packages carry the same pins.
+        run: |
+          pip install --require-hashes --no-deps -r services/research/requirements-dev.lock             -r services/chat/requirements-dev.lock
+          pip install --no-deps --no-build-isolation services/research services/chat
+          pip check
       - name: Research PostgresStorage tests
         working-directory: services/research
         run: pytest -m postgres -q -rs
       - name: Chat PostgresStorage and /chat tests
         working-directory: services/chat
         run: pytest -m postgres -q -rs
+      - name: Chat PostgresStorage and /chat tests as the chat_service login
+        working-directory: services/chat
+        # Proves migration 20261005010000's grants cover every query chat makes. Local-only password.
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "alter role chat_service with password 'ci-chat-service'"
+          CHAT_DATABASE_URL="$(python -c 'import os, urllib.parse as u; p = u.urlsplit(os.environ["DATABASE_URL"]); print(p._replace(netloc=f"chat_service:ci-chat-service@{p.hostname}:{p.port}").geturl())')"             pytest -m postgres -q -rs
       - name: Seed the founder (invite + Auth admin API + profile + holdings)
         run: |
           set -a; . ./supabase.env; set +a
