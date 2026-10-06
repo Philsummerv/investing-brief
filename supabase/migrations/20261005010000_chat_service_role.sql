@@ -32,6 +32,12 @@
 --
 -- The role is created without a password, so it cannot sign in until the founder sets one in the SQL
 -- Editor (docs/runbooks/founder-setup-values.md#security-hardening-2026-10-05). Safe to re-run.
+--
+-- No role is granted membership in chat_service (not anon, authenticated, authenticator, or postgres beyond
+-- the ADMIN option Postgres gives its creator), so nothing can SET ROLE to it; it is reachable only by
+-- signing in with its password. Day-to-day nothing needs SET ROLE. To try a query as chat_service in the
+-- SQL Editor: begin; grant chat_service to current_user with set true, inherit false;
+-- set local role chat_service; <query>; rollback;
 
 do $$
 begin

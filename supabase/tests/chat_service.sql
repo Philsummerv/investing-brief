@@ -12,7 +12,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(28);
+select plan(29);
 
 -- ---------------------------------------------------------------------------
 -- The role itself
@@ -30,6 +30,14 @@ select is(
   (select count(*)::int from pg_auth_members m join pg_roles r on r.oid = m.member where r.rolname = 'chat_service'),
   0,
   'chat_service is a member of no other role'
+);
+select is(
+  (select count(*)::int from pg_auth_members m
+     join pg_roles r on r.oid = m.roleid
+     join pg_roles mem on mem.oid = m.member
+    where r.rolname = 'chat_service' and mem.rolname in ('anon', 'authenticated', 'authenticator', 'service_role')),
+  0,
+  'no API role (anon, authenticated, authenticator, service_role) can assume chat_service'
 );
 
 -- ---------------------------------------------------------------------------
@@ -49,6 +57,9 @@ values
 
 -- pgTAP's own functions live in `extensions`; let the role reach them for this transaction only.
 grant usage on schema extensions to chat_service;
+-- On Postgres 16+ the role's creator gets ADMIN on it but not SET, so `set role` needs this. Test-only and
+-- rolled back with the transaction; the migration grants chat_service to nobody.
+grant chat_service to current_user with set true, inherit false;
 
 -- ---------------------------------------------------------------------------
 -- As chat_service: what chat does at runtime works
