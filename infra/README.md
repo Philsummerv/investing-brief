@@ -129,6 +129,7 @@ After the first deploy:
 
 **Notes**
 
+- **Audit.** `bash infra/audit.sh` (defaults to the production project and `us-east1`; override with `PROJECT_ID` / `REGION`) is a read-only report of everything billable and the security basics: IAM, service-account keys, chat ingress and invoker policy, the jobs' service account, who can read each secret, and secret-looking plain env vars. It never prints secret or env values. See docs/runbooks/pause-resume-shutdown.md.
 - **Claude sign-in.** Each service logs `claude auth: workload identity (...)` at startup. If it says `api key`, an `ANTHROPIC_API_KEY` reached Cloud Run; remove it. A token-exchange failure (`WorkloadIdentityError`, usually HTTP 401) means the federation rule doesn't match `ib-runtime`; check Claude Console → Workload identity → authentication events. `Could not get a Google identity token` means the metadata server didn't answer. Either way the pipeline keeps going with degraded digests (and failed briefs), and the errors are in the job logs.
 
 - Cloud Build's service account needs `roles/artifactregistry.writer`. It has this by default in most projects; if the build step fails with a permission error, grant it.
