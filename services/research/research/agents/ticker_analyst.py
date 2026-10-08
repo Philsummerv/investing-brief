@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
@@ -36,6 +36,16 @@ from research.agents.digest_utils import (
     dumps,
     is_degraded,
     remap_ids,
+)
+from research.agents.repeats import (
+    REPEAT_SIMILARITY,
+    PastItem,
+    drop_repeats,
+    load_reported,
+    normalize_url,
+    reported_prompt,
+    seen_urls,
+    similarity,
 )
 from research.config import Settings
 from research.db import Storage
@@ -238,14 +248,17 @@ def needs_llm(
     event_window_days: int = 7,
     sector_codes: Collection[str] = frozenset(),
     commentary_enabled: bool = False,
+    seen_urls: Collection[str] = frozenset(),
 ) -> bool:
     """False only for the CONTRACTS quiet-ticker shortcut: no news, no filings, no commentary (counted only while
     COMMENTARY_SECTION_ENABLED is true), no shared sector item for the ticker's SIC industry, no earnings or dividend
     event in the window, and |change_pct| below the threshold (or no quote). Shared macro items never wake a ticker
-    (D19). Mutual funds always qualify."""
+    (D19). Mutual funds always qualify. News, filings and commentary whose URL is in `seen_urls` (normalized URLs
+    already cited for this ticker, Story 3.12) don't count."""
     if raw.type == "mutual_fund":
         return False
-    if raw.news or raw.filings or (commentary_enabled and raw.commentary):
+    collected = [*raw.news, *raw.filings, *(raw.commentary if commentary_enabled else [])]
+    if any(not item.url or normalize_url(item.url) not in seen_urls for item in collected):
         return True
     if raw.industry is not None and raw.industry.sic_code in sector_codes:
         return True
@@ -289,11 +302,14 @@ def _data_fields(raw: RawTickerData | None) -> dict[str, Any]:
     }
 
 
+QUIET_HEADLINE = "No notable news or filings since the last session"
+
+
 def quiet_digest(raw: RawTickerData, run_date: date) -> TickerDigest:
     """FR14: four empty sections ("Nothing new"), materiality 0, key figures still copied from data."""
     return TickerDigest(
         symbol=raw.symbol,
-        headline="No notable news or filings since the last session",
+        headline=QUIET_HEADLINE,
         materiality=0,
         price_context=price_context(raw),
         developments=[],
@@ -499,8 +515,10 @@ def finalize_digest(
     *,
     known_urls: set[str],
     allowed_domains: Sequence[str],
+    past: Sequence[PastItem] = (),
 ) -> TickerDigest:
-    """Everything code owns: source hygiene, item order, materiality, developments, upcoming, key figures."""
+    """Everything code owns: source hygiene, item order, materiality, developments, upcoming, key figures. Items
+    already reported in `past` are dropped (Story 3.12), and so is a headline that described one of them."""
     sources, remap = clean_sources(output.sources, known_urls=known_urls, allowed_domains=allowed_domains)
     # Story 4.12 / QA L4: dates are never model-written. Each item takes the collected date of the first of its sources
     # that the collectors saw (news, commentary, filings), or null.
@@ -526,7 +544,14 @@ def finalize_digest(
                 update["attribution"] = ""
             kept.append(item.model_copy(update=update))
         cleaned[key] = _sorted_items(kept)
-    sections = Sections(**cleaned)
+    sections, dropped = drop_repeats(raw.symbol, Sections(**cleaned), sources, past)
+    headline = output.headline
+    if dropped:
+        remaining = [item for _key, item in sections.items()]
+        if not remaining:
+            headline = QUIET_HEADLINE
+        elif any(similarity(headline, d.headline)[0] >= REPEAT_SIMILARITY for d in dropped):
+            headline = max(remaining, key=lambda it: it.importance or 0).headline
     upcoming = {(u.date, u.event): u for u in output.upcoming if u.date >= run_date.isoformat()}
     for event in data_upcoming(raw, run_date):
         if not any(u.date == event.date for u in upcoming.values()):
@@ -534,7 +559,7 @@ def finalize_digest(
     importances = [item.importance or 0 for _key, item in sections.items()]
     return TickerDigest(
         symbol=raw.symbol,
-        headline=output.headline,
+        headline=headline,
         materiality=max(importances, default=0),
         price_context=output.price_context or price_context(raw),
         developments=derive_developments(sections),
@@ -554,10 +579,19 @@ def _raw_for_prompt(raw: RawTickerData) -> dict[str, Any]:
 COMMENTARY_OFF_NOTE = (
     'Market commentary is switched off: do not research it, and write "nothing new" for COMMENTARY.'
 )
+# RESEARCH_COST_MODE=lean only (Story 3.12). In the user turn, so the cached system prompt is the same in both modes.
+LEAN_SEARCH_NOTE = (
+    "Search budget: at most {uses} web searches. Rely on the news and filings in the raw data first; search only "
+    "when they are thin or something important needs confirming."
+)
 
 
 def research_request(
-    raw: RawTickerData, run_date: date, settings: Settings, shared: SharedContext | None = None
+    raw: RawTickerData,
+    run_date: date,
+    settings: Settings,
+    shared: SharedContext | None = None,
+    past: Sequence[PastItem] = (),
 ) -> LLMRequest:
     if not settings.commentary_section_enabled:
         raw = without_commentary(raw)
@@ -574,15 +608,19 @@ def research_request(
             "Shared sector items for this company's industry (attach only with a stated link):\n"
             f"{dumps(sector) if sector else 'none'}"
         )
+    if past:
+        user += "\n\n" + reported_prompt(past, settings.repeat_lookback_days)
     if not settings.commentary_section_enabled:
         user += "\n\n" + COMMENTARY_OFF_NOTE
+    if settings.research_cost_mode == "lean":
+        user += "\n\n" + LEAN_SEARCH_NOTE.format(uses=settings.analyst_search_uses)
     return LLMRequest(
         model=settings.model_ticker_analyst,
         system=RESEARCH_SYSTEM,
         user=user,
         max_tokens=settings.max_tokens_research,
         effort=settings.effort_research,
-        tools=[web_search_tool(settings.analyst_web_search_max_uses, settings.search_domains)],
+        tools=[web_search_tool(settings.analyst_search_uses, settings.search_domains)],
         symbol=raw.symbol,
     )
 
@@ -623,8 +661,13 @@ def structure_request(
 
 
 def takes_quiet_shortcut(
-    raw: RawTickerData, run_date: date, settings: Settings, sector_codes: Collection[str] = frozenset()
+    raw: RawTickerData,
+    run_date: date,
+    settings: Settings,
+    sector_codes: Collection[str] = frozenset(),
+    seen: Collection[str] = frozenset(),
 ) -> bool:
+    """`seen`: normalized URLs already cited for this ticker (empty while REPEAT_FILTER_ENABLED is false)."""
     return not needs_llm(
         raw,
         run_date,
@@ -632,6 +675,7 @@ def takes_quiet_shortcut(
         event_window_days=settings.quiet_event_window_days,
         sector_codes=sector_codes,
         commentary_enabled=settings.commentary_section_enabled,
+        seen_urls=seen,
     )
 
 
@@ -655,12 +699,19 @@ async def analyze_symbol(
     llm: LLMClient,
     settings: Settings,
     shared: SharedContext | None = None,
+    past: Sequence[PastItem] = (),
 ) -> tuple[TickerDigest, str | None, int | None, int | None]:
-    """Returns (digest, model, input_tokens, output_tokens)."""
+    """Returns (digest, model, input_tokens, output_tokens). `past`: items already reported for this ticker in the
+    lookback window (Story 3.12; empty while REPEAT_FILTER_ENABLED is false)."""
     sector_codes = shared.sector_codes if shared else frozenset()
-    if takes_quiet_shortcut(raw, run_date, settings, sector_codes):
+    seen = seen_urls(past)
+    if takes_quiet_shortcut(raw, run_date, settings, sector_codes, seen):
         cause = coverage_failure(raw)
         if cause is None:
+            if seen and not takes_quiet_shortcut(raw, run_date, settings, sector_codes):
+                log.info(
+                    "analyst %s: every collected news and filing link was already reported; quiet", raw.symbol
+                )
             return quiet_digest(raw, run_date), None, None, None
         # Nothing collected because a source failed: say so instead of calling the day quiet.
         log.warning(
@@ -670,7 +721,7 @@ async def analyze_symbol(
         return digest, tag, None, None
     try:
         research = await llm.complete(
-            research_request(raw, run_date, settings, shared), tag=f"analyst:{raw.symbol}:research"
+            research_request(raw, run_date, settings, shared, past), tag=f"analyst:{raw.symbol}:research"
         )
         structured = await llm.complete(
             structure_request(raw, research.text, research.source_urls, run_date, settings),
@@ -698,6 +749,7 @@ async def analyze_symbol(
         run_date,
         known_urls=raw_urls(raw) | set(research.source_urls) | (shared.urls() if shared else set()),
         allowed_domains=settings.source_domains,
+        past=past,
     )
     return (
         digest,
@@ -728,7 +780,8 @@ async def analyze(
     With a budget gate: it is checked right before each analyst dispatch, in `dispatch_order`. Once today's
     spend reaches LLM_DAILY_BUDGET_USD, the remaining tickers get a degraded digest with cause "budget".
     `holdings` (for the priority order) defaults to every onboarded user's holdings. `shared` (macro and sector
-    items) defaults to what the macro and sector steps stored for `run_date`."""
+    items) defaults to what the macro and sector steps stored for `run_date`. While REPEAT_FILTER_ENABLED, each
+    ticker's items from the last REPEAT_LOOKBACK_DAYS are loaded once here (Story 3.12)."""
     dispatch_cutoff = (
         deadline - timedelta(minutes=settings.batch_fallback_margin_minutes) if deadline is not None else None
     )
@@ -736,6 +789,12 @@ async def analyze(
     if shared is None:
         shared = load_shared_context(storage, run_date, settings)
     sector_codes = shared.sector_codes
+    reported = (
+        load_reported(storage, list(raw_by_symbol), run_date, settings.repeat_lookback_days)
+        if settings.repeat_filter_enabled
+        else {}
+    )
+    seen = {symbol: seen_urls(items) for symbol, items in reported.items()}
     existing = storage.get_ticker_digests(run_date, symbols)
     out: dict[str, TickerDigest] = {}
 
@@ -764,7 +823,10 @@ async def analyze(
         tokens_out: int | None = None
         async with sem:
             # No LLM call for a quiet ticker, so no deadline or budget check.
-            quiet = takes_quiet_shortcut(raw, run_date, settings, sector_codes)
+            quiet = takes_quiet_shortcut(
+                raw, run_date, settings, sector_codes, seen.get(raw.symbol, frozenset())
+            )
+            past = reported.get(raw.symbol, [])
             if not quiet and dispatch_cutoff is not None and clock() >= dispatch_cutoff:
                 log.warning("analyst %s not dispatched: past cutoff %s", raw.symbol, dispatch_cutoff)
                 digest, model = degraded_digest(raw, raw.symbol, run_date, "deadline")
@@ -773,13 +835,13 @@ async def analyze(
                 digest, model = degraded_digest(raw, raw.symbol, run_date, "budget")
             elif deadline is None or quiet:
                 digest, model, tokens_in, tokens_out = await analyze_symbol(
-                    raw, run_date, llm, settings, shared
+                    raw, run_date, llm, settings, shared, past
                 )
             else:
                 remaining = max(0.0, (deadline - clock()).total_seconds())
                 try:
                     digest, model, tokens_in, tokens_out = await asyncio.wait_for(
-                        analyze_symbol(raw, run_date, llm, settings, shared), timeout=remaining
+                        analyze_symbol(raw, run_date, llm, settings, shared, past), timeout=remaining
                     )
                 except TimeoutError:
                     log.warning("analyst %s canceled at deadline %s", raw.symbol, deadline)
@@ -797,6 +859,7 @@ async def analyze(
         run_date,
         settings,
         sector_codes,
+        seen,
     )
     # Tasks start in this order and asyncio.Semaphore wakes waiters first-in first-out, so analyst calls are
     # dispatched in priority order and the budget cap cuts the lowest-priority tickers (D5).
@@ -810,6 +873,7 @@ def dispatch_order(
     run_date: date,
     settings: Settings,
     sector_codes: Collection[str] = frozenset(),
+    seen: Mapping[str, Collection[str]] | None = None,
 ) -> list[RawTickerData]:
     """docs/CONTRACTS.md#llm-usage (D5). Quiet tickers first (they make no LLM call), then the rest by
     (a) has filings or news, (b) number of holders, (c) summed position weight, then symbol. Weights are
@@ -824,7 +888,7 @@ def dispatch_order(
 
     def key(raw: RawTickerData) -> tuple[bool, int, int, float, str]:
         return (
-            not takes_quiet_shortcut(raw, run_date, settings, sector_codes),
+            not takes_quiet_shortcut(raw, run_date, settings, sector_codes, (seen or {}).get(raw.symbol, ())),
             -int(bool(raw.filings or raw.news or (settings.commentary_section_enabled and raw.commentary))),
             -len(holders.get(raw.symbol, ())),
             -(weight.get(raw.symbol, 0.0) if use_weights else 0.0),

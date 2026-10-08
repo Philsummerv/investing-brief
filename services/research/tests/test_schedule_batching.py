@@ -356,9 +356,9 @@ async def test_sector_late_start_runs_sync_and_an_early_start_batches() -> None:
     def at(hour: int, minute: int):
         return lambda: datetime(2026, 9, 16, hour, minute, tzinfo=ET)
 
-    late, _ = research_llm(inner, settings, "sector", RUN_DATE, deadlines, at(4, 58), enabled=True)
-    assert late is inner  # 7 min before the 05:05 cutoff
-    early, concurrency = research_llm(inner, settings, "sector", RUN_DATE, deadlines, at(4, 45), enabled=True)
+    late, _ = research_llm(inner, settings, "sector", RUN_DATE, deadlines, at(4, 18), enabled=True)
+    assert late is inner  # 7 min before the 04:25 cutoff
+    early, concurrency = research_llm(inner, settings, "sector", RUN_DATE, deadlines, at(3, 45), enabled=True)
     assert isinstance(early, BatchingLLM) and concurrency == settings.analyst_batch_concurrency
 
 

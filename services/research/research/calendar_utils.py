@@ -67,9 +67,9 @@ def market_today(now: datetime | None = None) -> date:
     return (now or datetime.now(UTC)).astimezone(MARKET_TZ).date()
 
 
-def collection_window_start(run_date: date) -> datetime:
-    """Start of "since the last run": 04:30 ET (the collect trigger) on the previous trading day."""
-    return datetime.combine(previous_trading_day(run_date), time(4, 30), tzinfo=MARKET_TZ)
+def collection_window_start(run_date: date, start: time = time(3, 30)) -> datetime:
+    """Start of "since the last run": the collect trigger time (COLLECT_START_ET) on the previous trading day."""
+    return datetime.combine(previous_trading_day(run_date), start, tzinfo=MARKET_TZ)
 
 
 def stage_deadline(run_date: date, at: time) -> datetime:

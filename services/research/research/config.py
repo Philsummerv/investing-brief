@@ -145,6 +145,14 @@ INDEX_PROXIES: dict[str, str] = {
 
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
 PersonalizationMode = Literal["format_only", "goal_aware"]
+ResearchCostMode = Literal["lean", "full"]
+
+# Story 3.12: web searches per research call in each RESEARCH_COST_MODE. "full" is the behaviour before 2026-10-08.
+# Lean halves macro and sector (rounded up) and cuts the analysts to 2, since they also get free news and filings.
+WEB_SEARCH_MAX_USES: dict[str, dict[str, int]] = {
+    "full": {"analyst": 5, "macro": 8, "sector": 3},
+    "lean": {"analyst": 2, "macro": 4, "sector": 2},
+}
 
 
 class Settings(BaseSettings):
@@ -183,8 +191,12 @@ class Settings(BaseSettings):
     max_tokens_reviewer: int = 8000
     max_tokens_ceiling: int = 64000
 
-    analyst_web_search_max_uses: int = 5
-    macro_web_search_max_uses: int = 8
+    # Founder request 2026-10-08 (Story 3.12): "lean" while testing, "full" for quality later. Lean uses fewer web
+    # searches (WEB_SEARCH_MAX_USES) and tells the analyst to rely on the collected news and filings first. Each
+    # *_WEB_SEARCH_MAX_USES, when set, overrides the mode for that agent.
+    research_cost_mode: ResearchCostMode = "lean"
+    analyst_web_search_max_uses: int | None = Field(default=None, ge=1)
+    macro_web_search_max_uses: int | None = Field(default=None, ge=1)
     analyst_concurrency: int = Field(default=6, ge=1)
     collector_concurrency: int = Field(default=8, ge=1)
     # Synchronous calls in flight at once (also the batch fallback). 8 lets the fallback for ~30 stocks finish
@@ -197,14 +209,19 @@ class Settings(BaseSettings):
 
     # docs/CONTRACTS.md#pipeline-schedule: hard stage deadlines, America/New_York wall clock on the run date.
     pipeline_enabled: bool = True
-    deadline_collect_et: time = time(4, 45)
+    # Job start times (Story 3.12). infra/deploy.sh builds the weekday Cloud Scheduler crons from these, and the
+    # collection window ("since the last run") starts at COLLECT_START_ET on the previous trading day. Moved an hour
+    # earlier on 2026-10-08 so the half-price batches get 40+ minutes each; 07:00 delivery is unchanged.
+    collect_start_et: time = time(3, 30)
+    analyze_start_et: time = time(3, 45)
+    compose_start_et: time = time(5, 45)
+    deadline_collect_et: time = time(3, 45)
     deadline_analyze_et: time = time(5, 45)
     # Soft deadlines inside the analyze window (QA S1): past them, macro uses its index-quote fallback and the shared
-    # sector step stops, so the ticker analysts keep about 30 minutes. No dispatch margin applies to these two.
-    # Macro runs alongside the sector step (both from 04:45), so it gets the same 30-minute window (2026-10-05:
-    # the old 05:05 cut off a slow macro call mid-flight).
-    deadline_macro_et: time = time(5, 15)
-    deadline_sector_et: time = time(5, 15)
+    # sector step stops. No dispatch margin applies to these two. Macro runs alongside the sector step (both from
+    # ANALYZE_START_ET), with the same 50-minute window.
+    deadline_macro_et: time = time(4, 35)
+    deadline_sector_et: time = time(4, 35)
     # Macro is one synchronous call pair a day. One attempt is cut off after this long and retried once if at
     # least `macro_min_retry_minutes` remain before its deadline (a normal run takes about 8 minutes).
     macro_attempt_timeout_minutes: float = 15.0
@@ -219,8 +236,10 @@ class Settings(BaseSettings):
     research_batch_enabled: bool = True
     # Research batches are waited for until these times; structuring batches until their stage deadline -
     # BATCH_FALLBACK_MARGIN_MINUTES. Sized so the sync fallback for ~5 users / ~30 stocks still finishes in time.
-    batch_cutoff_sector_et: time = time(5, 5)
-    batch_cutoff_analyze_et: time = time(5, 20)
+    # Story 3.12: the sector batch gets 40 minutes (03:45-04:25) and the analyst batch at least 40 (from 04:35 at the
+    # latest to 05:15); the old 20 and ~15 minutes were often too short, and late calls ran at full price.
+    batch_cutoff_sector_et: time = time(4, 25)
+    batch_cutoff_analyze_et: time = time(5, 15)
     batch_gather_seconds: float = 2.0
     # QA S1: don't submit a batch with less than this long to wait for it (it would mostly be cancelled, then run
     # sync anyway); a stage that starts that late runs sync from the start. A cancelled batch is drained for at
@@ -236,10 +255,14 @@ class Settings(BaseSettings):
     # Quiet-ticker shortcut: skip the model when nothing happened and |move| is below this.
     quiet_move_pct: float = 1.0
     quiet_event_window_days: int = 7
+    # Story 3.12: the analyst sees what was already reported for its ticker in the last REPEAT_LOOKBACK_DAYS calendar
+    # days, code drops repeats, and a ticker whose collected news and filings were all cited already is quiet.
+    repeat_filter_enabled: bool = True
+    repeat_lookback_days: int = Field(default=7, ge=1, le=30)
     max_news_per_symbol: int = 8
     # PRD v0.5 (Story 3.9): provider commentary items kept per symbol, and web searches per shared sector call.
     max_commentary_per_symbol: int = 5
-    sector_web_search_max_uses: int = 3
+    sector_web_search_max_uses: int | None = Field(default=None, ge=1)
     # Founder decision 2026-10-02: only shared sector items rated at least this important (1-5, significance to the
     # industry) wake a quiet ticker. Lower-rated items still reach tickers that are researched anyway.
     sector_wake_min_importance: int = Field(default=3, ge=1, le=5)
@@ -280,6 +303,21 @@ class Settings(BaseSettings):
     research_fake_llm: bool = False  # research/testing/fake_llm.py instead of Claude
     research_fake_senders: bool = False  # record sends in memory instead of Resend/Twilio
     sec_fixtures_dir: Path | None = None  # read EDGAR JSON from this folder instead of sec.gov
+
+    def _search_uses(self, agent: str, override: int | None) -> int:
+        return override if override is not None else WEB_SEARCH_MAX_USES[self.research_cost_mode][agent]
+
+    @property
+    def analyst_search_uses(self) -> int:
+        return self._search_uses("analyst", self.analyst_web_search_max_uses)
+
+    @property
+    def macro_search_uses(self) -> int:
+        return self._search_uses("macro", self.macro_web_search_max_uses)
+
+    @property
+    def sector_search_uses(self) -> int:
+        return self._search_uses("sector", self.sector_web_search_max_uses)
 
     @property
     def search_domains(self) -> tuple[str, ...]:

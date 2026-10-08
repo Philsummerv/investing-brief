@@ -94,6 +94,9 @@ class Storage(Protocol):
     def get_ticker_digests(
         self, d: date, symbols: Iterable[str] | None = None
     ) -> dict[str, StoredDigest]: ...
+    def get_ticker_digest_history(
+        self, symbols: Iterable[str], start: date, end: date
+    ) -> dict[str, list[tuple[date, TickerDigest]]]: ...
     def upsert_market_digest(self, d: date, digest: MarketDigest, *, model: str | None) -> None: ...
     def get_market_digest(self, d: date) -> StoredMarketDigest | None: ...
     def upsert_sector_digest(self, d: date, digest: SectorDigest, *, model: str | None) -> None: ...
@@ -286,6 +289,17 @@ class InMemoryStorage:
     def get_ticker_digests(self, d: date, symbols: Iterable[str] | None = None) -> dict[str, StoredDigest]:
         wanted = None if symbols is None else set(symbols)
         return {s: g for (s, gd), g in self.digests.items() if gd == d and (wanted is None or s in wanted)}
+
+    def get_ticker_digest_history(
+        self, symbols: Iterable[str], start: date, end: date
+    ) -> dict[str, list[tuple[date, TickerDigest]]]:
+        """Digests dated `start` <= date < `end`, oldest first (the repeat filter's memory, Story 3.12)."""
+        wanted = set(symbols)
+        out: dict[str, list[tuple[date, TickerDigest]]] = {}
+        for (s, gd), g in sorted(self.digests.items(), key=lambda kv: kv[0][1]):
+            if s in wanted and start <= gd < end:
+                out.setdefault(s, []).append((gd, g.digest))
+        return out
 
     def upsert_market_digest(self, d: date, digest: MarketDigest, *, model: str | None) -> None:
         self.market[d] = StoredMarketDigest(digest, model)
@@ -549,6 +563,20 @@ class PostgresStorage:
             r["symbol"]: StoredDigest(TickerDigest.model_validate(r["digest"]), r["model"])
             for r in self._all(sql, params)
         }
+
+    def get_ticker_digest_history(
+        self, symbols: Iterable[str], start: date, end: date
+    ) -> dict[str, list[tuple[date, TickerDigest]]]:
+        """Digests dated `start` <= date < `end`, oldest first (the repeat filter's memory, Story 3.12)."""
+        out: dict[str, list[tuple[date, TickerDigest]]] = {}
+        rows = self._all(
+            "select symbol, date, digest from public.ticker_digests "
+            "where symbol = any(%s) and date >= %s and date < %s order by date",
+            [list(symbols), start, end],
+        )
+        for r in rows:
+            out.setdefault(r["symbol"], []).append((r["date"], TickerDigest.model_validate(r["digest"])))
+        return out
 
     def upsert_market_digest(self, d: date, digest: MarketDigest, *, model: str | None) -> None:
         self._exec(

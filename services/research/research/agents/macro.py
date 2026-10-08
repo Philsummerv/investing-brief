@@ -228,7 +228,7 @@ async def _macro_with_model(
                 user=f"Date: {run_date.isoformat()} ({run_date.strftime('%A')})\n\nIndex ETF quotes:\n{dumps(quotes)}",
                 max_tokens=settings.max_tokens_research,
                 effort=settings.effort_research,
-                tools=[web_search_tool(settings.macro_web_search_max_uses, settings.search_domains)],
+                tools=[web_search_tool(settings.macro_search_uses, settings.search_domains)],
             ),
             tag="macro:research",
         )
