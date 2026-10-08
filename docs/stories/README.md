@@ -66,7 +66,7 @@
 | [6.6](6.6.story.md) | Engagement metrics & feedback | web-app (+ research-service) | Draft | not reviewed | 4.6, 4.7; soak data | L |
 | [6.7](6.7.story.md) | Staging soak & go-live gate | founder (+ research-service, web-app) | Draft | not reviewed | G1; founder accounts §6 steps 1–10; A6; 1.5, 2.1, 3.6, 4.2–4.4, 4.6, 6.1; 6.4 sign-offs | M |
 
-**Counts:** 46 story files (the PRD v0.5 stories that have files, plus 2 SM-added; 5.5 is removed and kept for its removal tasks). **Review: 17** (10 gated CONCERNS after the 2026-09-29 re-review, plus 3.9, 3.10, 4.11, 3.11, 4.12, 4.13, and 3.12 not yet gated). **InProgress: 0.** **Approved: 2** (2.8, 3.7). **Draft: 28.** **Removed: 1** (5.5). Done: 0. The v0.4 story files 3.8, 4.8, 4.9, and 4.10 are still to be written (PRD §8.3).
+**Counts:** 46 story files (the PRD v0.5 stories that have files, plus 2 SM-added; 5.5 is removed and kept for its removal tasks). **Review: 16** (10 gated CONCERNS after the 2026-09-29 re-review, plus 3.9, 3.10, 4.11, 3.11, 4.12, and 4.13 not yet gated). **InProgress: 0.** **Approved: 2** (2.8, 3.7). **Draft: 28.** **Removed: 1** (5.5). Done: 1 (3.12, QA PASS). The v0.4 story files 3.8, 4.8, 4.9, and 4.10 are still to be written (PRD §8.3).
 
 ## QA gate results (2026-09-16)
 QA reviewed all 10 Review-status stories. Gate files are in `docs/qa/gates/`.
