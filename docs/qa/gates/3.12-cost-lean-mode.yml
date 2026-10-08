@@ -1,0 +1,104 @@
+schema: 1
+story: '3.12'
+story_title: Lower research cost while testing (earlier schedule, no repeated news, lean research mode)
+gate: PASS
+status_reason: 'Re-review 2026-10-08: B1 (the words-only repeat rule dropped new look-alike stories) is fixed. A repeat
+  now needs every source already cited, or 2+ shared key numbers with some word overlap; QA''s six look-alikes are
+  negative tests and the real TSLA repeats still drop. S1-S3 fixed (schedule-order WARNING in Settings and deploy.sh,
+  repeats-only headline names a big move, repeat-memory failures and bad rows never stop analyze). Nits N1-N4 and N6
+  fixed, N5 covered. Every behaviour change is behind an env setting with a plain-English way back. CI green on PR #39.'
+reviewer: Quinn (BMAD QA, emulated)
+updated: '2026-10-08T00:00:00Z'
+top_issues:
+- id: COST-001
+  severity: low
+  finding: The repeat thresholds are tuned on TSLA only (2026-10-02..08). A missed repeat or a wrong drop on other
+    stocks is possible; every drop is logged as "repeat filter SYMBOL: dropped ...".
+  suggested_action: Read the drop log lines for the first week after deploy; add any miss or wrong drop as a fixture.
+  refs:
+  - services/research/research/agents/repeats.py
+  owner: research-service
+- id: COST-002
+  severity: low
+  finding: The savings estimate (about $1.40-2.20 a day down to $0.60-0.90) is not measured yet.
+  suggested_action: Compare llm_usage for a few mornings after the founder deploys.
+  refs:
+  - docs/runbooks/pause-resume-shutdown.md
+  owner: founder
+- id: COST-003
+  severity: low
+  finding: PRD D7 / NFR15 text and the extracted docs/architecture/ shards still show the old 04:30 / 04:45 times.
+    CONTRACTS, architecture.md, .env.example, runbooks and READMEs are current.
+  suggested_action: PM refreshes the PRD; Architect re-extracts the shards.
+  refs:
+  - docs/prd.md
+  - docs/architecture/
+  owner: PM / Architect
+- id: COST-004
+  severity: low
+  finding: One mid-branch commit (21828c1) fails test_cost_lean.py on its own (its deploy.sh / .env.example checks
+    need the next commit). The branch head passes. Pushed history was not rewritten.
+  suggested_action: None needed for a merge commit; squash-merge would also remove it.
+  refs:
+  - services/research/tests/test_cost_lean.py
+  owner: research-service
+closed_issues:
+- id: B1
+  severity: high
+  closed: '2026-10-08'
+  evidence: Words-only and headline-only overlap rule removed (repeats.repeat_of); test_lookalike_new_stories_are_kept
+    (6 pairs x headline / headline+summary) and test_lookalike_new_stories_survive_the_analyst; TSLA positives pass.
+- id: S1
+  severity: medium
+  closed: '2026-10-08'
+  evidence: Settings.schedule_problems() and a WARNING validator; deploy.sh check_schedule in the jobs and scheduler
+    steps; runbook "Check after you upgrade". Tests for leftover old sector, collect and macro times.
+- id: S2
+  severity: medium
+  closed: '2026-10-08'
+  evidence: repeats_only_headline names a move >= QUIET_MOVE_PCT and the model price_context is kept; tested at 0.4%,
+    +6% and -4.2%.
+- id: S3
+  severity: medium
+  closed: '2026-10-08'
+  evidence: load_reported guarded in analyze ("repeat memory unavailable"); db.digest_history skips bad rows one by
+    one; both tested.
+- id: N1
+  severity: low
+  closed: '2026-10-08'
+  evidence: describes_any (same headline, shared key number, headline overlap) replaces the headline; prune_sources
+    drops sources only dropped items cited and renumbers the rest; tested.
+- id: N2
+  severity: low
+  closed: '2026-10-08'
+  evidence: No words-only threshold left in code or docs; research README says COLLECT_START_ET.
+- id: N3
+  severity: low
+  closed: '2026-10-08'
+  evidence: normalize_url strips utm_*, an m. host and ports 80/443; tested.
+- id: N4
+  severity: low
+  closed: '2026-10-08'
+  evidence: Runbook explains the new-stock memory gap and the one-time hour when moving start times back.
+- id: N5
+  severity: low
+  closed: '2026-10-08'
+  evidence: Covered by the B1 negative tests.
+- id: N6
+  severity: low
+  closed: '2026-10-08'
+  evidence: DEADLINE_MACRO_ET checked after ANALYZE_START_ET and before BATCH_CUTOFF_ANALYZE_ET in config.py
+    SCHEDULE_ORDER and deploy.sh SCHEDULE_RULES; test_a_leftover_old_macro_deadline_is_flagged_too.
+nfr_validation:
+  security:
+    status: PASS
+    notes: No new secrets or endpoints; past items go to the model in the user turn only; read-only history query.
+  performance:
+    status: PASS
+    notes: One history query per run; fewer web searches; repeat-only tickers skip the LLM; batches get 40+ minutes.
+  reliability:
+    status: PASS
+    notes: Memory failures degrade to no memory; schedule mistakes are warned about, never fatal; sync fallback kept.
+  maintainability:
+    status: PASS
+    notes: Every change is behind an env setting documented in CONTRACTS, .env.example, deploy.sh and the runbook.

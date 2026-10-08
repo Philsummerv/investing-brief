@@ -327,21 +327,34 @@ upsert_schedule() {
 # BATCH_CUTOFF_*_ET value is still set in the environment or ENV_FILE. Defaults match services/research config.py.
 SCHEDULE_ORDER=(
   COLLECT_START_ET=03:30 DEADLINE_COLLECT_ET=03:45 ANALYZE_START_ET=03:45 BATCH_CUTOFF_SECTOR_ET=04:25
-  DEADLINE_SECTOR_ET=04:35 BATCH_CUTOFF_ANALYZE_ET=05:15 DEADLINE_ANALYZE_ET=05:45
+  DEADLINE_SECTOR_ET=04:35 DEADLINE_MACRO_ET=04:35 BATCH_CUTOFF_ANALYZE_ET=05:15 DEADLINE_ANALYZE_ET=05:45
+)
+# Earlier<Later pairs (<= only for collect's deadline vs the analyze start). Macro runs alongside the sector step.
+SCHEDULE_RULES=(
+  "COLLECT_START_ET<DEADLINE_COLLECT_ET" "DEADLINE_COLLECT_ET<=ANALYZE_START_ET"
+  "ANALYZE_START_ET<BATCH_CUTOFF_SECTOR_ET" "BATCH_CUTOFF_SECTOR_ET<DEADLINE_SECTOR_ET"
+  "DEADLINE_SECTOR_ET<BATCH_CUTOFF_ANALYZE_ET" "ANALYZE_START_ET<DEADLINE_MACRO_ET"
+  "DEADLINE_MACRO_ET<BATCH_CUTOFF_ANALYZE_ET" "BATCH_CUTOFF_ANALYZE_ET<DEADLINE_ANALYZE_ET"
 )
 check_schedule() {
-  local entry key value minutes prev_key="" prev_value="" prev=-1 bad=0
+  local entry key value rule a b op bad=0
+  local -A minutes=() shown=()
   for entry in "${SCHEDULE_ORDER[@]}"; do
     key="${entry%%=*}"
     value="$(env_setting "$key" "${entry#*=}")"
     [[ "$value" =~ ^([0-9]{2}):([0-9]{2})$ ]] || continue  # validate_env reports malformed values
-    minutes=$((10#${BASH_REMATCH[1]} * 60 + 10#${BASH_REMATCH[2]}))
-    # Only collect's deadline may equal the analyze start; every other step must be strictly later.
-    if ((prev >= 0)) && { ((minutes < prev)) || { ((minutes == prev)) && [[ "$key" != ANALYZE_START_ET ]]; }; }; then
-      echo "  WARNING: ${prev_key} ${prev_value} is not before ${key} ${value}." >&2
+    minutes[$key]=$((10#${BASH_REMATCH[1]} * 60 + 10#${BASH_REMATCH[2]}))
+    shown[$key]=$value
+  done
+  for rule in "${SCHEDULE_RULES[@]}"; do
+    op="<"
+    if [[ "$rule" == *"<="* ]]; then op="<="; fi
+    a="${rule%%<*}" b="${rule##*[<=]}"
+    [[ -n "${minutes[$a]:-}" && -n "${minutes[$b]:-}" ]] || continue
+    if ((minutes[$a] > minutes[$b])) || { [[ "$op" == "<" ]] && ((minutes[$a] == minutes[$b])); }; then
+      echo "  WARNING: ${a} ${shown[$a]} is not before ${b} ${shown[$b]}." >&2
       bad=1
     fi
-    prev=$minutes prev_key=$key prev_value=$value
   done
   if ((bad)); then
     echo "  WARNING: the research schedule is out of order. Remove old DEADLINE_*_ET / BATCH_CUTOFF_*_ET lines" >&2

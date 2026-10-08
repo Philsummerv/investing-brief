@@ -877,8 +877,9 @@ before the run date (no new table; `Storage.get_ticker_digest_history`). While `
 
 Startup check (QA S1): `Settings` logs `schedule out of order: ...` (a WARNING, never a crash) unless
 `COLLECT_START_ET` < `DEADLINE_COLLECT_ET` <= `ANALYZE_START_ET` < `BATCH_CUTOFF_SECTOR_ET` < `DEADLINE_SECTOR_ET`
-< `BATCH_CUTOFF_ANALYZE_ET` < `DEADLINE_ANALYZE_ET`; `infra/deploy.sh` prints the same warning for the jobs and
-scheduler steps. Usually a leftover pre-2026-10-08 time in the environment.
+< `BATCH_CUTOFF_ANALYZE_ET` < `DEADLINE_ANALYZE_ET`, and `ANALYZE_START_ET` < `DEADLINE_MACRO_ET` <
+`BATCH_CUTOFF_ANALYZE_ET` (macro runs alongside the sector step); `infra/deploy.sh` prints the same warning for the
+jobs and scheduler steps. Usually a leftover pre-2026-10-08 time in the environment.
 
 URLs are compared without scheme, `www.`, fragment or trailing slash, with a lower-case host and leading zeros
 dropped from number-only path parts (EDGAR writes a CIK both as `0001318605` and `1318605`), and without an

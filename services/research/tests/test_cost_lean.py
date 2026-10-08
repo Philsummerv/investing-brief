@@ -662,3 +662,12 @@ def test_deploy_warns_about_an_out_of_order_schedule() -> None:
     assert "check_schedule() {" in text
     assert text.count("  check_schedule\n") == 2  # jobs and scheduler steps
     assert "WARNING: the research schedule is out of order" in text
+
+
+def test_a_leftover_old_macro_deadline_is_flagged_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    # QA N6: macro runs alongside the sector step, so its deadline is checked next to the sector deadline.
+    monkeypatch.setenv("DEADLINE_MACRO_ET", "05:15")
+    assert Settings(_env_file=None).schedule_problems() == [
+        "DEADLINE_MACRO_ET 05:15 must be before BATCH_CUTOFF_ANALYZE_ET 05:15"
+    ]
+    assert '"DEADLINE_MACRO_ET<BATCH_CUTOFF_ANALYZE_ET"' in _deploy()

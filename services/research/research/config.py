@@ -15,17 +15,19 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 log = logging.getLogger(__name__)
 
-# Story 3.12: the stage times in the order they must run. A leftover old DEADLINE_*_ET / BATCH_CUTOFF_*_ET value in
-# the environment can silently break this order (for example an old 05:15 sector deadline after the new 05:15
-# analyst cutoff); Settings logs a WARNING then, it never refuses to start.
-SCHEDULE_ORDER: tuple[tuple[str, str], ...] = (
-    ("collect_start_et", "<"),
-    ("deadline_collect_et", "<="),
-    ("analyze_start_et", "<"),
-    ("batch_cutoff_sector_et", "<"),
-    ("deadline_sector_et", "<"),
-    ("batch_cutoff_analyze_et", "<"),
-    ("deadline_analyze_et", ""),
+# Story 3.12: how the stage times must relate (earlier, op, later). A leftover old DEADLINE_*_ET / BATCH_CUTOFF_*_ET
+# value in the environment can silently break this (for example an old 05:15 sector deadline at the new 05:15 analyst
+# cutoff); Settings logs a WARNING then, it never refuses to start. Macro runs alongside the sector step, so its
+# deadline sits next to the sector deadline: after the analyze start and before the analysts' batch cutoff.
+SCHEDULE_ORDER: tuple[tuple[str, str, str], ...] = (
+    ("collect_start_et", "<", "deadline_collect_et"),
+    ("deadline_collect_et", "<=", "analyze_start_et"),
+    ("analyze_start_et", "<", "batch_cutoff_sector_et"),
+    ("batch_cutoff_sector_et", "<", "deadline_sector_et"),
+    ("deadline_sector_et", "<", "batch_cutoff_analyze_et"),
+    ("analyze_start_et", "<", "deadline_macro_et"),
+    ("deadline_macro_et", "<", "batch_cutoff_analyze_et"),
+    ("batch_cutoff_analyze_et", "<", "deadline_analyze_et"),
 )
 
 # Founder-testing default (2026-09-29): Sonnet 5 costs 60% less than Opus 5. Switch back to claude-opus-5
@@ -324,7 +326,7 @@ class Settings(BaseSettings):
         """Pairs of stage times out of SCHEDULE_ORDER, e.g. "DEADLINE_SECTOR_ET 05:15 must be before
         BATCH_CUTOFF_ANALYZE_ET 05:15". Empty when the schedule is in order."""
         problems = []
-        for (name, op), (next_name, _) in zip(SCHEDULE_ORDER, SCHEDULE_ORDER[1:], strict=False):
+        for name, op, next_name in SCHEDULE_ORDER:
             a, b = getattr(self, name), getattr(self, next_name)
             if (a >= b) if op == "<" else (a > b):
                 relation = "before" if op == "<" else "at or before"

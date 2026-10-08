@@ -40,7 +40,7 @@
 | [3.9](3.9.story.md) | Four-section research inputs: industry codes, key figures, commentary, shared sector items *(v0.5, F9)* | research-service | Review | not reviewed | none for code; analyst-rating data needs a vendor plan with display rights [Founder] | M |
 | [3.10](3.10.story.md) | Four-section ticker analyst with importance ratings *(v0.5, F9)* | research-service (+ chat-service) | Review | not reviewed | 3.9; D19/D21 defaults apply | L |
 | [3.11](3.11.story.md) | More figures on the stock card: price context, price-history figures, explanations *(v0.7.3, F27)* | research-service + web-app | Review | not reviewed | price-history figures need a data plan with daily prices (`TECHNICALS_ENABLED` off) [Founder] | M |
-| [3.12](3.12.story.md) | Lower research cost while testing: earlier schedule, no repeated news, lean research mode *(founder request 2026-10-08)* | research-service + infra | Review | not reviewed | founder reruns `infra/deploy.sh jobs scheduler` [Founder] | M |
+| [3.12](3.12.story.md) | Lower research cost while testing: earlier schedule, no repeated news, lean research mode *(founder request 2026-10-08)* | research-service + infra | Done | PASS | founder reruns `infra/deploy.sh jobs scheduler` [Founder] | M |
 | [4.1](4.1.story.md) | Composer agent (mode-aware) | research-service | Review | [CONCERNS](../qa/gates/4.1-composer-agent.yml) | none (A2 default applies) | M |
 | [4.2](4.2.story.md) | Reviewer agent, rewrite & flag | research-service | Draft | not reviewed | none | M |
 | [4.3](4.3.story.md) | Email & SMS rendering | research-service | Draft | not reviewed | Tracked links need 4.6 deployed; AC4 [Founder] Resend domain | L |
