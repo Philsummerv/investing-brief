@@ -1,8 +1,9 @@
 """Memory of already-reported items, so a ticker's digest doesn't repeat yesterday's story (Story 3.12).
 
 The memory is the ticker's own earlier `ticker_digests` rows (no new table). The analyst is shown the past items in
-its user turn, and code drops anything that is still a repeat: every source URL was cited in the window, or the
-headline and summary overlap a past item's in words and key numbers. Switch: REPEAT_FILTER_ENABLED.
+its user turn (the first line of defence), and code is the backstop: it drops an item when every source URL was
+cited in the window, or when it restates a past item's key numbers. Word overlap alone never drops an item: a new
+analyst's downgrade or a confirmed deal reads much like yesterday's story. Switch: REPEAT_FILTER_ENABLED.
 """
 
 from __future__ import annotations
@@ -22,13 +23,13 @@ from research.models import SECTION_KEYS, SectionItem, Sections, Source, TickerD
 log = logging.getLogger(__name__)
 
 # Tuned on the real TSLA digests of 2026-10-02..08 (tests/test_cost_lean.py): every rewording of the Q3 deliveries
-# and credit-facility stories has a headline overlap of 0.56-0.89 or shares 2-5 key numbers; unrelated Tesla items
-# overlap at most 0.27 (headline) and 0.15 (headline + summary) and share none.
-REPEAT_SIMILARITY = 0.5
-# Two items sharing at least this many key numbers (e.g. 486,532 deliveries and 464,391 produced) only need this
-# much word overlap.
+# and credit-facility stories shares 2-5 key numbers (e.g. 486,532 delivered, 464,391 produced) with a word overlap
+# of 0.28-0.47; unrelated Tesla items share none. QA's look-alike new stories (another bank's downgrade, a confirmed
+# deal, an upgraded probe) share at most one key number, so they are kept.
 KEY_NUMBER_MATCHES = 2
 KEY_NUMBER_SIMILARITY = 0.2
+# Only for choosing a new digest headline when the model's one described a dropped item (never for dropping).
+HEADLINE_MATCH = 0.5
 
 _STOPWORDS = frozenset(
     [
@@ -169,9 +170,8 @@ def repeat_of(
         if numbers - _features(old_text)[1]:
             continue
         score, shared = similarity(text, old_text)
-        overlap = max(score, similarity(item.headline, old.headline)[0])
-        if overlap >= REPEAT_SIMILARITY or (shared >= KEY_NUMBER_MATCHES and score >= KEY_NUMBER_SIMILARITY):
-            return f"near-duplicate (overlap {overlap:.2f}, {shared} key numbers)", old
+        if shared >= KEY_NUMBER_MATCHES and score >= KEY_NUMBER_SIMILARITY:
+            return f"near-duplicate (overlap {score:.2f}, {shared} key numbers)", old
     return None
 
 

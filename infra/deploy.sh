@@ -289,6 +289,7 @@ deploy_job() {
 
 step_jobs() {
   log "Deploying Cloud Run Jobs"
+  check_schedule
   # The research image's ENTRYPOINT is `python -m research.run`, so jobs pass only its flags; `--command=`
   # resets any earlier command override. `--stage a,b` runs stages in pipeline order. ^@^ switches gcloud's
   # list delimiter so the comma inside the stage list survives. Values starting with "-" must use
@@ -322,6 +323,33 @@ upsert_schedule() {
   fi
 }
 
+# Story 3.12: warn (never fail) when the stage times are out of order, usually because an old DEADLINE_*_ET or
+# BATCH_CUTOFF_*_ET value is still set in the environment or ENV_FILE. Defaults match services/research config.py.
+SCHEDULE_ORDER=(
+  COLLECT_START_ET=03:30 DEADLINE_COLLECT_ET=03:45 ANALYZE_START_ET=03:45 BATCH_CUTOFF_SECTOR_ET=04:25
+  DEADLINE_SECTOR_ET=04:35 BATCH_CUTOFF_ANALYZE_ET=05:15 DEADLINE_ANALYZE_ET=05:45
+)
+check_schedule() {
+  local entry key value minutes prev_key="" prev_value="" prev=-1 bad=0
+  for entry in "${SCHEDULE_ORDER[@]}"; do
+    key="${entry%%=*}"
+    value="$(env_setting "$key" "${entry#*=}")"
+    [[ "$value" =~ ^([0-9]{2}):([0-9]{2})$ ]] || continue  # validate_env reports malformed values
+    minutes=$((10#${BASH_REMATCH[1]} * 60 + 10#${BASH_REMATCH[2]}))
+    # Only collect's deadline may equal the analyze start; every other step must be strictly later.
+    if ((prev >= 0)) && { ((minutes < prev)) || { ((minutes == prev)) && [[ "$key" != ANALYZE_START_ET ]]; }; }; then
+      echo "  WARNING: ${prev_key} ${prev_value} is not before ${key} ${value}." >&2
+      bad=1
+    fi
+    prev=$minutes prev_key=$key prev_value=$value
+  done
+  if ((bad)); then
+    echo "  WARNING: the research schedule is out of order. Remove old DEADLINE_*_ET / BATCH_CUTOFF_*_ET lines" >&2
+    echo "  from ${ENV_FILE} (see docs/runbooks/pause-resume-shutdown.md, research cost section)." >&2
+  fi
+  return 0
+}
+
 # HH:MM (ET) -> weekday cron "M H * * 1-5".
 weekday_cron() {
   local at="$1"
@@ -335,6 +363,7 @@ step_scheduler() {
   # from COLLECT_START_ET / ANALYZE_START_ET / COMPOSE_START_ET (defaults as in services/research config.py; moved
   # an hour earlier in Story 3.12 so the half-price batches have time). Rerun this step after changing them.
   local collect analyze compose
+  check_schedule
   collect="$(weekday_cron "$(env_setting COLLECT_START_ET 03:30)")"
   analyze="$(weekday_cron "$(env_setting ANALYZE_START_ET 03:45)")"
   compose="$(weekday_cron "$(env_setting COMPOSE_START_ET 05:45)")"

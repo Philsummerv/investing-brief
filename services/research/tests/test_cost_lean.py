@@ -12,13 +12,14 @@ from research.agents.sector import research_industry
 from research.agents.ticker_analyst import (
     LEAN_SEARCH_NOTE,
     QUIET_HEADLINE,
+    REPEATS_ONLY_HEADLINE,
     RESEARCH_SYSTEM,
     SharedContext,
     analyze,
     research_request,
 )
 from research.config import Settings
-from research.db import InMemoryStorage
+from research.db import InMemoryStorage, digest_history
 from research.models import (
     Industry,
     NewsItem,
@@ -320,21 +321,109 @@ async def test_switch_off_keeps_todays_behaviour() -> None:
     assert out["TSLA"].headline == DELIVERIES["10-08"][0]
 
 
-async def test_everything_repeated_reads_as_a_quiet_day() -> None:
+@pytest.mark.parametrize(
+    ("change_pct", "headline"),
+    [
+        (0.4, REPEATS_ONLY_HEADLINE),
+        (
+            6.0,
+            f"{REPEATS_ONLY_HEADLINE}; shares up 6.0%",
+        ),  # QA S2: never "nothing happened" next to a big move
+        (-4.2, f"{REPEATS_ONLY_HEADLINE}; shares down 4.2%"),
+    ],
+)
+async def test_everything_repeated_says_so_and_keeps_the_move(change_pct: float, headline: str) -> None:
     def handler(req, tag):
         if tag.endswith(":research"):
             return LLMResult(text="n", stop_reason="end_turn", model="m", input_tokens=1, output_tokens=1)
         return {
-            "headline": DELIVERIES["10-08"][0], "price_context": "",
+            "headline": DELIVERIES["10-08"][0], "price_context": "Shares moved on heavy volume.",
             "sections": {"company": [section_item(DELIVERIES["10-08"][0], 5, summary=DELIVERIES["10-08"][1])],
                          "sector": [], "macro": [], "commentary": []},
             "upcoming": [], "sources": [{"id": 0, "title": "a", "url": FINNHUB_NEW, "publisher": "Finnhub"}],
         }  # fmt: skip
 
-    out = await analyze(_storage(_tsla([FINNHUB_NEW])), FakeLLM(handler), make_settings(), RUN, ["TSLA"])
+    raw = _tsla([FINNHUB_NEW], change_pct)
+    out = await analyze(_storage(raw), FakeLLM(handler), make_settings(), RUN, ["TSLA"])
 
-    assert out["TSLA"].headline == QUIET_HEADLINE
+    assert out["TSLA"].headline == headline
+    assert out["TSLA"].price_context == "Shares moved on heavy volume."
     assert out["TSLA"].materiality == 0 and out["TSLA"].sections.items() == []
+
+
+# QA B1: look-alike stories that are genuinely new. Word overlap alone must never drop them.
+LOOKALIKES = [
+    ("Goldman Sachs downgrades Tesla to Sell", "UBS downgrades Tesla to Sell"),
+    ("Tesla in talks with TSMC on Terafab", "Tesla confirms TSMC deal for Terafab"),
+    ("NHTSA opens probe into Tesla FSD", "NHTSA upgrades Tesla FSD probe to engineering analysis"),
+    ("Morgan Stanley raises PT to $500", "Wedbush raises PT to $500"),
+    ("Tesla's full Q3 results scheduled for Oct 21", "Tesla releases full Q3 2026 financial results"),
+    ("Shares fall 4% after Q3 deliveries", "Shares fall 6% as deliveries concerns linger"),
+]
+
+
+@pytest.mark.parametrize(("old", "new"), LOOKALIKES)
+@pytest.mark.parametrize("with_summary", [False, True])
+def test_lookalike_new_stories_are_kept(old: str, new: str, with_summary: bool) -> None:
+    old_item = PastItem(date=date(2026, 10, 6), headline=old, summary=old if with_summary else "", urls=())
+    assert repeat_of(item((new, new if with_summary else "")), [], [old_item], frozenset()) is None
+
+
+async def test_lookalike_new_stories_survive_the_analyst() -> None:
+    storage = InMemoryStorage()
+    raw = _tsla([IMC_URL], 2.0)
+    storage.upsert_raw_ticker_data(RUN, raw)
+    past = [(t, 3, f"https://www.benzinga.com/old/{n}") for n, (t, _) in enumerate(LOOKALIKES)]
+    storage.upsert_ticker_digest(
+        date(2026, 10, 6), _stored("TSLA", [((old, ""), imp, url) for old, imp, url in past]),
+        model="m", input_tokens=1, output_tokens=1,
+    )  # fmt: skip
+
+    def handler(req, tag):
+        if tag.endswith(":research"):
+            return LLMResult(text="n", stop_reason="end_turn", model="m", input_tokens=1, output_tokens=1)
+        return {
+            "headline": "Tesla news", "price_context": "",
+            "sections": {"company": [section_item(new, 3, summary="", source_ids=[0]) for _, new in LOOKALIKES],
+                         "sector": [], "macro": [], "commentary": []},
+            "upcoming": [], "sources": [{"id": 0, "title": "a", "url": IMC_URL, "publisher": "Finnhub"}],
+        }  # fmt: skip
+
+    out = await analyze(storage, FakeLLM(handler), make_settings(), RUN, ["TSLA"])
+
+    assert sorted(i.headline for i in out["TSLA"].sections.company) == sorted(new for _, new in LOOKALIKES)
+
+
+async def test_repeat_memory_failure_never_stops_the_analyst(caplog: pytest.LogCaptureFixture) -> None:
+    storage = _storage(_tsla([FINNHUB_NEW, IMC_URL]))
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("connection reset")
+
+    storage.get_ticker_digest_history = broken  # type: ignore[method-assign]
+    prompts: list[str] = []
+
+    with caplog.at_level("WARNING"):
+        out = await analyze(storage, FakeLLM(_model(prompts)), make_settings(), RUN, ["TSLA"])
+
+    assert "repeat memory unavailable" in caplog.text
+    assert "Already reported" not in prompts[0]
+    assert len(out["TSLA"].sections.company) == 4  # nothing dropped without a memory
+
+
+def test_one_bad_history_row_is_skipped_not_the_whole_memory(caplog: pytest.LogCaptureFixture) -> None:
+    good = _stored("TSLA", [(CREDIT_1002, 4, BLOOMBERG)]).model_dump(mode="json")
+    rows = [
+        {"symbol": "TSLA", "date": date(2026, 10, 2), "digest": good},
+        {"symbol": "TSLA", "date": date(2026, 10, 5), "digest": {"symbol": "TSLA", "materiality": "lots"}},
+        {"symbol": "TSLA", "date": date(2026, 10, 6), "digest": good},
+    ]
+
+    with caplog.at_level("WARNING"):
+        history = digest_history(rows)
+
+    assert [d for d, _ in history["TSLA"]] == [date(2026, 10, 2), date(2026, 10, 6)]
+    assert "ticker_digests TSLA 2026-10-05 skipped for repeat memory" in caplog.text
 
 
 def _no_llm(req, tag):
@@ -504,3 +593,34 @@ def test_old_times_still_work_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     s = Settings(_env_file=None)
     assert (s.collect_start_et, s.deadline_collect_et) == (time(4, 30), time(4, 45))
     assert datetime.combine(RUN, s.collect_start_et).hour == 4
+
+
+def test_default_schedule_is_in_order_and_quiet(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level("WARNING"):
+        assert Settings(_env_file=None).schedule_problems() == []
+    assert "schedule out of order" not in caplog.text
+
+
+def test_leftover_old_times_log_a_warning_and_never_crash(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # QA S1: the old .env.example lines left in .env.production would quietly cancel the new schedule.
+    monkeypatch.setenv("DEADLINE_SECTOR_ET", "05:15")
+    monkeypatch.setenv("BATCH_CUTOFF_SECTOR_ET", "05:05")
+    with caplog.at_level("WARNING"):
+        settings = Settings(_env_file=None)
+    assert settings.schedule_problems() == [
+        "DEADLINE_SECTOR_ET 05:15 must be before BATCH_CUTOFF_ANALYZE_ET 05:15"
+    ]
+    assert "schedule out of order: DEADLINE_SECTOR_ET 05:15" in caplog.text
+    monkeypatch.setenv("DEADLINE_COLLECT_ET", "04:45")
+    assert "DEADLINE_COLLECT_ET 04:45 must be at or before ANALYZE_START_ET 03:45" in (
+        Settings(_env_file=None).schedule_problems()
+    )
+
+
+def test_deploy_warns_about_an_out_of_order_schedule() -> None:
+    text = _deploy()
+    assert "check_schedule() {" in text
+    assert text.count("  check_schedule\n") == 2  # jobs and scheduler steps
+    assert "WARNING: the research schedule is out of order" in text

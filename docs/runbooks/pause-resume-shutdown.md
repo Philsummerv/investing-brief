@@ -101,6 +101,8 @@ Since 2026-10-08 the research runs in a cheaper **testing mode** (Story 3.12). E
 - **No repeated news** (`REPEAT_FILTER_ENABLED=true`). Claude is shown what each stock's brief already said in the last 7 days and told not to repeat it unless something new happened. Code then removes anything that still repeats, and skips Claude entirely for a stock whose only "news" is links that were already reported (if the price barely moved and nothing is coming up). This one is a quality fix, so keep it on even at full quality.
 - **Earlier start** (collect 3:30 AM, research 3:45 AM ET, was 4:30 and 4:45). This gives Anthropic's half-price batch service enough time, so less research runs at full price. Briefs are still ready by 7:00 AM.
 
+**Check after you upgrade:** if `.env.production` still has old times from before 2026-10-08 (`DEADLINE_COLLECT_ET=04:45`, `DEADLINE_MACRO_ET=05:15`, `DEADLINE_SECTOR_ET=05:15`, `BATCH_CUTOFF_SECTOR_ET=05:05`, `BATCH_CUTOFF_ANALYZE_ET=05:20`), delete those lines. They would quietly override the new schedule. The deploy script prints `WARNING: the research schedule is out of order` when it sees that, and the research jobs log `schedule out of order` each morning.
+
 Expected cost: about $0.60–0.90 per trading day instead of $1.40–2.20 (for today's handful of stocks).
 
 ### Switch back to full quality

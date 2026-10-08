@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import time
 from decimal import Decimal
@@ -9,8 +10,23 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+log = logging.getLogger(__name__)
+
+# Story 3.12: the stage times in the order they must run. A leftover old DEADLINE_*_ET / BATCH_CUTOFF_*_ET value in
+# the environment can silently break this order (for example an old 05:15 sector deadline after the new 05:15
+# analyst cutoff); Settings logs a WARNING then, it never refuses to start.
+SCHEDULE_ORDER: tuple[tuple[str, str], ...] = (
+    ("collect_start_et", "<"),
+    ("deadline_collect_et", "<="),
+    ("analyze_start_et", "<"),
+    ("batch_cutoff_sector_et", "<"),
+    ("deadline_sector_et", "<"),
+    ("batch_cutoff_analyze_et", "<"),
+    ("deadline_analyze_et", ""),
+)
 
 # Founder-testing default (2026-09-29): Sonnet 5 costs 60% less than Opus 5. Switch back to claude-opus-5
 # (or set MODEL_* per agent) before inviting other users.
@@ -303,6 +319,27 @@ class Settings(BaseSettings):
     research_fake_llm: bool = False  # research/testing/fake_llm.py instead of Claude
     research_fake_senders: bool = False  # record sends in memory instead of Resend/Twilio
     sec_fixtures_dir: Path | None = None  # read EDGAR JSON from this folder instead of sec.gov
+
+    def schedule_problems(self) -> list[str]:
+        """Pairs of stage times out of SCHEDULE_ORDER, e.g. "DEADLINE_SECTOR_ET 05:15 must be before
+        BATCH_CUTOFF_ANALYZE_ET 05:15". Empty when the schedule is in order."""
+        problems = []
+        for (name, op), (next_name, _) in zip(SCHEDULE_ORDER, SCHEDULE_ORDER[1:], strict=False):
+            a, b = getattr(self, name), getattr(self, next_name)
+            if (a >= b) if op == "<" else (a > b):
+                relation = "before" if op == "<" else "at or before"
+                problems.append(f"{name.upper()} {a:%H:%M} must be {relation} {next_name.upper()} {b:%H:%M}")
+        return problems
+
+    @model_validator(mode="after")
+    def _warn_on_schedule_order(self) -> Settings:
+        for problem in self.schedule_problems():
+            log.warning(
+                "schedule out of order: %s. A leftover old time in the environment? See "
+                "docs/runbooks/pause-resume-shutdown.md (research cost section).",
+                problem,
+            )
+        return self
 
     def _search_uses(self, agent: str, override: int | None) -> int:
         return override if override is not None else WEB_SEARCH_MAX_USES[self.research_cost_mode][agent]

@@ -38,7 +38,7 @@ from research.agents.digest_utils import (
     remap_ids,
 )
 from research.agents.repeats import (
-    REPEAT_SIMILARITY,
+    HEADLINE_MATCH,
     PastItem,
     drop_repeats,
     load_reported,
@@ -303,6 +303,17 @@ def _data_fields(raw: RawTickerData | None) -> dict[str, Any]:
 
 
 QUIET_HEADLINE = "No notable news or filings since the last session"
+# Story 3.12: there was news, but all of it was in an earlier brief.
+REPEATS_ONLY_HEADLINE = "No new developments since the last brief"
+
+
+def repeats_only_headline(raw: RawTickerData, quiet_move_pct: float) -> str:
+    """REPEATS_ONLY_HEADLINE, naming the move when it is at least QUIET_MOVE_PCT (never "nothing happened" next to
+    a big move)."""
+    q = raw.quote
+    if q is None or abs(q.change_pct) < quiet_move_pct:
+        return REPEATS_ONLY_HEADLINE
+    return f"{REPEATS_ONLY_HEADLINE}; shares {'up' if q.change_pct > 0 else 'down'} {abs(q.change_pct):.1f}%"
 
 
 def quiet_digest(raw: RawTickerData, run_date: date) -> TickerDigest:
@@ -516,6 +527,7 @@ def finalize_digest(
     known_urls: set[str],
     allowed_domains: Sequence[str],
     past: Sequence[PastItem] = (),
+    quiet_move_pct: float = 1.0,
 ) -> TickerDigest:
     """Everything code owns: source hygiene, item order, materiality, developments, upcoming, key figures. Items
     already reported in `past` are dropped (Story 3.12), and so is a headline that described one of them."""
@@ -549,8 +561,8 @@ def finalize_digest(
     if dropped:
         remaining = [item for _key, item in sections.items()]
         if not remaining:
-            headline = QUIET_HEADLINE
-        elif any(similarity(headline, d.headline)[0] >= REPEAT_SIMILARITY for d in dropped):
+            headline = repeats_only_headline(raw, quiet_move_pct)
+        elif any(similarity(headline, d.headline)[0] >= HEADLINE_MATCH for d in dropped):
             headline = max(remaining, key=lambda it: it.importance or 0).headline
     upcoming = {(u.date, u.event): u for u in output.upcoming if u.date >= run_date.isoformat()}
     for event in data_upcoming(raw, run_date):
@@ -750,6 +762,7 @@ async def analyze_symbol(
         known_urls=raw_urls(raw) | set(research.source_urls) | (shared.urls() if shared else set()),
         allowed_domains=settings.source_domains,
         past=past,
+        quiet_move_pct=settings.quiet_move_pct,
     )
     return (
         digest,
@@ -789,11 +802,12 @@ async def analyze(
     if shared is None:
         shared = load_shared_context(storage, run_date, settings)
     sector_codes = shared.sector_codes
-    reported = (
-        load_reported(storage, list(raw_by_symbol), run_date, settings.repeat_lookback_days)
-        if settings.repeat_filter_enabled
-        else {}
-    )
+    reported: dict[str, list[PastItem]] = {}
+    if settings.repeat_filter_enabled:
+        try:
+            reported = load_reported(storage, list(raw_by_symbol), run_date, settings.repeat_lookback_days)
+        except Exception as exc:  # the memory is an optimization; never let it sink the analyze stage
+            log.warning("analyze: repeat memory unavailable, continuing without it: %r", exc)
     seen = {symbol: seen_urls(items) for symbol, items in reported.items()}
     existing = storage.get_ticker_digests(run_date, symbols)
     out: dict[str, TickerDigest] = {}
