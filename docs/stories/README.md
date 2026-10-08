@@ -40,6 +40,7 @@
 | [3.9](3.9.story.md) | Four-section research inputs: industry codes, key figures, commentary, shared sector items *(v0.5, F9)* | research-service | Review | not reviewed | none for code; analyst-rating data needs a vendor plan with display rights [Founder] | M |
 | [3.10](3.10.story.md) | Four-section ticker analyst with importance ratings *(v0.5, F9)* | research-service (+ chat-service) | Review | not reviewed | 3.9; D19/D21 defaults apply | L |
 | [3.11](3.11.story.md) | More figures on the stock card: price context, price-history figures, explanations *(v0.7.3, F27)* | research-service + web-app | Review | not reviewed | price-history figures need a data plan with daily prices (`TECHNICALS_ENABLED` off) [Founder] | M |
+| [3.12](3.12.story.md) | Lower research cost while testing: earlier schedule, no repeated news, lean research mode *(founder request 2026-10-08)* | research-service + infra | Review | not reviewed | founder reruns `infra/deploy.sh jobs scheduler` [Founder] | M |
 | [4.1](4.1.story.md) | Composer agent (mode-aware) | research-service | Review | [CONCERNS](../qa/gates/4.1-composer-agent.yml) | none (A2 default applies) | M |
 | [4.2](4.2.story.md) | Reviewer agent, rewrite & flag | research-service | Draft | not reviewed | none | M |
 | [4.3](4.3.story.md) | Email & SMS rendering | research-service | Draft | not reviewed | Tracked links need 4.6 deployed; AC4 [Founder] Resend domain | L |
@@ -65,7 +66,7 @@
 | [6.6](6.6.story.md) | Engagement metrics & feedback | web-app (+ research-service) | Draft | not reviewed | 4.6, 4.7; soak data | L |
 | [6.7](6.7.story.md) | Staging soak & go-live gate | founder (+ research-service, web-app) | Draft | not reviewed | G1; founder accounts §6 steps 1–10; A6; 1.5, 2.1, 3.6, 4.2–4.4, 4.6, 6.1; 6.4 sign-offs | M |
 
-**Counts:** 45 story files (the PRD v0.5 stories that have files, plus 2 SM-added; 5.5 is removed and kept for its removal tasks). **Review: 16** (10 gated CONCERNS after the 2026-09-29 re-review, plus 3.9, 3.10, 4.11, 3.11, 4.12, and 4.13 not yet gated). **InProgress: 0.** **Approved: 2** (2.8, 3.7). **Draft: 28.** **Removed: 1** (5.5). Done: 0. The v0.4 story files 3.8, 4.8, 4.9, and 4.10 are still to be written (PRD §8.3).
+**Counts:** 46 story files (the PRD v0.5 stories that have files, plus 2 SM-added; 5.5 is removed and kept for its removal tasks). **Review: 17** (10 gated CONCERNS after the 2026-09-29 re-review, plus 3.9, 3.10, 4.11, 3.11, 4.12, 4.13, and 3.12 not yet gated). **InProgress: 0.** **Approved: 2** (2.8, 3.7). **Draft: 28.** **Removed: 1** (5.5). Done: 0. The v0.4 story files 3.8, 4.8, 4.9, and 4.10 are still to be written (PRD §8.3).
 
 ## QA gate results (2026-09-16)
 QA reviewed all 10 Review-status stories. Gate files are in `docs/qa/gates/`.
