@@ -865,8 +865,10 @@ before the run date (no new table; `Storage.get_ticker_digest_history`). While `
    stemmed words without common words) of at least 0.2. Word overlap alone never drops an item (QA B1: another
    bank's downgrade or a confirmed deal reads like yesterday's story); the prompt is the first line of defence.
    An item with a key number the past item lacks is never a near-duplicate. Each drop is logged
-   (`repeat filter SYMBOL: dropped ...`). Materiality and `developments` come from what is left; a model headline
-   that described a dropped item is replaced by the top remaining item's headline. When nothing is left the
+   (`repeat filter SYMBOL: dropped ...`). Materiality and `developments` come from what is left, and sources
+   that only dropped items cited are removed (the rest renumbered from 0). A model headline about any dropped
+   item (the same headline, a shared key number, or headline word overlap >= 0.5) is replaced by the top
+   remaining item's headline. When nothing is left the
    headline is "No new developments since the last brief", plus "; shares up/down N%" when |change_pct| >=
    `QUIET_MOVE_PCT`, and the model's `price_context` is kept.
 4. A failure loading the memory is logged and the run continues without it; a stored digest that no longer
@@ -879,7 +881,8 @@ Startup check (QA S1): `Settings` logs `schedule out of order: ...` (a WARNING, 
 scheduler steps. Usually a leftover pre-2026-10-08 time in the environment.
 
 URLs are compared without scheme, `www.`, fragment or trailing slash, with a lower-case host and leading zeros
-dropped from number-only path parts (EDGAR writes a CIK both as `0001318605` and `1318605`).
+dropped from number-only path parts (EDGAR writes a CIK both as `0001318605` and `1318605`), and without an
+`m.` host prefix, default ports (80, 443) or `utm_*` parameters. Other query parameters stay (Finnhub's `?id=`).
 
 Models (research service; `research/config.py`; founder decisions F7 and its 2026-10-04 amendment):
 

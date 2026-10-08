@@ -103,6 +103,11 @@ Since 2026-10-08 the research runs in a cheaper **testing mode** (Story 3.12). E
 
 **Check after you upgrade:** if `.env.production` still has old times from before 2026-10-08 (`DEADLINE_COLLECT_ET=04:45`, `DEADLINE_MACRO_ET=05:15`, `DEADLINE_SECTOR_ET=05:15`, `BATCH_CUTOFF_SECTOR_ET=05:05`, `BATCH_CUTOFF_ANALYZE_ET=05:20`), delete those lines. They would quietly override the new schedule. The deploy script prints `WARNING: the research schedule is out of order` when it sees that, and the research jobs log `schedule out of order` each morning.
 
+Two side effects to know about:
+
+- **A stock added today starts with no memory.** The "no repeated news" filter only remembers what the briefs already said. Someone who adds a stock today may see last week's story about it once, because nothing in the past 7 days of briefs covered that stock for them.
+- **Moving the start times back loses one hour of news, once.** On the first morning after switching back to 4:30 AM, news from 3:30 to 4:30 AM of the previous day is in neither window. It's a one-time gap. Moving earlier (as on 2026-10-08) repeats one hour instead, and the filter removes those repeats.
+
 Expected cost: about $0.60–0.90 per trading day instead of $1.40–2.20 (for today's handful of stocks).
 
 ### Switch back to full quality

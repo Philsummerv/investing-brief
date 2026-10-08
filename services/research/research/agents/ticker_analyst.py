@@ -38,14 +38,14 @@ from research.agents.digest_utils import (
     remap_ids,
 )
 from research.agents.repeats import (
-    HEADLINE_MATCH,
     PastItem,
+    describes_any,
     drop_repeats,
     load_reported,
     normalize_url,
+    prune_sources,
     reported_prompt,
     seen_urls,
-    similarity,
 )
 from research.config import Settings
 from research.db import Storage
@@ -559,10 +559,12 @@ def finalize_digest(
     sections, dropped = drop_repeats(raw.symbol, Sections(**cleaned), sources, past)
     headline = output.headline
     if dropped:
+        # Sources only the dropped items cited go too, so the reader never sees a link to yesterday's story.
+        sections, sources = prune_sources(sections, sources)
         remaining = [item for _key, item in sections.items()]
         if not remaining:
             headline = repeats_only_headline(raw, quiet_move_pct)
-        elif any(similarity(headline, d.headline)[0] >= HEADLINE_MATCH for d in dropped):
+        elif describes_any(headline, dropped):
             headline = max(remaining, key=lambda it: it.importance or 0).headline
     upcoming = {(u.date, u.event): u for u in output.upcoming if u.date >= run_date.isoformat()}
     for event in data_upcoming(raw, run_date):

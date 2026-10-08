@@ -94,12 +94,20 @@ class PastItem:
 
 
 def normalize_url(url: str) -> str:
-    """Comparable form: no scheme, `www.`, fragment or trailing slash; lower-case host; leading zeros dropped from
-    number-only path parts (EDGAR writes the same CIK as 0001318605 and 1318605)."""
+    """Comparable form: no scheme, `www.` or `m.` (mobile) host prefix, default port, fragment, trailing slash or
+    `utm_*` tracking parameters; lower-case host; leading zeros dropped from number-only path parts (EDGAR writes the
+    same CIK as 0001318605 and 1318605). Other query parameters stay (Finnhub's `?id=` is the story)."""
     parts = urlsplit(url.strip())
-    host = parts.netloc.lower().removeprefix("www.")
+    host = (parts.hostname or "").removeprefix("www.").removeprefix("m.")
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    if port not in (None, 80, 443):
+        host += f":{port}"
     path = "/".join(p.lstrip("0") or "0" if p.isdigit() else p for p in parts.path.rstrip("/").split("/"))
-    return f"{host}{path}" + (f"?{parts.query}" if parts.query else "")
+    query = "&".join(q for q in parts.query.split("&") if q and not q.lower().startswith("utm_"))
+    return f"{host}{path}" + (f"?{query}" if query else "")
 
 
 def _stem(word: str) -> str:
@@ -173,6 +181,38 @@ def repeat_of(
         if shared >= KEY_NUMBER_MATCHES and score >= KEY_NUMBER_SIMILARITY:
             return f"near-duplicate (overlap {score:.2f}, {shared} key numbers)", old
     return None
+
+
+def describes_any(headline: str, items: Sequence[SectionItem]) -> bool:
+    """True when a digest headline is about one of `items`: the same headline, a shared key number, or a headline
+    word overlap of at least HEADLINE_MATCH. Used to replace a model headline that described a dropped repeat."""
+    numbers = _features(headline)[1]
+    for item in items:
+        if headline.strip().lower() == item.headline.strip().lower():
+            return True
+        if numbers & _features(_text(item.headline, item.summary))[1]:
+            return True
+        if similarity(headline, item.headline)[0] >= HEADLINE_MATCH:
+            return True
+    return False
+
+
+def prune_sources(sections: Sections, sources: Sequence[Source]) -> tuple[Sections, list[Source]]:
+    """Sources still cited by `sections`, renumbered from 0, and the sections with their `source_ids` remapped."""
+    used = sorted({i for _key, item in sections.items() for i in item.source_ids})
+    renumber = {old: new for new, old in enumerate(used)}
+    by_id = {s.id: s for s in sources}
+    kept = [by_id[old].model_copy(update={"id": renumber[old]}) for old in used if old in by_id]
+    remapped = Sections(
+        **{
+            key: [
+                item.model_copy(update={"source_ids": [renumber[i] for i in item.source_ids]})
+                for item in getattr(sections, key)
+            ]
+            for key in SECTION_KEYS
+        }
+    )
+    return remapped, kept
 
 
 def past_items(digests: Iterable[tuple[date, TickerDigest]]) -> list[PastItem]:

@@ -205,6 +205,10 @@ def test_url_normalization() -> None:
         "http://sec.gov/a/1318605/b.htm/"
     )
     assert normalize_url(IMC_URL) != normalize_url(FINNHUB_NEW)  # the query is the story id
+    # QA N3: tracking parameters, the mobile host and default ports don't make a new link.
+    assert normalize_url("https://m.cnbc.com:443/x?utm_source=feed&id=7&UTM_medium=rss") == "cnbc.com/x?id=7"
+    assert normalize_url("http://www.example.com:80/a") == normalize_url("https://example.com/a")
+    assert normalize_url("https://example.com:8443/a") == "example.com:8443/a"
 
 
 # ---------------------------------------------------------------------------
@@ -253,7 +257,7 @@ def _storage(raw: RawTickerData) -> InMemoryStorage:
     return storage
 
 
-def _model(prompts: list[str]):
+def _model(prompts: list[str], headline: str = DELIVERIES["10-08"][0]):
     def handler(req, tag):
         if tag.endswith(":research"):
             prompts.append(req.user)
@@ -263,7 +267,7 @@ def _model(prompts: list[str]):
                 source_urls=[FINNHUB_NEW, IMC_URL, TERAFAB_URL],
             )  # fmt: skip
         return {
-            "headline": DELIVERIES["10-08"][0],
+            "headline": headline,
             "price_context": "",
             "sections": {
                 "company": [
@@ -306,6 +310,40 @@ async def test_repeats_are_shown_to_the_analyst_and_dropped_after(caplog: pytest
     assert [dev.title for dev in d.developments] == [TERAFAB_1008[0], IMC_1008[0]]
     assert "repeat filter TSLA: dropped company item " + repr(DELIVERIES["10-08"][0]) in caplog.text
     assert "every source was already cited" in caplog.text  # the Bloomberg credit story
+    # QA N1: links only the dropped items cited are gone, and the rest are renumbered from 0.
+    assert [s.url for s in d.sources] == [IMC_URL, TERAFAB_URL]
+    assert [s.id for s in d.sources] == [0, 1]
+    assert [i.source_ids for i in d.sections.company] == [[1], [0]]
+
+
+@pytest.mark.parametrize(
+    "headline",
+    [
+        "Record quarter: about 486,000 cars delivered",  # shares a key number with the dropped item
+        DELIVERIES["10-08"][0],  # the dropped item's own headline
+        CREDIT_1008[0],
+    ],
+)
+async def test_a_headline_about_any_dropped_item_is_replaced(headline: str) -> None:
+    prompts: list[str] = []
+    out = await analyze(
+        _storage(_tsla([FINNHUB_NEW, IMC_URL])),
+        FakeLLM(_model(prompts, headline)),
+        make_settings(),
+        RUN,
+        ["TSLA"],
+    )
+    assert out["TSLA"].headline == TERAFAB_1008[0]
+
+
+async def test_a_headline_about_a_kept_item_stays() -> None:
+    prompts: list[str] = []
+    out = await analyze(
+        _storage(_tsla([FINNHUB_NEW, IMC_URL])),
+        FakeLLM(_model(prompts, "Tesla and SpaceX confirm Terafab chip complex")),
+        make_settings(), RUN, ["TSLA"],
+    )  # fmt: skip
+    assert out["TSLA"].headline == "Tesla and SpaceX confirm Terafab chip complex"
 
 
 async def test_switch_off_keeps_todays_behaviour() -> None:
