@@ -151,8 +151,8 @@ python ../../scripts/check_founder_run.py --user "$FOUNDER_USER_ID" --date "$(da
 `today` means the US/Eastern date; `$(date +%F)` is the Codespace's UTC date, so between 8 pm and midnight
 Eastern pass the date explicitly instead.
 
-Keep `--ignore-deadlines` on every manual rerun of analyze or macro after the soft deadlines (macro 05:05 ET,
-sector step 05:15 ET, analyze 05:45 ET). Without it, a rerun at, say, 10 am skips the macro and sector calls and
+Keep `--ignore-deadlines` on every manual rerun of analyze or macro after the soft deadlines (macro 04:35 ET,
+sector step 04:35 ET, analyze 05:45 ET). Without it, a rerun at, say, 10 am skips the macro and sector calls and
 writes their empty fallback digests, and the ticker analysts write "limited coverage" digests. The same applies
 to the Cloud Run job:
 

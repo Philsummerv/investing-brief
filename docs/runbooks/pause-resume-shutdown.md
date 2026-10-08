@@ -77,7 +77,7 @@ done
 gcloud run services update chat --region $REGION --ingress all
 ```
 
-The next weekday's 4:30 AM ET run picks up where it left off. If it's been months:
+The next weekday's 3:30 AM ET run picks up where it left off. If it's been months:
 
 1. Run `cd ~/investing-brief && git pull`, then redeploy: `ENV_FILE=.env.production bash infra/deploy.sh build chat jobs`.
 2. Check that your API keys still work. The check commands are in `founder-setup-values.md` section 3.
@@ -92,6 +92,41 @@ Turn off the pipeline itself. The jobs still start on schedule but exit immediat
 2. Run `ENV_FILE=.env.production bash infra/deploy.sh jobs`.
 
 Set it back to `true` and redeploy the jobs to undo.
+
+## Research cost: testing mode and switching back to full quality
+
+Since 2026-10-08 the research runs in a cheaper **testing mode** (Story 3.12). Every part of it is a setting, so you can undo it without any code change. What it does:
+
+- **Fewer web searches** (`RESEARCH_COST_MODE=lean`). Web searches are the biggest cost: $10 per 1,000, and the pages they find are then read back by Claude, which costs more. In testing mode each stock gets at most 2 searches (was 5), the market overview 4 (was 8), and each industry 2 (was 3). Claude is also told to use the free news and filings first and only search when they're thin.
+- **No repeated news** (`REPEAT_FILTER_ENABLED=true`). Claude is shown what each stock's brief already said in the last 7 days and told not to repeat it unless something new happened. Code then removes anything that still repeats, and skips Claude entirely for a stock whose only "news" is links that were already reported (if the price barely moved and nothing is coming up). This one is a quality fix, so keep it on even at full quality.
+- **Earlier start** (collect 3:30 AM, research 3:45 AM ET, was 4:30 and 4:45). This gives Anthropic's half-price batch service enough time, so less research runs at full price. Briefs are still ready by 7:00 AM.
+
+Expected cost: about $0.60–0.90 per trading day instead of $1.40–2.20 (for today's handful of stocks).
+
+### Switch back to full quality
+
+1. In `~/investing-brief/.env.production`, set:
+   ```
+   RESEARCH_COST_MODE=full
+   ```
+   Keep `REPEAT_FILTER_ENABLED=true` (it stops repeats; it doesn't lower quality).
+2. Run `ENV_FILE=.env.production bash infra/deploy.sh jobs`.
+
+That's all: the next morning's run uses 5 / 8 / 3 searches again, exactly as before 2026-10-08.
+
+Other knobs, if you want something in between (set in `.env.production`, then rerun the same deploy command):
+
+| Setting | What it does |
+|---|---|
+| `ANALYST_WEB_SEARCH_MAX_USES=3` | Searches per stock, whatever the mode (1–99). Leave it out to follow the mode. |
+| `MACRO_WEB_SEARCH_MAX_USES=8` | Searches for the market overview. |
+| `SECTOR_WEB_SEARCH_MAX_USES=3` | Searches per industry. |
+| `REPEAT_FILTER_ENABLED=false` | Turns the "no repeated news" filter off (not recommended). |
+| `REPEAT_LOOKBACK_DAYS=7` | How many days back it remembers (1–30). |
+
+To go back to the old start times too (not needed for quality), set `COLLECT_START_ET=04:30`, `ANALYZE_START_ET=04:45`, `DEADLINE_COLLECT_ET=04:45`, `DEADLINE_MACRO_ET=05:15`, `DEADLINE_SECTOR_ET=05:15`, `BATCH_CUTOFF_SECTOR_ET=05:05`, `BATCH_CUTOFF_ANALYZE_ET=05:20`, then run `ENV_FILE=.env.production bash infra/deploy.sh jobs scheduler` (the `scheduler` part moves the alarm clocks).
+
+To see what a day cost, look at the `llm_usage` table in Supabase (one row per Claude call, with its cost).
 
 ## Full shutdown (permanent)
 

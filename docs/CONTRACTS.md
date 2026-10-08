@@ -480,7 +480,9 @@ consult a licensed professional.
   (or no quote). *(PRD v0.5, F9)* It also needs no `commentary` items (counted only while
   `COMMENTARY_SECTION_ENABLED` is true) and no shared sector item for the ticker's SIC industry that day rated
   `importance >= SECTOR_WAKE_MIN_IMPORTANCE` (default 3, #sector-digest); shared macro items alone never wake a
-  quiet ticker (PRD D19). The quiet
+  quiet ticker (PRD D19). *(Story 3.12)* While `REPEAT_FILTER_ENABLED` is true, a news, filing or commentary
+  item whose URL was already cited in this ticker's digests of the last `REPEAT_LOOKBACK_DAYS` days doesn't
+  count (URLs compared after [normalizing](#repeat-filter)). The quiet
   template has four empty `sections` (rendered "Nothing new") and may carry `fundamentals` from raw data. Splits are not collected in the MVP, so they are not part of the rule (C10); adding them
   later means adding `splits[]` to raw ticker data first. Securities with `type = 'mutual_fund'` always
   take the shortcut (PRD D9).
@@ -533,15 +535,18 @@ Rendering (composer, archive, email; front-end-spec §11.4):
 
 PRD D7 and NFR15. All times are America/New_York, on NYSE trading days only (weekends and holidays exit 0
 with "market closed"; `weekend_recap` is ignored in the MVP, D6). Deadlines are settings in
-`services/research/research/config.py` and can be overridden by env (`DEADLINE_*_ET`).
+`services/research/research/config.py` and can be overridden by env (`DEADLINE_*_ET`). *(Story 3.12, 2026-10-08)*
+The weekday triggers are `COLLECT_START_ET`, `ANALYZE_START_ET` and `COMPOSE_START_ET` (`infra/deploy.sh` builds
+the crons from them; rerun its `scheduler` step after a change). They moved an hour earlier so the half-price
+batches get 40+ minutes each; the collection window starts at `COLLECT_START_ET` on the previous trading day.
 
 | Stage | Cloud Scheduler trigger | Cloud Run Job | Hard deadline | What happens at the deadline |
 |---|---|---|---|---|
-| collect | 04:30 Mon–Fri | `research-collect` | 04:45 | Stop. Symbols not collected get a row whose `errors` contains `"collect: deadline"`. |
-| macro (alongside the sector step) | 04:45 Mon–Fri | `research-analyze` | soft 05:15 (`DEADLINE_MACRO_ET`) | Always synchronous. One attempt is cut off after `MACRO_ATTEMPT_TIMEOUT_MINUTES` (15) and retried once if at least `MACRO_MIN_RETRY_MINUTES` (6) remain. No new call after 05:15; an in-flight call is cancelled then and the index-quote fallback digest is written (no `macro_items`). The analysts start only after macro and the sector step have both finished. |
-| sector step (inside analyze, before the analysts) | 04:45, alongside macro | `research-analyze` | soft 05:15 (`DEADLINE_SECTOR_ET`) | Batch first: research batches are waited for until `BATCH_CUTOFF_SECTOR_ET` (05:05), structuring batches until 05:05; then sync. No new industry call after 05:15; in-flight calls are cancelled and get an empty `fallback` [sector digest](#sector-digest). Analysts then use only what they find. |
-| analyze | after the sector step and macro | `research-analyze` | 05:45 | Batch first: research batches are waited for until `BATCH_CUTOFF_ANALYZE_ET` (05:20), structuring batches until 05:35; then sync. No new analyst calls after deadline − 10 min; in-flight calls are cancelled at the deadline. Unfinished tickers get a [degraded digest](#degraded-digests) (cause `deadline`). |
-| compose | 05:45 Mon–Fri | `research-compose` (runs compose, then review) | 06:15 | Batch cancelled at deadline − 10 min; the rest run synchronously. Users still without a brief at 06:15 get none today (archive shows unavailable) and the founder is alerted. |
+| collect | 03:30 Mon–Fri (`COLLECT_START_ET`) | `research-collect` | 03:45 | Stop. Symbols not collected get a row whose `errors` contains `"collect: deadline"`. |
+| macro (alongside the sector step) | 03:45 Mon–Fri (`ANALYZE_START_ET`) | `research-analyze` | soft 04:35 (`DEADLINE_MACRO_ET`) | Always synchronous. One attempt is cut off after `MACRO_ATTEMPT_TIMEOUT_MINUTES` (15) and retried once if at least `MACRO_MIN_RETRY_MINUTES` (6) remain. No new call after 04:35; an in-flight call is cancelled then and the index-quote fallback digest is written (no `macro_items`). The analysts start only after macro and the sector step have both finished. |
+| sector step (inside analyze, before the analysts) | 03:45, alongside macro | `research-analyze` | soft 04:35 (`DEADLINE_SECTOR_ET`) | Batch first: research batches are waited for until `BATCH_CUTOFF_SECTOR_ET` (04:25), structuring batches until 04:25; then sync. No new industry call after 04:35; in-flight calls are cancelled and get an empty `fallback` [sector digest](#sector-digest). Analysts then use only what they find. |
+| analyze | after the sector step and macro | `research-analyze` | 05:45 | Batch first: research batches are waited for until `BATCH_CUTOFF_ANALYZE_ET` (05:15), structuring batches until 05:35; then sync. No new analyst calls after deadline − 10 min; in-flight calls are cancelled at the deadline. Unfinished tickers get a [degraded digest](#degraded-digests) (cause `deadline`). |
+| compose | 05:45 Mon–Fri (`COMPOSE_START_ET`) | `research-compose` (runs compose, then review) | 06:15 | Batch cancelled at deadline − 10 min; the rest run synchronously. Users still without a brief at 06:15 get none today (archive shows unavailable) and the founder is alerted. |
 | review | immediately after compose | same job | 06:50 | Batch cancelled at deadline − 10 min; the rest run synchronously. Briefs not reviewed by 06:50 stay `pending`, are never sent, and trigger an alert. |
 | deliver | every 15 min, every day | `research-deliver` | none | Sends due briefs. Also runs the watchdog: alerts on missing or late stages and on briefs still undelivered 10 min after their time. |
 | summary | 03:30 Tue–Sat | `research-summary` | none | Daily ops email for the previous trading day (NFR22). |
@@ -554,7 +559,7 @@ reported as an error for that user.
 Hybrid sector and analyst batches (founder decision 2026-10-05): when `RESEARCH_BATCH_ENABLED` is true (default)
 and the run has deadlines, those calls go through `BatchingLLM`, which sends calls that arrive together (within
 `BATCH_GATHER_SECONDS`, 2) as one batch through `run_batch(..., wait_until=...)`. Research batches are waited for
-until `BATCH_CUTOFF_SECTOR_ET` (05:05) or `BATCH_CUTOFF_ANALYZE_ET` (05:20); structuring batches until the stage
+until `BATCH_CUTOFF_SECTOR_ET` (04:25) or `BATCH_CUTOFF_ANALYZE_ET` (05:15); structuring batches until the stage
 deadline − `BATCH_FALLBACK_MARGIN_MINUTES`. Whatever isn't back runs synchronously (`LLM_SYNC_CONCURRENCY`, 8)
 until the stage deadline; the cutoffs leave the sync fallback for ~5 users / ~30 stocks enough time. In batch mode
 `ANALYST_BATCH_CONCURRENCY` (50) tickers are dispatched at once, and the D5 budget gate sees only spend recorded
@@ -832,9 +837,40 @@ Batching (research service; §pipeline-schedule):
 | Variable | Default | Notes |
 |---|---|---|
 | `RESEARCH_BATCH_ENABLED` | `true` | Hybrid: sector and analyst research batch first, sync after the cutoff; compose and review batch with the deadline fallback. `false`: every call synchronous. Macro is always synchronous. |
-| `BATCH_CUTOFF_SECTOR_ET`, `BATCH_CUTOFF_ANALYZE_ET` | `05:05`, `05:20` | When research batches stop being waited for. |
+| `BATCH_CUTOFF_SECTOR_ET`, `BATCH_CUTOFF_ANALYZE_ET` | `04:25`, `05:15` | When research batches stop being waited for (Story 3.12; were `05:05`, `05:20`). |
+| `COLLECT_START_ET`, `ANALYZE_START_ET`, `COMPOSE_START_ET` | `03:30`, `03:45`, `05:45` | Weekday Cloud Scheduler triggers, built by `infra/deploy.sh scheduler` (were 04:30, 04:45, 05:45). `COLLECT_START_ET` also starts the collection window. |
 | `LLM_SYNC_CONCURRENCY` | `8` | Synchronous calls in flight at once (also the batch fallback). On a low Anthropic rate-limit tier this can hit 429s (the SDK retries); check the limits in the Claude Console and lower it if needed. |
 | `BATCH_MIN_WAIT_MINUTES`, `BATCH_CANCEL_DRAIN_SECONDS` | `8`, `45` | No batch with less wait than this; at most this long draining a cancelled batch. |
+
+Research cost (research service; Story 3.12, founder request 2026-10-08; every one reversible by env, see
+`docs/runbooks/pause-resume-shutdown.md` "Switch back to full quality"):
+
+| Variable | Default | Notes |
+|---|---|---|
+| `RESEARCH_COST_MODE` | `lean` | `lean`: web search at most 2 uses per stock, 4 for macro, 2 per industry, and the stock analyst's user turn says to rely on the collected news and filings first. `full`: 5, 8, 3 and no extra line (the behaviour before 2026-10-08). The cached system prompts are the same in both. |
+| `ANALYST_WEB_SEARCH_MAX_USES`, `MACRO_WEB_SEARCH_MAX_USES`, `SECTOR_WEB_SEARCH_MAX_USES` | unset | When set (1-99), override the mode for that agent. |
+| `REPEAT_FILTER_ENABLED` | `true` | [Repeat filter](#repeat-filter). `false`: exactly the behaviour before 2026-10-08. |
+| `REPEAT_LOOKBACK_DAYS` | `7` | Calendar days of earlier digests the repeat filter remembers (1-30). |
+
+### Repeat filter {#repeat-filter}
+
+Story 3.12. The memory is the ticker's own `ticker_digests` rows for the `REPEAT_LOOKBACK_DAYS` calendar days
+before the run date (no new table; `Storage.get_ticker_digest_history`). While `REPEAT_FILTER_ENABLED` is true:
+1. The analyst's research **user** turn lists those items (date, headline, summary, source URLs) as already
+   reported, to be reported again only for a genuinely new development (new numbers, a new event, official
+   confirmation), saying what is new.
+2. After the structure call, `finalize_digest` drops an item when every one of its source URLs was cited in the
+   window, or when it is a near-duplicate of a past item: headline or headline + summary word overlap (Jaccard
+   on lowercased, lightly stemmed words without common words) of at least 0.5, or at least 2 shared key numbers
+   (first three digits; years, small numbers and days of the month excluded) with an overlap of at least 0.2.
+   An item with a key number the past item lacks is never a near-duplicate. Each drop is logged
+   (`repeat filter SYMBOL: dropped ...`). Materiality and `developments` come from what is left; a model headline
+   that described a dropped item is replaced by the top remaining item's headline, or by the quiet headline when
+   nothing is left.
+3. Quiet-ticker shortcut: collected items whose URLs were all cited already don't wake the ticker.
+
+URLs are compared without scheme, `www.`, fragment or trailing slash, with a lower-case host and leading zeros
+dropped from number-only path parts (EDGAR writes a CIK both as `0001318605` and `1318605`).
 
 Models (research service; `research/config.py`; founder decisions F7 and its 2026-10-04 amendment):
 
@@ -877,3 +913,4 @@ Don't point the web-search agents at Haiku 4.5: it lacks the `web_search_2026020
 | 2026-10-05 | Story 4.13: `SectionItem`, `SharedItem`, `BriefSectionItem`, and the deprecated brief `items[]` gain an optional `event_date` (`EventDate`: `value`, `precision` day/month/quarter, `kind` announced/occurred/reported/scheduled). The analyst, sector, and macro structure calls take it from the source text or a filing's date; code normalizes it and drops malformed, future (except scheduled), or more-than-two-years-away dates; the composer copies it by code. The web shows it before the publication date, with an "(older news)" hint after 7 days. Nullable and additive: older rows stay valid; no migration. | Dev (James) |
 | 2026-10-05 | PRD F28: brand investingbrief.ai; §brief-email sender is `investingbrief.ai <brief@investingbrief.ai>` (still no Reply-To, mailbox not monitored). Consent and disclaimer constants still say "Investing Brief" (counsel item). | Dev (James) |
 | 2026-10-05 | Security review: §beta-access cap also enforced in the database (`public.beta_settings.max_users`, checked by the `require_invite` trigger, migration 20261005000000). Web: `PASSWORD_RECOVERY_SECRET` (web only, optional; falls back to `UNSUBSCRIBE_SIGNING_SECRET`) signs the password-reset cookie; security headers on every route. | Dev (James) |
+| 2026-10-08 | Story 3.12 (founder cost request): §pipeline-schedule moves an hour earlier (collect 03:30, analyze + macro 03:45, macro/sector soft deadline 04:35, research batch cutoffs 04:25 and 05:15; compose, review and delivery unchanged) with `COLLECT_START_ET` / `ANALYZE_START_ET` / `COMPOSE_START_ET`; new §repeat-filter (`REPEAT_FILTER_ENABLED`, `REPEAT_LOOKBACK_DAYS`) and its quiet-rule clause; `RESEARCH_COST_MODE` (lean default) and the per-agent `*_WEB_SEARCH_MAX_USES` overrides. | Dev (James) |
