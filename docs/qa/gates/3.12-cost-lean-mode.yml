@@ -2,13 +2,9 @@ schema: 1
 story: '3.12'
 story_title: Lower research cost while testing (earlier schedule, no repeated news, lean research mode)
 gate: PASS
-status_reason: 'Re-review 2026-10-08: B1 (the words-only repeat rule dropped new look-alike stories) is fixed. A repeat
-  now needs every source already cited, or 2+ shared key numbers with some word overlap; QA''s six look-alikes are
-  negative tests and the real TSLA repeats still drop. S1-S3 fixed (schedule-order WARNING in Settings and deploy.sh,
-  repeats-only headline names a big move, repeat-memory failures and bad rows never stop analyze). Nits N1-N4 and N6
-  fixed, N5 covered. Every behaviour change is behind an env setting with a plain-English way back. CI green on PR #39.'
-reviewer: Quinn (BMAD QA, emulated)
-updated: '2026-10-08T00:00:00Z'
+status_reason: 'B1 and S1-S3 fixed in 07ee24b and verified; nits N1-N4 and N6 fixed afterwards'
+reviewer: Quinn (Test Architect)
+updated: '2026-10-08'
 top_issues:
 - id: COST-001
   severity: low
