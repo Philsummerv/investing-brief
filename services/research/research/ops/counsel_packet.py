@@ -650,9 +650,11 @@ for word.**
   2. *How many items per section:* 2 for "short" briefs, 5 for "standard" (the same items, cut at a different
      point).
   3. *Order of stocks:* by the day's highest importance, then alphabetically. Position size is not used.
-  4. *Wording of an item:* the writing step (composer) may re-word an item's headline and summary to fit the
-     reader's chosen length, tone, and experience level, keeping the facts, rating, and sources. So the same item
-     can read differently for a beginner and an advanced reader. A policy-reviewer rewrite can also change wording.
+  4. *Wording of an item:* the writing step (composer) may re-word an item's headline and summary, the "link to
+     the company" sentence on macro and sector items, and the source credit on commentary items (it must still
+     name the same source), to fit the reader's chosen length, tone, and experience level, keeping the facts,
+     rating, and sources. So the same item can read differently for a beginner and an advanced reader. A
+     policy-reviewer rewrite can also change wording.
   5. *Framing written per reader:* the short intro, the market summary, the email and text-message teasers, and
      the "learn as you read" note are written for each reader from the shared material.
 - **Only in `goal_aware` (switched off):** stocks are ordered by position size, the intro is tied to the reader's
@@ -666,17 +668,33 @@ for word.**
 
 
 def _item_key(item: dict[str, Any], urls: Sequence[str]) -> tuple[Any, ...]:
-    """The fields code copies unchanged from the shared research into every brief."""
-    return (item.get("category"), item.get("importance"), tuple(sorted(u for u in urls if u)))
+    """The fields code copies unchanged from the shared research into every brief (no item id exists): category,
+    rating, sources, and the collected dates."""
+    return (
+        item.get("category"),
+        item.get("importance"),
+        tuple(sorted(u for u in urls if u)),
+        item.get("published_at"),
+        json.dumps(item.get("event_date"), sort_keys=True),
+    )
 
 
-def _digest_items(digest: dict[str, Any]) -> dict[tuple[str, tuple[Any, ...]], dict[str, Any]]:
+# Everything the composer or the reviewer may re-word per reader (composer._rewritten): the headline and summary,
+# the "link to the company" sentence on macro and sector items, and the source credit on commentary.
+WORDING_FIELDS = ("headline", "summary", "link_to_company", "attribution")
+
+
+def _wording(item: dict[str, Any]) -> tuple[str, ...]:
+    return tuple(item.get(f) or "" for f in WORDING_FIELDS)
+
+
+def _digest_items(digest: dict[str, Any]) -> dict[tuple[str, tuple[Any, ...]], list[dict[str, Any]]]:
     by_id = {s.get("id"): s.get("url") for s in digest.get("sources", [])}
-    out: dict[tuple[str, tuple[Any, ...]], dict[str, Any]] = {}
+    out: dict[tuple[str, tuple[Any, ...]], list[dict[str, Any]]] = {}
     for key, items in (digest.get("sections") or {}).items():
         for it in items or []:
             urls = [u for i in it.get("source_ids", []) if (u := by_id.get(i))]
-            out.setdefault((key, _item_key(it, urls)), it)
+            out.setdefault((key, _item_key(it, urls)), []).append(it)
     return out
 
 
@@ -686,6 +704,7 @@ class Comparison:
     identical: int = 0
     reworded: list[tuple[str, str, dict[str, Any], dict[str, Any]]] = field(default_factory=list)
     unmatched: int = 0
+    ambiguous: int = 0
     example: tuple[str, str, dict[str, Any]] | None = None
     across_readers: list[tuple[str, str, list[tuple[str, dict[str, Any]]]]] = field(default_factory=list)
 
@@ -693,7 +712,11 @@ class Comparison:
 def compare_with_shared(
     briefs: Sequence[dict[str, Any]], digests: dict[tuple[str, str], dict[str, Any]], redact: Redactor
 ) -> Comparison:
-    """Each brief item next to the shared research item it came from, and the same item across readers."""
+    """Each brief item next to the shared research item it came from, and the same item across readers.
+
+    Research items have no id, so an item is matched on everything code copies unchanged. When two research items
+    share all of that (two items citing the same filing with the same rating and dates), the match is ambiguous and
+    the item is not compared, unless one of them has exactly the brief's wording."""
     cmp = Comparison()
     seen: dict[tuple[Any, ...], list[tuple[str, dict[str, Any]]]] = {}
     for b in briefs:
@@ -701,32 +724,43 @@ def compare_with_shared(
         if not is_four_section(items):
             continue
         day = str(b["date"])
+        who = redact.label(b["user_id"])
         for h in items.get("holdings", []):
             symbol = h.get("symbol")
             shared = _digest_items(digests.get((symbol, day)) or {})
             for section, entries in (h.get("sections") or {}).items():
                 for it in entries or []:
                     key = _item_key(it, it.get("source_urls") or [])
-                    seen.setdefault((symbol, day, section, key), []).append((redact.label(b["user_id"]), it))
+                    seen.setdefault((symbol, day, section, key), []).append((who, it))
                     if not shared:
                         continue
                     cmp.compared += 1
-                    src = shared.get((section, key))
-                    if src is None:
-                        cmp.unmatched += 1
-                    elif (src.get("headline"), src.get("summary")) == (it.get("headline"), it.get("summary")):
+                    candidates = shared.get((section, key), [])
+                    exact = [c for c in candidates if _wording(c) == _wording(it)]
+                    if exact:
                         cmp.identical += 1
                         cmp.example = cmp.example or (f"{symbol} {day}", section, it)
+                    elif not candidates:
+                        cmp.unmatched += 1
+                    elif len(candidates) > 1:
+                        cmp.ambiguous += 1
                     else:
-                        cmp.reworded.append((f"{symbol} {day}", section, src, it))
+                        cmp.reworded.append((f"{symbol} {day}", section, candidates[0], it))
     for (symbol, day, section, _), readers in seen.items():
-        if len({who for who, _ in readers}) > 1:
+        names = [r for r, _ in readers]
+        # One reader with two look-alike items in the group makes the pairing ambiguous: leave it out.
+        if len(set(names)) > 1 and len(set(names)) == len(names):
             cmp.across_readers.append((f"{symbol} {day}", section, readers))
     return cmp
 
 
 def _quote_item(it: dict[str, Any]) -> list[str]:
-    return [f"> **{it.get('headline', '')}**", ">", f"> {it.get('summary', '')}"]
+    lines = [f"> **{it.get('headline', '')}**", ">", f"> {it.get('summary', '')}"]
+    if it.get("link_to_company"):
+        lines += [">", f"> Link to the company: {it['link_to_company']}"]
+    if it.get("attribution"):
+        lines += [">", f"> Attribution: {it['attribution']}"]
+    return lines
 
 
 def render_identical_analysis(cmp: Comparison, redact: Redactor) -> str:
@@ -742,7 +776,9 @@ def render_identical_analysis(cmp: Comparison, redact: Redactor) -> str:
             f"- News items compared with the shared research they came from: **{cmp.compared}**",
             f"- Word for word the same as the shared research: **{cmp.identical}**",
             f"- Re-worded for this reader (same facts, rating, and sources): **{len(cmp.reworded)}**",
-            f"- Not matched (the research row changed after the brief was written): {cmp.unmatched}",
+            f"- Ambiguous, not compared (two research items cite the same source with the same rating and "
+            f"dates, so it isn't clear which one the item came from): {cmp.ambiguous}",
+            f"- Not matched (for example, the research row was rewritten later): {cmp.unmatched}",
             "",
         ]
     if cmp.example:

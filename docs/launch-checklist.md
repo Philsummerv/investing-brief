@@ -58,8 +58,10 @@ this page). Asking for items 1-7 and 21-22 in one engagement is the cheapest way
     Each news item's section, importance rating, category, sources, and dates are copied into every brief by code.
   - **Different per reader:** which stocks appear (their holdings and watchlist); how many items per section (2 or
     5, by their chosen length); the order of stocks (by importance, then alphabetical; never by position size);
-    the **wording** of an item, because the writing step may shorten or simplify an item's headline and summary
-    for the reader's length, tone, and experience level (same facts, rating, and sources); and the short framing
+    the **wording** of an item, because the writing step may shorten or simplify an item's headline and summary,
+    the "link to the company" sentence on macro and sector items, and the source credit on commentary items (it
+    must still name the same source), for the reader's length, tone, and experience level (same facts, rating,
+    and sources); and the short framing
     written for each reader (intro, market summary, email and text teasers, the "learn as you read" note).
   - **So the honest claim is:** "the analysis is identical; its wording can be adjusted for reading level", not
     "word for word identical". If the lawyer wants word for word, we can switch off the per-reader re-wording

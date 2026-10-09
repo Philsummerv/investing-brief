@@ -23,8 +23,10 @@ from research.ops.counsel_packet import (
     Redactor,
     _check_out_dir,
     build_packet,
+    compare_with_shared,
     infer_mode,
     main,
+    render_identical_analysis,
     ts_string_constants,
 )
 from research.policy import DISCLAIMER_LONG
@@ -441,3 +443,52 @@ def test_redactor_name_words_and_low_findings() -> None:
     assert r("call 4155550123 about CIK 0000320193, 3500000000 shares, 000032019326000079") == (
         "call [phone] about CIK 0000320193, 3500000000 shares, 000032019326000079"
     )
+
+
+def _one_holding_brief(sections: dict) -> dict:
+    items = four_section_items()
+    items["holdings"][0]["sections"] = {
+        "company": [],
+        "sector": [],
+        "macro": [],
+        "commentary": [],
+        **sections,
+    }
+    return brief(FOUNDER, "2026-10-07", items=items)
+
+
+def _digest_with(sections: dict) -> dict:
+    url = "https://www.sec.gov/Archives/edgar/data/320193/000032019326000079/x.htm"
+    for items in sections.values():
+        for it in items:
+            it.pop("source_urls", None)
+            it["source_ids"] = [0]
+    return {"sources": [{"id": 0, "url": url}], "sections": sections}
+
+
+def test_reworded_link_to_company_is_not_called_identical() -> None:
+    shared = section_item("Fed holds rates", 3, link_to_company="Apple borrows money, so rates matter to it.")
+    mine = section_item("Fed holds rates", 3, link_to_company="Rates matter to Apple.")
+    cmp = compare_with_shared(
+        [_one_holding_brief({"macro": [mine]})],
+        {("AAPL", "2026-10-07"): _digest_with({"macro": [shared]})},
+        Redactor([FOUNDER]),
+    )
+    assert (cmp.compared, cmp.identical, len(cmp.reworded)) == (1, 0, 1)
+    assert "Link to the company: Rates matter to Apple." in render_identical_analysis(
+        cmp, Redactor([FOUNDER])
+    )
+
+
+def test_two_lookalike_research_items_are_ambiguous_not_paired() -> None:
+    a = section_item("8-K: new CFO", 3, category="filing")
+    b = section_item("8-K: new board member", 3, category="filing")
+    reworded_b = section_item("A new board member", 3, category="filing")
+    digest = _digest_with({"company": [dict(a), dict(b)]})
+    cmp = compare_with_shared(
+        [_one_holding_brief({"company": [section_item("8-K: new CFO", 3, category="filing"), reworded_b]})],
+        {("AAPL", "2026-10-07"): digest},
+        Redactor([FOUNDER]),
+    )
+    # The exact copy is still found; the re-worded one could have come from either item, so it isn't paired.
+    assert (cmp.compared, cmp.identical, cmp.ambiguous, len(cmp.reworded)) == (2, 1, 1, 0)
