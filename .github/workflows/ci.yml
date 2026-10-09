@@ -185,6 +185,10 @@ jobs:
             on b.id = d.brief_id where b.user_id = '$FOUNDER_USER_ID' and b.date = '$RUN_DATE'")" = 1
       - name: Pipeline split at review (brief is ready, then delivered)
         working-directory: services/research
+        # The fake LLM and stub data return the same stories every day, so on the second day the repeat filter
+        # (Story 3.12) would rightly drop all of them and the brief would be empty. Unit tests cover the filter.
+        env:
+          REPEAT_FILTER_ENABLED: 'false'
         run: |
           python -m research.run --stage collect,analyze,macro,compose,review --date "$SPLIT_DATE" \
             --no-batch --ignore-deadlines --user "$FOUNDER_USER_ID"

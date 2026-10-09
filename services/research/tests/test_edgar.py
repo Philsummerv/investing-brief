@@ -12,7 +12,7 @@ def test_filter_filings_since_last_run() -> None:
     submissions = load_fixture("edgar_submissions_aapl.json")
     filings = filter_filings(submissions, collection_window_start(RUN_DATE))
 
-    # Kept: Form 4 at 18:02 and 8-K at 16:31 on Sep 15. Dropped: Form 4 accepted 04:30 (exactly the
+    # Kept: Form 4 at 18:02 and 8-K at 16:31 on Sep 15. Dropped: Form 4 accepted 03:30 (exactly the
     # window start, which is exclusive), SD (not a material form), 8-K from Sep 12, and the August 10-Q.
     assert [(f.form, f.filed_at) for f in filings] == [("4", "2026-09-15"), ("8-K", "2026-09-15")]
     eight_k = filings[1]

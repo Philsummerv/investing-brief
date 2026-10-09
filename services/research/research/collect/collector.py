@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Sequence
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 import httpx
 
@@ -51,9 +51,10 @@ async def collect_symbol(
     max_commentary: int = 5,
     commentary_enabled: bool = False,
     technicals_enabled: bool = False,
+    window_start: time = time(3, 30),
 ) -> RawTickerData:
     errors: list[str] = []
-    since = collection_window_start(run_date)
+    since = collection_window_start(run_date, window_start)
     news_start = previous_trading_day(run_date)
     sec_type = security.type if security else "stock"
 
@@ -174,6 +175,7 @@ async def collect(
                     max_commentary=settings.max_commentary_per_symbol,
                     commentary_enabled=settings.commentary_section_enabled,
                     technicals_enabled=settings.technicals_enabled,
+                    window_start=settings.collect_start_et,
                 )
             storage.upsert_raw_ticker_data(run_date, data)
             if data.errors:

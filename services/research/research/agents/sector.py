@@ -133,7 +133,7 @@ async def research_industry(
                 user=f"Date: {run_date.isoformat()} ({run_date.strftime('%A')})\nIndustry: {label}",
                 max_tokens=settings.max_tokens_research,
                 effort=settings.effort_research,
-                tools=[web_search_tool(settings.sector_web_search_max_uses, settings.search_domains)],
+                tools=[web_search_tool(settings.sector_search_uses, settings.search_domains)],
             ),
             tag=f"sector:{industry.sic_code}:research",
         )

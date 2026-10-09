@@ -154,7 +154,7 @@ async def test_collect_and_macro_share_one_rate_limited_provider(monkeypatch: py
 
 def test_deadline_settings_and_env_names(monkeypatch: pytest.MonkeyPatch) -> None:
     defaults = Settings(_env_file=None)
-    assert (defaults.deadline_collect_et, defaults.deadline_analyze_et) == (time(4, 45), time(5, 45))
+    assert (defaults.deadline_collect_et, defaults.deadline_analyze_et) == (time(3, 45), time(5, 45))
     assert (defaults.deadline_compose_et, defaults.deadline_review_et) == (time(6, 15), time(6, 50))
     assert defaults.batch_fallback_margin_minutes == 10
     assert defaults.finnhub_min_interval_seconds == 1.05 and defaults.pipeline_enabled is True
@@ -169,15 +169,15 @@ def test_deadline_settings_and_env_names(monkeypatch: pytest.MonkeyPatch) -> Non
 
     deadlines = stage_deadlines(defaults, RUN_DATE)
     assert deadlines["analyze"] == datetime(2026, 9, 16, 5, 45, tzinfo=ET)
-    # QA S1: soft deadlines inside the analyze window, so analysts keep ~30 minutes. Macro runs alongside the
-    # sector step since 2026-10-05, so both end at 05:15.
-    assert deadlines["macro"] == datetime(2026, 9, 16, 5, 15, tzinfo=ET)
-    assert deadlines["sector"] == datetime(2026, 9, 16, 5, 15, tzinfo=ET)
+    # QA S1: soft deadlines inside the analyze window. Macro runs alongside the sector step since 2026-10-05, so
+    # both end at the same time; Story 3.12 moved it to 04:35 with the earlier schedule.
+    assert deadlines["macro"] == datetime(2026, 9, 16, 4, 35, tzinfo=ET)
+    assert deadlines["sector"] == datetime(2026, 9, 16, 4, 35, tzinfo=ET)
     monkeypatch.setenv("DEADLINE_MACRO_ET", "05:00")
     monkeypatch.setenv("DEADLINE_SECTOR_ET", "05:10")
     soft = stage_deadlines(Settings(_env_file=None), RUN_DATE)
     assert (soft["macro"].time(), soft["sector"].time()) == (time(5, 0), time(5, 10))
-    assert deadlines["collect"].astimezone(UTC) == datetime(2026, 9, 16, 8, 45, tzinfo=UTC)
+    assert deadlines["collect"].astimezone(UTC) == datetime(2026, 9, 16, 7, 45, tzinfo=UTC)
 
 
 def test_analyze_counts_split_degraded_by_shape_and_flag_deadline() -> None:

@@ -281,6 +281,29 @@ def test_ticker_and_market_digests_upsert_and_get(env) -> None:
     assert pg.get_market_digest(DAY2 + timedelta(days=30)) is None
 
 
+def test_ticker_digest_history_matches(env) -> None:
+    """Story 3.12: the repeat filter's memory, start <= date < end, oldest first."""
+    pg, mem = both(env)
+    for store in (pg, mem):
+        store.upsert_ticker_digest(DAY2, digest("ZTESTA", 2), model="m", input_tokens=1, output_tokens=1)
+        store.upsert_ticker_digest(DAY, digest("ZTESTA", 3), model="m", input_tokens=1, output_tokens=1)
+        store.upsert_ticker_digest(DAY, digest("ZTESTB", 1), model="m", input_tokens=1, output_tokens=1)
+
+    def dump(h: dict) -> dict:
+        return {s: [(d, g.model_dump()) for d, g in rows] for s, rows in h.items()}
+
+    first, last = min(DAY, DAY2), max(DAY, DAY2)
+    for symbols, end in ((["ZTESTA"], last + timedelta(days=1)), (["ZTESTA", "ZTESTB"], last)):
+        got = pg.get_ticker_digest_history(symbols, first, end)
+        assert dump(got) == dump(mem.get_ticker_digest_history(symbols, first, end))
+    assert [
+        d for d, _ in pg.get_ticker_digest_history(["ZTESTA"], first, last + timedelta(days=1))["ZTESTA"]
+    ] == [
+        first,
+        last,
+    ]
+
+
 def test_sector_digests_upsert_and_get(env) -> None:
     """Story 3.9: shared sector items per SIC industry and day (migration 20261001010000_four_sections.sql)."""
     pg, mem = both(env)

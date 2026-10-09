@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 
 import pytest
 
@@ -39,10 +39,13 @@ def test_previous_and_next_trading_day_skip_weekends_and_holidays() -> None:
     assert previous_trading_day(date(2027, 1, 4)) == date(2026, 12, 31)
 
 
-def test_collection_window_starts_previous_session_430am_eastern() -> None:
+def test_collection_window_starts_previous_session_at_collect_start() -> None:
     start = collection_window_start(date(2026, 9, 8))
-    assert start == datetime(2026, 9, 4, 4, 30, tzinfo=MARKET_TZ)
+    assert start == datetime(2026, 9, 4, 3, 30, tzinfo=MARKET_TZ)  # COLLECT_START_ET default (Story 3.12)
     assert start.utcoffset().total_seconds() == -4 * 3600
+    assert collection_window_start(date(2026, 9, 8), time(4, 30)) == datetime(
+        2026, 9, 4, 4, 30, tzinfo=MARKET_TZ
+    )
 
 
 def test_user_local_dates() -> None:

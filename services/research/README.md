@@ -6,7 +6,7 @@ The morning batch job that researches each held ticker once, writes a personaliz
 
 | Stage | Module | What it does |
 |---|---|---|
-| `collect` | `research/collect/` | Gathers data for every unique symbol across holdings and watchlists: the quote, news, earnings date and dividends from the market data provider, plus SEC EDGAR filings since 04:30 ET on the previous trading day. Results go to `raw_ticker_data`. If one source fails, the error is recorded in `errors` and the rest of the symbol still gets collected. |
+| `collect` | `research/collect/` | Gathers data for every unique symbol across holdings and watchlists: the quote, news, earnings date and dividends from the market data provider, plus SEC EDGAR filings since `COLLECT_START_ET` (03:30 ET) on the previous trading day. Results go to `raw_ticker_data`. If one source fails, the error is recorded in `errors` and the rest of the symbol still gets collected. |
 | `analyze` | `research/agents/ticker_analyst.py` | Runs one agent per ticker, with a bounded number running at once. Tickers with no news, no filings, no earnings or ex-dividend date in the next 7 days, and a move under 1% (and all mutual funds) get a materiality-0 digest without calling the model. For the others, a web-search research call (limited to an allowlist of reputable domains) is followed by a structured-output call, and the result goes to `ticker_digests`. |
 | `macro` | `research/agents/macro.py` | Builds one market digest per day from index ETF quotes and web search, and writes it to `market_digests`. |
 | `compose` | `research/agents/composer.py` | Writes one brief per user through the Message Batches API. Item order depends on `PERSONALIZATION_MODE` (see below). Code controls the title, the item order, the quiet list, the upcoming events, which URLs are allowed, and the SMS length. |
@@ -56,7 +56,7 @@ See `docs/CONTRACTS.md#pipeline-schedule` and `#pipeline-runs`. All times are Am
 
 | Stage | Setting (env) | Default | At the deadline |
 |---|---|---|---|
-| collect | `DEADLINE_COLLECT_ET` | 04:45 | Unfinished symbols are canceled and stored with `errors: ["collect: deadline"]`. |
+| collect | `DEADLINE_COLLECT_ET` | 03:45 | Unfinished symbols are canceled and stored with `errors: ["collect: deadline"]`. |
 | analyze, macro | `DEADLINE_ANALYZE_ET` | 05:45 | No new model calls after deadline − margin; calls still running at the deadline are canceled. Those tickers get a degraded digest (model `fallback:limited:deadline` or `fallback:unavailable:deadline`, see CONTRACTS §degraded-digests), and macro falls back to index quotes. |
 | compose | `DEADLINE_COMPOSE_ET` | 06:15 | Users without a brief get a `status='failed'` row (reason in `review_notes`); a rerun retries them. |
 | review | `DEADLINE_REVIEW_ET` | 06:50 | Unreviewed briefs stay `draft` / `pending` and are never delivered. |

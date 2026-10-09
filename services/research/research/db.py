@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import uuid
 from collections.abc import Iterable, Sequence
@@ -11,6 +12,8 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol
+
+from pydantic import ValidationError
 
 from research.models import (
     BriefRecord,
@@ -30,6 +33,8 @@ BRIEF_UPDATABLE = frozenset(
     {"title", "markdown", "html", "sms_text", "items", "review_status", "review_notes", "status"}
 )
 
+
+log = logging.getLogger(__name__)
 
 PipelineRunStatus = str  # running | succeeded | partial | failed | skipped
 
@@ -94,6 +99,9 @@ class Storage(Protocol):
     def get_ticker_digests(
         self, d: date, symbols: Iterable[str] | None = None
     ) -> dict[str, StoredDigest]: ...
+    def get_ticker_digest_history(
+        self, symbols: Iterable[str], start: date, end: date
+    ) -> dict[str, list[tuple[date, TickerDigest]]]: ...
     def upsert_market_digest(self, d: date, digest: MarketDigest, *, model: str | None) -> None: ...
     def get_market_digest(self, d: date) -> StoredMarketDigest | None: ...
     def upsert_sector_digest(self, d: date, digest: SectorDigest, *, model: str | None) -> None: ...
@@ -168,6 +176,22 @@ class OpsAlert:
     dedupe_key: str
     detail: dict[str, Any]
     sent_at: datetime | None = None
+
+
+def digest_history(rows: Iterable[dict[str, Any]]) -> dict[str, list[tuple[date, TickerDigest]]]:
+    """`ticker_digests` rows (symbol, date, digest) by symbol. A row that no longer validates is skipped with a
+    WARNING, so one bad row never costs the repeat filter the rest of its memory."""
+    out: dict[str, list[tuple[date, TickerDigest]]] = {}
+    for r in rows:
+        try:
+            digest = TickerDigest.model_validate(r["digest"])
+        except (ValidationError, KeyError, TypeError) as exc:
+            log.warning(
+                "ticker_digests %s %s skipped for repeat memory: %s", r.get("symbol"), r.get("date"), exc
+            )
+            continue
+        out.setdefault(r["symbol"], []).append((r["date"], digest))
+    return out
 
 
 def _check_brief_fields(fields: dict[str, Any]) -> None:
@@ -286,6 +310,17 @@ class InMemoryStorage:
     def get_ticker_digests(self, d: date, symbols: Iterable[str] | None = None) -> dict[str, StoredDigest]:
         wanted = None if symbols is None else set(symbols)
         return {s: g for (s, gd), g in self.digests.items() if gd == d and (wanted is None or s in wanted)}
+
+    def get_ticker_digest_history(
+        self, symbols: Iterable[str], start: date, end: date
+    ) -> dict[str, list[tuple[date, TickerDigest]]]:
+        """Digests dated `start` <= date < `end`, oldest first (the repeat filter's memory, Story 3.12)."""
+        wanted = set(symbols)
+        out: dict[str, list[tuple[date, TickerDigest]]] = {}
+        for (s, gd), g in sorted(self.digests.items(), key=lambda kv: kv[0][1]):
+            if s in wanted and start <= gd < end:
+                out.setdefault(s, []).append((gd, g.digest))
+        return out
 
     def upsert_market_digest(self, d: date, digest: MarketDigest, *, model: str | None) -> None:
         self.market[d] = StoredMarketDigest(digest, model)
@@ -549,6 +584,17 @@ class PostgresStorage:
             r["symbol"]: StoredDigest(TickerDigest.model_validate(r["digest"]), r["model"])
             for r in self._all(sql, params)
         }
+
+    def get_ticker_digest_history(
+        self, symbols: Iterable[str], start: date, end: date
+    ) -> dict[str, list[tuple[date, TickerDigest]]]:
+        """Digests dated `start` <= date < `end`, oldest first (the repeat filter's memory, Story 3.12)."""
+        rows = self._all(
+            "select symbol, date, digest from public.ticker_digests "
+            "where symbol = any(%s) and date >= %s and date < %s order by date",
+            [list(symbols), start, end],
+        )
+        return digest_history(rows)
 
     def upsert_market_digest(self, d: date, digest: MarketDigest, *, model: str | None) -> None:
         self._exec(
