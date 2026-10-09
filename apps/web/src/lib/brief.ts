@@ -96,7 +96,12 @@ const holdingSchema = z.object({
   sections: z.record(z.string(), z.array(sectionItemSchema).catch([])).catch({}),
 });
 
+// Story 11.1 (docs/CONTRACTS.md#themes): connect-the-dots lines built by research code from a fixed template, only for
+// readers the THEMES_* switches allow. Absent on every other brief.
+const themeSchema = z.object({ text: str, symbols: strArray, refs: strArray, source_urls: strArray });
+
 export type BriefSectionItem = z.infer<typeof sectionItemSchema>;
+export type BriefTheme = z.infer<typeof themeSchema>;
 export type BriefHolding = z.infer<typeof holdingSchema>;
 export type KeyFigures = NonNullable<z.infer<typeof fundamentalsSchema>>;
 
@@ -124,6 +129,7 @@ export const briefContentSchema = z.object({
   // PRD v0.5 (F8, F9). Absent on older briefs, which keep the earlier layout.
   email_teaser: str,
   holdings: z.array(holdingSchema).catch([]),
+  themes: z.array(themeSchema).catch([]),
 });
 
 export type BriefContent = z.infer<typeof briefContentSchema>;
@@ -185,6 +191,11 @@ export function orderedSections(holding: BriefHolding): { key: SectionKey; title
 /** FR43: a neutral text label. Never a colour, arrow, or icon. Null: the D21 wording (founder 2026-10-01). */
 export function importanceLabel(importance: number | null): string {
   return importance === null ? "Unable to determine accurate importance rating" : `Importance ${importance}/5`;
+}
+
+/** Story 11.1: the theme lines to show (at most 2, each naming 2 or more holdings); none when the brief has none. */
+export function shownThemes(brief: BriefContent): BriefTheme[] {
+  return brief.themes.filter((t) => t.text.trim() && t.symbols.length >= 2).slice(0, 2);
 }
 
 export function hasNews(holding: BriefHolding): boolean {

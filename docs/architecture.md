@@ -348,6 +348,19 @@ flowchart TB
 
 ---
 
+### 5.7 Connect-the-dots themes (Story 11.1; CONTRACTS §themes)
+Built by code in the compose stage, not by a model, to keep the brief impersonal (E11 compliance check; the per-ticker
+research is shared, and the per-reader composer text is what varies, so themes avoid it).
+- `research/agents/themes.py` `build_themes(holdings, shared)`: candidates = sources cited on 2+ of the reader's
+  holdings in today's brief; ranked by holdings touched, then importance; at most 2; text from a fixed template with the
+  shared item's headline. `composer.context_for` calls it only when `settings.feature_visible_to("themes", email)`
+  (`THEMES_ENABLED`, or `THEMES_FOUNDER_PREVIEW` + `ADMIN_EMAILS`), using `ticker_analyst.load_shared_context` for the
+  shared headlines; `finalize_brief` copies `ctx.themes` into `Brief.themes`, which serializes only when non-empty.
+- Review: `reviewer._theme_checks` (deterministic) and `THEME_REVIEW_RULES` in the review request when themes exist; a
+  failed theme is dropped by code (`ctx.themes = []`), never rewritten (CONTRACTS §themes).
+- Render: `render.py` passes the first theme to the email templates; `apps/web` `BriefView` shows the panel from
+  `briefs.items.themes`. No migration (JSON column), no new table, no new AI call, no new stage.
+
 ## 6. External APIs
 
 | API | Used by | Auth | Rate limits (design to) | Licensing and compliance notes |

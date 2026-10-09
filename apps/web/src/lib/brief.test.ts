@@ -6,6 +6,7 @@ import {
   keyFigures,
   orderedSections,
   parseBriefContent,
+  shownThemes,
 } from "@/lib/brief";
 import { commentaryEnabled } from "@/lib/flags";
 
@@ -108,6 +109,20 @@ describe("four-section briefs (PRD v0.5)", () => {
     if (before === undefined) delete process.env.COMMENTARY_SECTION_ENABLED;
     else process.env.COMMENTARY_SECTION_ENABLED = before;
     expect(COMMENTARY_COMING_SOON).toBe("This part of the brief is coming soon.");
+  });
+
+  it("reads connect-the-dots themes, and none when the brief has none (Story 11.1)", () => {
+    const theme = {
+      text: "2 of your holdings (AAPL, NVDA) are linked to the same story today: Chip tariff review widens",
+      symbols: ["AAPL", "NVDA"],
+      refs: ["AAPL.sector.0", "NVDA.sector.0"],
+      source_urls: ["https://www.reuters.com/x"],
+    };
+    const odd = { text: "", symbols: ["AAPL", "NVDA"], refs: [], source_urls: [] };
+    const brief = parseBriefContent({ ...v05, themes: [theme, odd, { ...theme, symbols: ["AAPL"] }] }, "format_only");
+    expect(shownThemes(brief!)).toEqual([theme]);
+    expect(parseBriefContent(v05, "format_only")!.themes).toEqual([]);
+    expect(parseBriefContent({ ...v05, themes: "bad" }, "format_only")!.themes).toEqual([]);
   });
 
   it("reads older briefs without holdings", () => {

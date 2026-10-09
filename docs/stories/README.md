@@ -65,6 +65,7 @@
 | [6.5](6.5.story.md) | SMS channel enablement (flag-gated) & 10DLC packet | web-app + research-service + chat-service | Draft | not reviewed | Entity/10DLC decision + Twilio [Founder]; 2.6; not needed for email beta | L |
 | [6.6](6.6.story.md) | Engagement metrics & feedback | web-app (+ research-service) | Draft | not reviewed | 4.6, 4.7; soak data | L |
 | [6.7](6.7.story.md) | Staging soak & go-live gate | founder (+ research-service, web-app) | Draft | not reviewed | G1; founder accounts §6 steps 1–10; A6; 1.5, 2.1, 3.6, 4.2–4.4, 4.6, 6.1; 6.4 sign-offs | M |
+| [11.1](11.1.story.md) | Connect-the-dots themes *(post-MVP, F24; built before go-live behind off-by-default switches, F30)* | research-service + web-app (+ infra) | Review | not reviewed | none for code; founder preview needs `THEMES_FOUNDER_PREVIEW` + `ADMIN_EMAILS` and a research redeploy [Founder]; on for others only after 6.7 [Founder] | M |
 
 **Counts:** 46 story files (the PRD v0.5 stories that have files, plus 2 SM-added; 5.5 is removed and kept for its removal tasks). **Review: 16** (10 gated CONCERNS after the 2026-09-29 re-review, plus 3.9, 3.10, 4.11, 3.11, 4.12, and 4.13 not yet gated). **InProgress: 0.** **Approved: 2** (2.8, 3.7). **Draft: 28.** **Removed: 1** (5.5). Done: 1 (3.12, QA PASS). The v0.4 story files 3.8, 4.8, 4.9, and 4.10 are still to be written (PRD §8.3).
 

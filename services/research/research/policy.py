@@ -102,6 +102,20 @@ SIGNAL_WORDS = re.compile(
     re.I,
 )
 
+# Story 11.1 AC3: a theme line says what connects the holdings, never what will happen to their prices, whether the news
+# is good or bad for them, or what to do, and never talks about the reader's portfolio. Code checks every theme line
+# with this (and DIRECTIVE_PATTERNS) before it is put in a brief and again at review (docs/CONTRACTS.md#themes).
+THEME_PROHIBITED = re.compile(
+    r"\bexposure\b|\byour (?:portfolio|positions?|allocation|stake|shares)\b|\bportfolio risk\b"
+    r"|\b(?:could|may|might|will|would|likely to|set to|poised to|expected to) (?:rise|fall|drop|climb|gain|lose"
+    r"|rally|slide|slump|plunge|soar|jump|sink|suffer|benefit|outperform|underperform|move)\b"
+    r"|\b(?:worth|time for|time to) (?:a )?(?:review|reviewing|reconsider|reconsidering|watching|acting|action|look)\b"
+    r"|\b(?:good|bad|positive|negative|great|terrible) (?:news|sign|day) for\b"
+    r"|\b(?:headwinds?|tailwinds?|at risk)\b",
+    re.I,
+)
+
+
 # docs/CONTRACTS.md "Advice policy". format_only (the default, and every prompt that produces content
 # shared across users) must not carry the personal-relevance allowance at all.
 ADVICE_POLICY_FORMAT_ONLY = f"""\
@@ -158,6 +172,13 @@ def find_directive_phrases(text: str, field: str = "text") -> list[PolicyHit]:
     return hits
 
 
+def theme_problems(text: str) -> list[PolicyHit]:
+    """Every policy hit in a theme line: the directive pre-check plus THEME_PROHIBITED."""
+    hits = find_directive_phrases(text, "theme")
+    hits += [PolicyHit("other", "theme", m.group(0)) for m in THEME_PROHIBITED.finditer(text or "")]
+    return hits
+
+
 def brief_text_fields(brief: Brief) -> list[tuple[str, str]]:
     fields: list[tuple[str, str]] = [
         ("title", brief.title),
@@ -186,6 +207,8 @@ def brief_text_fields(brief: Brief) -> list[tuple[str, str]]:
         fields.append((f"upcoming[{i}].event", up.event))
     if brief.learning_note:
         fields.append(("learning_note.explanation", brief.learning_note.explanation))
+    for i, theme in enumerate(brief.themes):
+        fields.append((f"themes[{i}].text", theme.text))
     return fields
 
 

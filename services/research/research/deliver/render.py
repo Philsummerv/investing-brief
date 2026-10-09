@@ -150,6 +150,8 @@ def render_brief(
     ctx = {
         "brief": brief,
         "teaser": brief.email_teaser or brief.intro,
+        # Story 11.1 AC5: the first connect-the-dots line leads the email, above the teaser (absent: nothing changes).
+        "theme": brief.themes[0].text if brief.themes else "",
         "holdings": teaser_holdings(brief),
         "greeting_name": (profile.display_name or "").split(" ")[0],
         "full_brief_url": tracked_link(settings, brief_id, "brief", page),

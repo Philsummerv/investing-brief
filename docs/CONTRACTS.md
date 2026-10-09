@@ -269,7 +269,11 @@ reason.
         "commentary": [ BriefSectionItem ]
       }
     }
-  ]
+  ],
+  // Story 11.1 (#themes): at most 2 connect-the-dots lines, built by code. Only for readers the THEMES_* switches
+  // allow, and only when there is a candidate. The key is left out entirely when there are none, so every other brief
+  // is stored byte for byte as before.
+  "themes": [ BriefTheme ]
 }
 
 // BriefSectionItem: a SectionItem as the composer wrote it for this user. The composer may shorten or
@@ -294,6 +298,62 @@ Item date line (web, Story 4.13): the event date with as much detail as there is
 event's day, month, or quarter; then "(older news)" when the event ended more than 7 days before the brief's date
 (never for scheduled events). Without an event date, the publication date alone ("Oct 2"); with neither, nothing.
 All in neutral grey. No database migration: `briefs.items` and the digest columns are JSON.
+
+## Connect-the-dots themes {#themes}
+
+PRD Story 11.1 (F24, F30). A line at the top of the brief tying holdings together, for example "3 of your holdings
+(AAPL, NVDA, TSM) are linked to the same story today: US widens its review of tariffs on imported chips". It explains
+what connects the holdings; it never predicts prices, judges the news as good or bad for them, or suggests an action.
+
+```jsonc
+// BriefTheme (briefs.items.themes[])
+{
+  "text": "<= 160 chars, from the template below",
+  "symbols": ["AAPL", "NVDA", "TSM"],                 // every holding it touches, alphabetical; the count is len(symbols)
+  "refs": ["AAPL.sector.0", "NVDA.sector.0", "TSM.sector.0"],   // the brief items it was built from (SYMBOL.section.n)
+  "source_urls": ["https://www.reuters.com/..."]     // the shared source(s) those items cite
+}
+```
+
+**Candidate rule (code only; `research/agents/themes.py`).** Run per brief on the holdings' items as code copied them
+from the digests (before any composer re-wording), held symbols only (never watchlist names), holdings with coverage
+`full` or `limited` only:
+1. Match citations by URL: host (lower case, without `www.`) plus path without a trailing slash; scheme, query and
+   fragment don't count. A bare site address (no path) never links items.
+2. A **candidate** is a URL cited by items on **2 or more different holdings**. URLs tying exactly the same items (one
+   shared item with several sources) are merged into one candidate. This covers the same shared sector or macro item
+   (FR16, which analysts attach with its source URLs) and the same article on different holdings.
+3. **Rank** by number of holdings touched (desc), then the highest importance among its items (FR43, desc), then the
+   URL. Never by weights, position sizes, goals or any questionnaire answer.
+4. Take at most **2**, skipping a candidate that reuses an item already in a chosen theme.
+5. **Text** = `"{N} of your holdings ({A, B, C}) are linked to the same story today: {headline}"`. The first 4 symbols
+   are named, the rest become "and N more". `headline` is the shared sector/macro item's headline (market or sector
+   digest) when one cites the URL, otherwise the highest-rated item's digest headline; trimmed so the line is at most
+   160 characters. All words come from shared research, so every reader with the same holdings gets the same line.
+6. A line that matches the directive pre-check or `policy.THEME_PROHIBITED` (exposure, "your portfolio", "could fall",
+   "worth reviewing", "headwind", "good news for", ...) is dropped and the next candidate is tried. No candidate, no
+   theme: nothing is invented and no filler is written.
+
+**No model call.** Themes add no AI call and no prompt or output tokens: the composer and rewriter prompts are
+unchanged, and the composer never sees or writes themes. Added cost is about zero (two small database reads per brief).
+
+**Review (FR20, Story 11.1 AC3-AC4).** Deterministic, before the LLM: each theme equals the code computation for the
+current digests (text, symbols, refs, sources), every ref is an item in the brief that cites one of the theme's
+sources, and the text passes `theme_problems`. The LLM reviewer gets the extra `<theme_rules>` block (only when the
+brief has themes) and names theme violations `themes[N].text`. A theme can't be re-worded, so a failing theme is
+removed by code: when only themes failed, the brief is re-reviewed without them and no rewrite call is made; with other
+violations the rewrite runs as usual without themes; a theme that fails only on the re-review is removed and the brief
+gets one more review (`theme-review`). `review_notes.themes_removed` records it. A theme never holds a brief that is
+otherwise clean.
+
+**Where it shows.** Web brief page: "Today's common thread" panel above the intro, neutral style, with links to the
+named holdings' cards (`#holding-SYMBOL`) and the sources. Email: the first theme is a paragraph above the teaser (plain
+text: its own line). Not in SMS (Story 11.4 may lead with it) or the week-ahead brief. Theme rate: compose logs
+"N of M briefs carry a theme"; `/admin` shows it once that page is built (AC6).
+
+**Switches (F30).** `THEMES_ENABLED` (everyone) and `THEMES_FOUNDER_PREVIEW` (only readers whose email is in
+`ADMIN_EMAILS`), both `false` by default. While neither applies to a reader, nothing about their brief, prompts, email
+or review changes.
 
 ## Four-section research and importance ratings {#four-sections}
 
@@ -628,6 +688,8 @@ Budget rule (D4, D5): before each analyst call, `spent = sum(cost_usd) where usa
 | `LLM_DAILY_BUDGET_USD` | research (chat reads it for the admin view) | `10` | See [LLM usage](#llm-usage) |
 | `PIPELINE_ENABLED` | research | `true` | Kill switch. When false, every stage (including deliver) logs, writes a `skipped` run row, and exits 0. |
 | `COMMENTARY_SECTION_ENABLED` | research, chat, web (server only) | `false` | PRD FR44. While false, Market commentary is neither collected nor researched, and every reader (admins included) sees "This part of the brief is coming soon." (founder decision 2026-10-01). Set true only after the signed counsel item (PRD Story 6.4 AC5) and a change-log entry here. See [Four sections](#four-sections). |
+| `THEMES_ENABLED` | research | `false` | Story 11.1 ([Themes](#themes)). Connect-the-dots lines for every reader. Turn on only after go-live (Story 6.7). |
+| `THEMES_FOUNDER_PREVIEW` | research | `false` | Story 11.1, F30: themes only for readers whose email is in `ADMIN_EMAILS` (research reads that list too). |
 | `TECHNICALS_ENABLED` | research | `false` | PRD F27, Story 3.11. When true, collect fetches ~300 days of daily candles per stock and computes `technicals`. Finnhub's free plan has no daily candles (it answers 403), so keep it false until the data plan includes them. |
 
 **Invites are single-use link tokens** (the UX review amended PRD D2: binding to an exact email breaks

@@ -2,6 +2,10 @@
 
 _{{ disclaimer_short }}_
 
+{% if theme %}
+{{ theme }}
+
+{% endif %}
 {% if greeting_name %}Good morning, {{ greeting_name }}. {% endif %}{{ teaser }}
 
 {% if holdings %}

@@ -26,6 +26,8 @@ from research.agents.claude_client import (
     output_schema,
 )
 from research.agents.digest_utils import dumps, is_limited, is_unavailable
+from research.agents.themes import build_themes
+from research.agents.ticker_analyst import load_shared_context
 from research.calendar_utils import brief_title
 from research.config import PersonalizationMode, Settings
 from research.db import Storage, StoredDigest
@@ -37,6 +39,7 @@ from research.models import (
     BriefHolding,
     BriefItem,
     BriefSectionItem,
+    BriefTheme,
     BriefUpcoming,
     ComposerOutput,
     Coverage,
@@ -192,6 +195,9 @@ class ComposeContext:
     # Every digest behind the brief (all holdings plus featured watchlist names), commentary removed while switched
     # off: the reviewer's and rewriter's evidence (QA S2).
     evidence_digests: dict[str, TickerDigest] = field(default_factory=dict)
+    # Story 11.1: connect-the-dots lines built by code from the digest wording (before any re-wording), only for readers
+    # the THEMES_* switches allow. Review empties it when a theme fails (AC4).
+    themes: list[BriefTheme] = field(default_factory=list)
 
 
 def learning_note_enabled(profile: Profile) -> bool:
@@ -478,14 +484,18 @@ def build_context(
 def context_for(
     storage: Storage, profile: Profile, run_date: date, settings: Settings
 ) -> ComposeContext | None:
-    """`build_context` with the mode and the commentary switch (FR44: the same for every reader) from settings."""
-    return build_context(
+    """`build_context` with the mode and the commentary switch (FR44: the same for every reader) from settings, and the
+    connect-the-dots themes when the THEMES_* switches allow this reader (Story 11.1, F30)."""
+    ctx = build_context(
         storage,
         profile,
         run_date,
         mode=settings.personalization_mode,
         commentary_visible=settings.commentary_section_enabled,
     )
+    if ctx is not None and settings.feature_visible_to("themes", profile.email):
+        ctx.themes = build_themes(ctx.holdings, load_shared_context(storage, run_date, settings))
+    return ctx
 
 
 def _reader_profile(profile: Profile, mode: PersonalizationMode) -> dict[str, Any]:
@@ -709,6 +719,7 @@ def finalize_brief(output: ComposerOutput | Brief, ctx: ComposeContext, base: Br
         sms_text=_trim(output.sms_text, SMS_TEXT_MAX),
         email_teaser=teaser,
         holdings=holdings,
+        themes=ctx.themes,
     )
 
 
@@ -784,4 +795,9 @@ async def compose(
             ctx.profile.user_id, run_date, title=brief.title, items=brief.model_dump(mode="json")
         )
         out[ctx.profile.user_id] = brief
+    if any(c.themes for c in contexts.values()):
+        # Story 11.1 AC6: the theme rate (no model tokens: themes are built by code).
+        log.info(
+            "compose: %d of %d briefs carry a theme", sum(bool(b.themes) for b in out.values()), len(out)
+        )
     return out
