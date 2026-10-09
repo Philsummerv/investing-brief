@@ -7,7 +7,7 @@ import logging
 import threading
 import uuid
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -18,6 +18,7 @@ from pydantic import ValidationError
 from research.models import (
     BriefRecord,
     DeliveryRecord,
+    FilingChangeSummary,
     Holding,
     MarketDigest,
     Profile,
@@ -75,6 +76,30 @@ class StoredSectorDigest:
     model: str | None = None
 
 
+# docs/CONTRACTS.md#filing-changes. Only "ready" rows reach a brief; the others record why a filing has no summary,
+# so it isn't tried again every day.
+FILING_CHANGE_STATUSES = ("ready", "no_changes", "no_prior", "unparsed", "failed")
+
+
+@dataclass
+class StoredFilingChange:
+    """One `filing_changes` row (Story 8.2)."""
+
+    symbol: str
+    form: str
+    accession: str
+    filed_at: date
+    status: str
+    id: str = ""
+    prior_accession: str | None = None
+    brief_date: date | None = None
+    summary: FilingChangeSummary | None = None
+    model: str | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    error: str | None = None
+
+
 class Storage(Protocol):
     def list_profiles(
         self, user_ids: Sequence[str] | None = None, *, onboarded_only: bool = True
@@ -106,6 +131,13 @@ class Storage(Protocol):
     def get_market_digest(self, d: date) -> StoredMarketDigest | None: ...
     def upsert_sector_digest(self, d: date, digest: SectorDigest, *, model: str | None) -> None: ...
     def get_sector_digests(self, d: date) -> dict[str, StoredSectorDigest]: ...
+
+    # docs/CONTRACTS.md#filing-changes (Story 8.2)
+    def filing_change_keys(self, symbols: Iterable[str]) -> set[tuple[str, str]]: ...
+    def upsert_filing_change(self, row: StoredFilingChange) -> str: ...
+    def get_filing_changes(
+        self, brief_date: date, symbols: Iterable[str]
+    ) -> dict[str, list[StoredFilingChange]]: ...
 
     def upsert_brief(self, user_id: str, d: date, *, title: str, items: dict[str, Any]) -> BriefRecord: ...
     def get_brief(self, user_id: str, d: date) -> BriefRecord | None: ...
@@ -213,6 +245,7 @@ class InMemoryStorage:
         self.digests: dict[tuple[str, date], StoredDigest] = {}
         self.market: dict[date, StoredMarketDigest] = {}
         self.sectors: dict[tuple[str, date], StoredSectorDigest] = {}
+        self.filing_changes: dict[tuple[str, str], StoredFilingChange] = {}
         self.briefs: dict[str, BriefRecord] = {}
         self.deliveries: list[DeliveryRecord] = []
         self._locks: set[str] = set()
@@ -272,6 +305,14 @@ class InMemoryStorage:
         if market:
             s.market[d] = market
         s.sectors = {(sic, d): sd for sic, sd in src.get_sector_digests(d).items()}
+        try:
+            changes = src.get_filing_changes(d, symbols)
+        except (
+            Exception
+        ) as exc:  # the table may not exist before its migration (Story 8.2); a dry run goes on
+            log.warning("dry-run snapshot: filing changes not copied: %r", exc)
+            changes = {}
+        s.filing_changes = {(c.symbol, c.accession): c for rows in changes.values() for c in rows}
         return s
 
     def list_profiles(
@@ -333,6 +374,26 @@ class InMemoryStorage:
 
     def get_sector_digests(self, d: date) -> dict[str, StoredSectorDigest]:
         return {sic: sd for (sic, sd_date), sd in self.sectors.items() if sd_date == d}
+
+    def filing_change_keys(self, symbols: Iterable[str]) -> set[tuple[str, str]]:
+        wanted = set(symbols)
+        return {key for key in self.filing_changes if key[0] in wanted}
+
+    def upsert_filing_change(self, row: StoredFilingChange) -> str:
+        existing = self.filing_changes.get((row.symbol, row.accession))
+        stored = replace(row, id=existing.id if existing else (row.id or str(uuid.uuid4())))
+        self.filing_changes[(row.symbol, row.accession)] = stored
+        return stored.id
+
+    def get_filing_changes(
+        self, brief_date: date, symbols: Iterable[str]
+    ) -> dict[str, list[StoredFilingChange]]:
+        wanted = set(symbols)
+        out: dict[str, list[StoredFilingChange]] = {}
+        for c in sorted(self.filing_changes.values(), key=lambda c: (c.filed_at, c.accession)):
+            if c.symbol in wanted and c.brief_date == brief_date and c.status == "ready":
+                out.setdefault(c.symbol, []).append(c)
+        return out
 
     def upsert_brief(self, user_id: str, d: date, *, title: str, items: dict[str, Any]) -> BriefRecord:
         existing = self.get_brief(user_id, d)
@@ -623,6 +684,51 @@ class PostgresStorage:
             r["sic_code"]: StoredSectorDigest(SectorDigest.model_validate(r["digest"]), r["model"])
             for r in rows
         }
+
+    def filing_change_keys(self, symbols: Iterable[str]) -> set[tuple[str, str]]:
+        rows = self._all(
+            "select symbol, accession from public.filing_changes where symbol = any(%s)", [list(symbols)]
+        )
+        return {(r["symbol"], r["accession"]) for r in rows}
+
+    def upsert_filing_change(self, row: StoredFilingChange) -> str:
+        rows = self._all(
+            "insert into public.filing_changes (symbol, form, accession, prior_accession, filed_at, brief_date, "
+            "status, summary, model, input_tokens, output_tokens, error) "
+            "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "on conflict (symbol, accession) do update set form = excluded.form, "
+            "prior_accession = excluded.prior_accession, filed_at = excluded.filed_at, "
+            "brief_date = excluded.brief_date, status = excluded.status, summary = excluded.summary, "
+            "model = excluded.model, input_tokens = excluded.input_tokens, output_tokens = excluded.output_tokens, "
+            "error = excluded.error, created_at = now() returning id",
+            [
+                row.symbol, row.form, row.accession, row.prior_accession, row.filed_at, row.brief_date, row.status,
+                self._jsonb(row.summary.model_dump(mode="json") if row.summary else {}), row.model,
+                row.input_tokens, row.output_tokens, row.error,
+            ],
+        )  # fmt: skip
+        return str(rows[0]["id"])
+
+    def get_filing_changes(
+        self, brief_date: date, symbols: Iterable[str]
+    ) -> dict[str, list[StoredFilingChange]]:
+        rows = self._all(
+            "select id, symbol, form, accession, prior_accession, filed_at, brief_date, status, summary, model, "
+            "input_tokens, output_tokens, error from public.filing_changes "
+            "where brief_date = %s and status = 'ready' and symbol = any(%s) order by filed_at, accession",
+            [brief_date, list(symbols)],
+        )
+        out: dict[str, list[StoredFilingChange]] = {}
+        for r in rows:
+            try:
+                summary = FilingChangeSummary.model_validate(r["summary"])
+            except ValidationError as exc:
+                log.warning("filing_changes %s %s skipped: %s", r["symbol"], r["accession"], exc)
+                continue
+            out.setdefault(r["symbol"], []).append(
+                StoredFilingChange(**{**r, "id": str(r["id"]), "summary": summary})
+            )
+        return out
 
     def upsert_brief(self, user_id: str, d: date, *, title: str, items: dict[str, Any]) -> BriefRecord:
         rows = self._all(

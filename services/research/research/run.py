@@ -17,6 +17,7 @@ from pydantic import SecretStr
 from research.agents.claude_client import BatchingLLM, LazyClaudeClient, LLMClient, batch_skip_reason
 from research.agents.composer import compose, context_for
 from research.agents.digest_utils import is_degraded, is_limited, is_unavailable
+from research.agents.filing_changes import run_filing_changes
 from research.agents.macro import run_macro
 from research.agents.reviewer import review
 from research.agents.sector import run_sector
@@ -36,7 +37,9 @@ from research.pipeline_runs import StageRun, record_skipped, utc_now
 log = logging.getLogger("research.run")
 
 # PRD v0.5: macro runs before analyze, so the ticker analysts can attach its shared macro items (FR16).
-STAGES = ("collect", "macro", "analyze", "compose", "review", "deliver")
+# Story 8.2: "filings" (what changed in new 10-K/10-Q filings) runs after the analysts, inside the analyze job; its
+# summaries reach the next trading day's brief. It does nothing while both FILING_CHANGES_* switches are off.
+STAGES = ("collect", "macro", "analyze", "filings", "compose", "review", "deliver")
 
 
 def parse_stages(value: str) -> tuple[str, ...]:
@@ -251,6 +254,8 @@ def stage_deadlines(settings: Settings, run_date: date) -> dict[str, datetime]:
         "macro": stage_deadline(run_date, settings.deadline_macro_et),
         "sector": stage_deadline(run_date, settings.deadline_sector_et),
         "analyze": stage_deadline(run_date, settings.deadline_analyze_et),
+        # Story 8.2: inside the analyze job, after the analysts, so it shares their deadline.
+        "filings": stage_deadline(run_date, settings.deadline_analyze_et),
         "compose": stage_deadline(run_date, settings.deadline_compose_et),
         "review": stage_deadline(run_date, settings.deadline_review_et),
     }
@@ -295,6 +300,12 @@ async def run_pipeline(
 ) -> int:
     run_date = resolve_date(args.date)
     stages: tuple[str, ...] = args.stage
+    if "filings" in stages and not settings.feature_active("filing_changes"):
+        # Off by default (F30): no pipeline_runs row (not even "skipped"), no EDGAR call, no model call.
+        log.info(
+            "filings: FILING_CHANGES_ENABLED and FILING_CHANGES_FOUNDER_PREVIEW are false; not running it"
+        )
+        stages = tuple(s for s in stages if s != "filings")
 
     if not settings.pipeline_enabled:
         log.warning("PIPELINE_ENABLED=false; skipping %s", ",".join(stages))
@@ -397,6 +408,17 @@ async def run_pipeline(
             outcome = await asyncio.gather(macro_task, return_exceptions=True) if macro_task else []
         if outcome and isinstance(outcome[0], BaseException):
             raise outcome[0]  # as before the macro step ran concurrently: a crash fails the job
+        if "filings" in research_stages:
+            with StageRun(
+                storage, run_date, "filings", deadline=deadlines.get("filings"), clock=clock
+            ) as run:
+                report = await run_filing_changes(
+                    storage, llm, settings, run_date, profiles, http=http,
+                    budget=BudgetGate(storage, settings, http=http, clock=clock),
+                    deadline=deadlines.get("filings"), clock=clock,
+                )  # fmt: skip
+                run.counts, run.deadline_missed = report.counts, report.deadline_missed
+                run.partial = bool(report.counts.get("errors") or report.counts.get("deferred"))
         if {"compose", "review"} & set(research_stages):
             log.info("llm mode stage=compose,review: %s",
                      "batch first, sync after deadline - BATCH_FALLBACK_MARGIN_MINUTES" if use_batch

@@ -243,6 +243,8 @@ def _evidence(ctx: ComposeContext) -> dict[str, Any]:
         # Every symbol in the brief (all holdings, not just featured ones), so no item lacks its evidence (QA S2).
         "digests": [d.model_dump(mode="json") for d in ctx.evidence_digests.values()],
         "market_digest": ctx.market.model_dump(mode="json") if ctx.market else None,
+        # Story 8.2: the stored summaries behind Company items with category "filing" that link both filings.
+        "filing_changes": ctx.evidence_filing_changes,
     }
 
 

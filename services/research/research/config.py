@@ -164,6 +164,8 @@ INDEX_PROXIES: dict[str, str] = {
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
 PersonalizationMode = Literal["format_only", "goal_aware"]
 ResearchCostMode = Literal["lean", "full"]
+# Founder decision F30: features built before go-live behind `<name>_enabled` / `<name>_founder_preview` switches.
+GatedFeature = Literal["filing_changes"]
 
 # Story 3.12: web searches per research call in each RESEARCH_COST_MODE. "full" is the behaviour before 2026-10-08.
 # Lean halves macro and sector (rounded up) and cuts the analysts to 2, since they also get free news and filings.
@@ -288,6 +290,20 @@ class Settings(BaseSettings):
     # Finnhub's daily candles are not on the free plan, so this stays false until a plan that has them.
     technicals_enabled: bool = False
 
+    # Founder decision F30 (2026-10-09): the E8-E11 features are built before go-live, each behind a switch that is off
+    # by default. `<feature>_enabled` turns one on for everyone (only after go-live, Story 6.7, and the counsel items
+    # it names); `<feature>_founder_preview` turns it on only for readers whose email is in ADMIN_EMAILS.
+    # Story 8.2 (what changed in filings, docs/CONTRACTS.md#filing-changes). While both are false nothing is fetched,
+    # no model call is made, and no brief changes.
+    filing_changes_enabled: bool = False
+    filing_changes_founder_preview: bool = False
+    # The filing-changes call: one per new 10-K or 10-Q of a held stock, shared by every holder.
+    model_filing_changes: str = DEFAULT_MODEL
+    # New 10-K/10-Q filings collected in the last this-many days are picked up if a run missed them.
+    filing_changes_lookback_days: int = Field(default=5, ge=1, le=14)
+    # Comma-separated, any case (the same list as the web app's /admin check). The founder preview uses it.
+    admin_emails: str = ""
+
     finnhub_api_key: SecretStr | None = None
     sec_user_agent: str = "InvestingBrief/0.1 you@example.com"
     sec_min_interval_seconds: float = 0.11  # SEC fair-access limit is 10 req/s
@@ -357,6 +373,25 @@ class Settings(BaseSettings):
     @property
     def sector_search_uses(self) -> int:
         return self._search_uses("sector", self.sector_web_search_max_uses)
+
+    @property
+    def admin_email_set(self) -> frozenset[str]:
+        return frozenset(e.strip().lower() for e in self.admin_emails.split(",") if e.strip())
+
+    def feature_active(self, feature: GatedFeature) -> bool:
+        """True when a gated feature (F30) is on for anyone: everyone, or the founder preview."""
+        return bool(getattr(self, f"{feature}_enabled") or getattr(self, f"{feature}_founder_preview"))
+
+    def feature_visible_to(self, feature: GatedFeature, email: str | None) -> bool:
+        """F30: on for everyone with `<feature>_enabled`; with only `<feature>_founder_preview`, on for readers whose
+        email is in ADMIN_EMAILS. Off for everyone else."""
+        if getattr(self, f"{feature}_enabled"):
+            return True
+        return bool(
+            getattr(self, f"{feature}_founder_preview")
+            and email
+            and email.strip().lower() in self.admin_email_set
+        )
 
     @property
     def search_domains(self) -> tuple[str, ...]:

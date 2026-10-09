@@ -181,6 +181,16 @@ class Filing(_Lenient):
     url: str = ""
 
 
+class FilingRef(_Lenient):
+    """One EDGAR filing as Story 8.2 cites it (docs/CONTRACTS.md#filing-changes)."""
+
+    form: str
+    accession: str  # "0000320193-26-000077"
+    filed_at: str  # YYYY-MM-DD
+    report_date: str = ""  # period end, YYYY-MM-DD
+    url: str  # the primary document on sec.gov
+
+
 class Earnings(_Lenient):
     date: str
     eps_estimate: float | None = None
@@ -437,6 +447,65 @@ class SectorDigest(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Filing changes (filing_changes.summary), Story 8.2, docs/CONTRACTS.md#filing-changes
+# ---------------------------------------------------------------------------
+FilingSectionKey = Literal["risk_factors", "legal_proceedings", "mdna"]
+FilingChangeKind = Literal["added", "removed", "changed"]
+
+
+class FilingChangeEntry(BaseModel):
+    """What the filing-changes call may write for one change. Code checks every passage id and adds the citations."""
+
+    section: FilingSectionKey
+    kind: FilingChangeKind
+    summary: str = Field(description="1-2 plain, descriptive sentences on what the company changed")
+    passage_ids: list[int] = Field(
+        description="The ids of the passages this change summarizes (at least one)"
+    )
+
+
+class FilingChangeOutput(BaseModel):
+    """The structured output of the filing-changes call."""
+
+    overview: str = Field(
+        description="1-2 descriptive sentences on what changed overall, at most 300 characters"
+    )
+    importance: int = Field(description="Significance to the company, 1-5, by the importance rubric")
+    changes: list[FilingChangeEntry]
+
+
+class FilingCitation(BaseModel):
+    filing: Literal["new", "prior"]
+    section_title: str  # e.g. "Item 1A. Risk Factors" as found in that filing
+    url: str
+
+
+class FilingChange(BaseModel):
+    section: FilingSectionKey
+    kind: FilingChangeKind
+    summary: str
+    cites: list[FilingCitation]  # always the section in both filings
+
+
+class FilingChangeSummary(BaseModel):
+    """`filing_changes.summary`: one shared change summary per new 10-K or 10-Q, the same for every holder."""
+
+    symbol: str
+    form: str
+    filing: FilingRef
+    prior: FilingRef
+    headline: str  # built by code from the counts, e.g. "New 10-Q: 2 risk factors added, 1 removed"
+    overview: str
+    importance: int
+    changes: list[FilingChange]
+    sections_compared: list[FilingSectionKey]
+    # Paragraphs where only figures or dates changed; counted, never sent to the model or summarized.
+    figures_only_updates: int = 0
+    # True when the changed passages were cut to the size limit before the call.
+    truncated: bool = False
+
+
+# ---------------------------------------------------------------------------
 # Brief (briefs.items)
 # ---------------------------------------------------------------------------
 class MarketSection(BaseModel):
@@ -488,6 +557,8 @@ class BriefSectionItem(BaseModel):
     source_urls: list[str]
     published_at: str | None = None  # copied from the digest item by code, never model-written (Story 4.12)
     event_date: EventDate | None = None  # copied from the digest item by code (Story 4.13)
+    # Story 8.2: set by code on a filing-change item; the web page links /briefs/filings/<id>.
+    filing_change_id: str | None = None
 
 
 class BriefHolding(BaseModel):

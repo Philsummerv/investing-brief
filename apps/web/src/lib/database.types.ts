@@ -103,6 +103,24 @@ export type TickerDigestRow = {
   created_at: string;
 };
 
+// Story 8.2 (20261009000000_filing_changes.sql). Signed-in users read "ready" rows for their own holdings/watchlist.
+export type FilingChangeRow = {
+  id: string;
+  symbol: string;
+  form: string;
+  accession: string;
+  prior_accession: string | null;
+  filed_at: string;
+  brief_date: string | null;
+  status: "ready" | "no_changes" | "no_prior" | "unparsed" | "failed";
+  summary: Json;
+  model: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  error: string | null;
+  created_at: string;
+};
+
 export type MarketDigestRow = {
   date: string;
   digest: Json;
@@ -341,6 +359,10 @@ export type Database = {
       market_digests: Table<
         MarketDigestRow,
         Pick<MarketDigestRow, "date" | "digest"> & Partial<MarketDigestRow>
+      >;
+      filing_changes: Table<
+        FilingChangeRow,
+        Pick<FilingChangeRow, "symbol" | "form" | "accession" | "filed_at" | "status"> & Partial<FilingChangeRow>
       >;
       briefs: Table<BriefRow, Pick<BriefRow, "user_id" | "date"> & Partial<BriefRow>>;
       deliveries: Table<

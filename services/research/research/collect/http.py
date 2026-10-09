@@ -75,6 +75,13 @@ def retry_delay(
     return min(backoff * 2 ** (attempt - 1) + jitter(0.0, backoff), MAX_RETRY_DELAY_SECONDS)
 
 
+def _json_body(resp: httpx.Response) -> Any:
+    try:
+        return resp.json()
+    except ValueError as exc:
+        raise CollectorError("invalid JSON") from exc
+
+
 async def get_json(
     client: httpx.AsyncClient,
     url: str,
@@ -88,6 +95,53 @@ async def get_json(
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     jitter: Callable[[float, float], float] = random.uniform,
 ) -> Any:
+    return await _get(
+        client, url, _json_body, params=params, headers=headers, attempts=attempts, backoff=backoff,
+        limiter=limiter, sleep=sleep, clock=clock, jitter=jitter,
+    )  # fmt: skip
+
+
+async def get_text(
+    client: httpx.AsyncClient,
+    url: str,
+    *,
+    max_bytes: int,
+    headers: dict[str, str] | None = None,
+    attempts: int = 4,
+    backoff: float = 1.0,
+    limiter: RateLimiter | None = None,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    jitter: Callable[[float, float], float] = random.uniform,
+) -> str:
+    """A text document (an EDGAR filing, Story 8.2), with the same retries as `get_json`. Bodies over `max_bytes`
+    are refused, so one huge exhibit can't exhaust the job's memory."""
+
+    def body(resp: httpx.Response) -> str:
+        if len(resp.content) > max_bytes:
+            raise CollectorError(f"document over {max_bytes} bytes")
+        return resp.text
+
+    return await _get(
+        client, url, body, headers=headers, attempts=attempts, backoff=backoff, limiter=limiter, sleep=sleep,
+        clock=clock, jitter=jitter,
+    )  # fmt: skip
+
+
+async def _get[T](
+    client: httpx.AsyncClient,
+    url: str,
+    parse: Callable[[httpx.Response], T],
+    *,
+    params: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+    attempts: int,
+    backoff: float,
+    limiter: RateLimiter | None,
+    sleep: Callable[[float], Awaitable[None]],
+    clock: Callable[[], datetime],
+    jitter: Callable[[float, float], float],
+) -> T:
     last_error: str = "no attempts made"
     for attempt in range(1, attempts + 1):
         if limiter:
@@ -107,10 +161,7 @@ async def get_json(
             elif resp.status_code >= 400:
                 raise CollectorError(f"HTTP {resp.status_code}")
             else:
-                try:
-                    return resp.json()
-                except ValueError as exc:
-                    raise CollectorError("invalid JSON") from exc
+                return parse(resp)
         if attempt == attempts:
             break
         delay = retry_delay(attempt, backoff=backoff, retry_after=retry_after, jitter=jitter)

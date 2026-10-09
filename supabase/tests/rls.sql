@@ -14,7 +14,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(20);
+select plan(23);
 
 -- ---------------------------------------------------------------------------
 -- Fixtures (as postgres, which bypasses RLS). Signup requires a valid invite (require_invite trigger).
@@ -55,6 +55,11 @@ insert into public.ticker_digests (symbol, date, digest)
 values ('RLSA', '2026-09-01', '{}'), ('RLSB', '2026-09-01', '{}'),
        ('RLSW', '2026-09-01', '{}'), ('RLSX', '2026-09-01', '{}');
 insert into public.market_digests (date, digest) values ('1999-01-01', '{}');
+-- Filing changes (Story 8.2, migration 20261009000000): same scope as digests, and only "ready" rows.
+insert into public.filing_changes (symbol, form, accession, filed_at, status)
+values ('RLSA', '10-Q', 'rls-a-ready', '2026-09-01', 'ready'),
+       ('RLSA', '10-Q', 'rls-a-failed', '2026-09-02', 'failed'),
+       ('RLSB', '10-Q', 'rls-b-ready', '2026-09-01', 'ready');
 
 -- The fixtures exist (sanity check, still as postgres).
 select is(
@@ -143,6 +148,20 @@ select throws_ok(
   'authenticated users cannot write ticker digests'
 );
 
+select results_eq(
+  $$ select accession from public.filing_changes where symbol like 'RLS%' order by accession $$,
+  $$ values ('rls-a-ready'::text) $$,
+  'a user reads only ready filing changes for their own holdings and watchlist'
+);
+
+select throws_ok(
+  $$ insert into public.filing_changes (symbol, form, accession, filed_at, status)
+     values ('RLSA', '10-K', 'rls-a-new', '2026-09-03', 'ready') $$,
+  '42501',
+  null,
+  'authenticated users cannot write filing changes'
+);
+
 select throws_ok(
   $$ select * from public.sector_digests $$,
   '42501',
@@ -181,6 +200,13 @@ select throws_ok(
   '42501',
   null,
   'anon cannot read ticker digests'
+);
+
+select throws_ok(
+  $$ select symbol from public.filing_changes $$,
+  '42501',
+  null,
+  'anon cannot read filing changes'
 );
 
 reset role;

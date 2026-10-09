@@ -102,6 +102,19 @@ SIGNAL_WORDS = re.compile(
     re.I,
 )
 
+# Story 8.2 AC2: a filing-change summary says what changed, never whether it is good or bad for the company or the
+# stock. Checked by code on every summary before it is stored (the brief item then passes the full reviewer too).
+JUDGMENT_WORDS = re.compile(
+    r"\b(?:good|bad|great|positive|negative|encouraging|worrying|reassuring) (?:news|sign|signal)s?\b"
+    r"|\bred flags?\b|\bwarning signs?\b"
+    r"|\b(?:positive|negative|good|bad|great|terrible|favou?rable|unfavou?rable) for (?:the )?(?:stock|shares|"
+    r"company|investors|shareholders|holders)\b"
+    # Not "concerning" or "promising": both are also ordinary verbs ("a risk factor concerning tariffs").
+    r"|\b(?:encouraging|worrying|alarming|reassuring|troubling|bullish|bearish)\b"
+    r"|\b(?:strengthens|weakens|improves|hurts|helps) (?:the )?(?:investment case|outlook for the stock)\b",
+    re.I,
+)
+
 # docs/CONTRACTS.md "Advice policy". format_only (the default, and every prompt that produces content
 # shared across users) must not carry the personal-relevance allowance at all.
 ADVICE_POLICY_FORMAT_ONLY = f"""\
