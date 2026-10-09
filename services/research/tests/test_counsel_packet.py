@@ -35,6 +35,10 @@ FOUNDER = {
     "display_name": "Pat Founder",
     "phone_e164": "+14155550123",
 }
+# Fake link tokens, built at run time so no token-shaped literal sits in the source (secret scanners flag them).
+UNSUB_TOKEN = "unsubtoken" + "-x" * 8
+TRACK_TOKEN = "trackedlink" + "-y" * 8
+
 OTHER = {
     "user_id": "22222222-2222-4222-8222-222222222222",
     "email": "friend@gmail.com",
@@ -88,10 +92,10 @@ def brief(user: dict, day: str, **over: object) -> dict:
         "user_id": user["user_id"],
         "date": date.fromisoformat(day),
         "title": "Your brief",
-        "markdown": f"Hi {user['display_name']}, your brief. Unsubscribe: https://app.example.com/unsubscribe?token=abcDEF123456.0f9e8d7c6b5a",
+        "markdown": f"Hi {user['display_name']}, your brief. Unsubscribe: https://app.example.com/unsubscribe?token={UNSUB_TOKEN}",
         "html": f"<p>Hi {user['display_name']}</p><p>Sent to {user['email']}</p>"
-        '<a href="https://investingbrief.ai/api/unsubscribe?token=MTExMTExMTEtMTExMS.deadbeefcafe1234">x</a>'
-        '<a href="https://investingbrief.ai/r/eyJ1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbSJ9.sig123">y</a>',
+        f'<a href="https://investingbrief.ai/api/unsubscribe?token={UNSUB_TOKEN}">x</a>'
+        f'<a href="https://investingbrief.ai/r/{TRACK_TOKEN}">y</a>',
         "sms_text": "AAPL reported results.",
         "items": four_section_items(),
         "review_status": "passed",
@@ -193,7 +197,14 @@ def test_packet_contents_and_redaction(tmp_path: Path) -> None:
     text = all_text(out)
     # Nothing from the other user, and none of the founder's identifiers.
     assert "FRIEND" not in text and "Sam Friend" not in text and "friend@gmail.com" not in text
-    for secret in (FOUNDER["email"], "Pat Founder", FOUNDER["user_id"], "(415) 555-0123", "deadbeefcafe1234"):
+    for secret in (
+        FOUNDER["email"],
+        "Pat Founder",
+        FOUNDER["user_id"],
+        "(415) 555-0123",
+        UNSUB_TOKEN,
+        TRACK_TOKEN,
+    ):
         assert secret not in text
     assert "[Reader A email]" in text and "token=REDACTED" in text and "/r/REDACTED" in text
     assert "CIK 0000320193" in text  # filing numbers are not mistaken for phone numbers
