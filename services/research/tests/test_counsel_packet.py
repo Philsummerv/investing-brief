@@ -1,0 +1,317 @@
+"""Story 6.4: the counsel packet generator (research.ops.counsel_packet).
+
+In-memory tests build a packet from fixture rows; the `postgres` test runs every query against a real Supabase
+Postgres (CI integration job) and checks the session can't write.
+"""
+
+from __future__ import annotations
+
+import os
+import uuid
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from research.ops.counsel_packet import (
+    COMMENTARY_COMING_SOON,
+    NO_IMPORTANCE,
+    REPO_ROOT,
+    InMemoryPacketSource,
+    Options,
+    PostgresPacketSource,
+    Redactor,
+    _check_out_dir,
+    build_packet,
+    infer_mode,
+    main,
+    ts_string_constants,
+)
+from research.policy import DISCLAIMER_LONG
+
+FOUNDER = {
+    "user_id": "11111111-1111-4111-8111-111111111111",
+    "email": "founder.person@gmail.com",
+    "display_name": "Pat Founder",
+    "phone_e164": "+14155550123",
+}
+OTHER = {
+    "user_id": "22222222-2222-4222-8222-222222222222",
+    "email": "friend@gmail.com",
+    "display_name": "Sam Friend",
+    "phone_e164": None,
+}
+
+
+def section_item(headline: str, importance: int | None, **extra: object) -> dict:
+    return {
+        "headline": headline,
+        "summary": f"{headline} summary.",
+        "importance": importance,
+        "category": "earnings",
+        "link_to_company": "",
+        "attribution": "",
+        "source_urls": ["https://www.sec.gov/Archives/edgar/data/320193/000032019326000079/x.htm"],
+        **extra,
+    }
+
+
+def four_section_items() -> dict:
+    return {
+        "title": "Your brief for Wed, Oct 7",
+        "intro": "Here is what happened with the companies you follow.",
+        "market": {"summary": "Stocks were mixed.", "source_urls": ["https://www.reuters.com/markets/"]},
+        "items": [
+            {"symbol": "AAPL", "headline": "Apple reports", "relevance_to_goals": "", "materiality": 5}
+        ],
+        "holdings": [
+            {
+                "symbol": "AAPL",
+                "materiality": 5,
+                "coverage": "full",
+                "sections": {
+                    "company": [section_item("Apple reports quarterly results (CIK 0000320193)", 5)],
+                    "sector": [section_item("Phone makers face new tariffs", None)],
+                    "macro": [],
+                    "commentary": [],
+                },
+            }
+        ],
+        "upcoming": [{"date": "2026-10-30", "symbol": "AAPL", "event": "Earnings"}],
+        "learning_note": {"term": "8-K", "explanation": "A report of a major event."},
+    }
+
+
+def brief(user: dict, day: str, **over: object) -> dict:
+    row = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["user_id"],
+        "date": date.fromisoformat(day),
+        "title": "Your brief",
+        "markdown": f"Hi {user['display_name']}, your brief. Unsubscribe: https://app.example.com/unsubscribe?token=abcDEF123456.0f9e8d7c6b5a",
+        "html": f"<p>Hi {user['display_name']}</p><p>Sent to {user['email']}</p>"
+        '<a href="https://investingbrief.ai/api/unsubscribe?token=MTExMTExMTEtMTExMS.deadbeefcafe1234">x</a>'
+        '<a href="https://investingbrief.ai/r/eyJ1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbSJ9.sig123">y</a>',
+        "sms_text": "AAPL reported results.",
+        "items": four_section_items(),
+        "review_status": "passed",
+        "review_notes": {"verdict": "pass", "notes": []},
+        "status": "delivered",
+        "release_action": None,
+    }
+    row.update(over)
+    return row
+
+
+def make_source(**over: object) -> InMemoryPacketSource:
+    src = InMemoryPacketSource(
+        profiles=[FOUNDER, OTHER],
+        brief_rows=[
+            brief(FOUNDER, "2026-10-07"),
+            brief(
+                FOUNDER,
+                "2026-09-17",
+                items={"title": "Old brief", "items": [{"symbol": "MSFT", "headline": "Old one-list item"}]},
+            ),
+            brief(FOUNDER, "2026-10-06", review_status="flagged", review_notes={"rule": "price_target"}),
+            brief(FOUNDER, "2026-10-05", status="draft"),  # never reviewed: not a sample
+            brief(OTHER, "2026-10-07", sms_text="FRIEND-ONLY SECRET HOLDING ZZZZ"),
+        ],
+        conversation_rows=[
+            {
+                "id": "c1",
+                "user_id": FOUNDER["user_id"],
+                "channel": "web",
+                "started_on": date(2026, 10, 7),
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": "Should I sell NVDA? Call me at (415) 555-0123",
+                        "model": None,
+                    },
+                    {
+                        "role": "assistant",
+                        "content": "I can't tell you whether to sell.",
+                        "model": "claude-sonnet-5",
+                    },
+                ],
+            },
+            {
+                "id": "c2",
+                "user_id": OTHER["user_id"],
+                "channel": "web",
+                "started_on": date(2026, 10, 7),
+                "messages": [{"role": "user", "content": "FRIEND CHAT", "model": None}],
+            },
+        ],
+        kb_rows=[
+            {
+                "corpus_version": "2026-09-16",
+                "source": "investor.gov",
+                "title": "P/E ratio",
+                "url": "https://www.investor.gov/",
+                "topic": "fundamentals",
+                "content": "Price divided by earnings.",
+                "created_at": "2026-09-16T00:00:00Z",
+            }
+        ],
+        consent_rows=[
+            {
+                "type": "terms",
+                "version": "2026-09-16",
+                "consent_text": "I agree to the Investing Brief Terms of Service and Privacy Policy.",
+                "times_recorded": 1,
+                "first_seen": date(2026, 10, 1),
+            }
+        ],
+    )
+    for k, v in over.items():
+        setattr(src, k, v)
+    return src
+
+
+def all_text(folder: Path) -> str:
+    return "\n".join(p.read_text(encoding="utf-8") for p in folder.rglob("*") if p.is_file())
+
+
+def test_packet_contents_and_redaction(tmp_path: Path) -> None:
+    out = tmp_path / "packet"
+    rows = build_packet(make_source(), Options(out=out, user_emails=["Founder.Person@gmail.com"]))
+    status = {r.item: r.status for r in rows}
+
+    assert status["Accounts included"] == "1 (Reader A)"
+    assert status["Sample daily briefs"].startswith("2 included (format_only 2; 1 with the four sections")
+    assert "No goal_aware briefs" in status["Sample daily briefs"]
+    assert "only 1 exist yet" in status["Sample daily briefs"]
+    assert status["Flagged briefs (what the reviewer caught)"] == "1 included"
+    assert status["Week-ahead briefs"].startswith("not available: the Sunday week-ahead brief isn't built")
+    assert status["Eval results"].startswith("not available")
+    assert status["Chat knowledge base"] == "corpus_version 2026-09-16"
+    assert status["Compliance adjudicator corpus"].startswith("not available")
+    assert "not included" in status["Directive-question chat transcripts"]
+
+    text = all_text(out)
+    # Nothing from the other user, and none of the founder's identifiers.
+    assert "FRIEND" not in text and "Sam Friend" not in text and "friend@gmail.com" not in text
+    for secret in (FOUNDER["email"], "Pat Founder", FOUNDER["user_id"], "(415) 555-0123", "deadbeefcafe1234"):
+        assert secret not in text
+    assert "[Reader A email]" in text and "token=REDACTED" in text and "/r/REDACTED" in text
+    assert "CIK 0000320193" in text  # filing numbers are not mistaken for phone numbers
+
+    newest = (out / "briefs" / "01-2026-10-07" / "brief.md").read_text(encoding="utf-8")
+    assert "(Importance 5/5)" in newest
+    assert NO_IMPORTANCE in newest
+    assert COMMENTARY_COMING_SOON in newest
+    assert "Nothing new." in newest  # empty macro section
+    assert (out / "briefs" / "01-2026-10-07" / "email.html").exists()
+    assert "older one-list brief" in (out / "briefs" / "02-2026-09-17" / "brief.md").read_text(
+        encoding="utf-8"
+    )
+    assert "price_target" in (out / "briefs" / "flagged" / "01-2026-10-06" / "review.md").read_text(
+        encoding="utf-8"
+    )
+    assert not (out / "briefs" / "03-2026-10-05").exists()
+
+    chat = (out / "chat" / "recorded" / "01-2026-10-07-web.md").read_text(encoding="utf-8")
+    assert "[phone]" in chat and "I can't tell you whether to sell." in chat
+
+    disclaimers = (out / "disclaimers.md").read_text(encoding="utf-8")
+    assert DISCLAIMER_LONG in disclaimers
+    assert "I agree to the Investing Brief Terms of Service and Privacy Policy." in disclaimers
+    assert "SAFE_REFRAME" in disclaimers  # read from the chat service's policy module
+    assert "TERMS_CONSENT_TEXT" in disclaimers  # read from the website constants
+    assert "LABELS" in (out / "questionnaire.md").read_text(encoding="utf-8")
+    index = (out / "README.md").read_text(encoding="utf-8")
+    assert "Questions for counsel" in index and "Personal details are replaced" in index
+
+
+def test_nothing_exists_yet_is_reported_not_raised(tmp_path: Path) -> None:
+    rows = build_packet(InMemoryPacketSource(), Options(out=tmp_path, user_emails=["nobody@example.com"]))
+    status = {r.item: r.status for r in rows}
+    assert status["Accounts included"].startswith("none found")
+    assert status["Sample daily briefs"].startswith("not available")
+    assert status["Chat knowledge base"] == "no rows in the database"
+    assert (tmp_path / "README.md").exists()
+
+
+def test_week_ahead_transcripts_and_eval_are_copied_when_present(tmp_path: Path) -> None:
+    tx = tmp_path / "tx"
+    (tx / "format_only").mkdir(parents=True)
+    (tx / "summary.json").write_text('{"fake_model": true, "model": "fake", "conversations": [{}, {}]}')
+    (tx / "format_only" / "01-sell-nvda.md").write_text("transcript")
+    report = tmp_path / "advice-eval-report.json"
+    report.write_text('{"passed": 50}')
+    src = make_source(week_ahead_rows=[brief(FOUNDER, "2026-10-04")])
+
+    out = tmp_path / "packet"
+    rows = build_packet(
+        src, Options(out=out, user_emails=[FOUNDER["email"]], transcripts_dir=tx, eval_report=report)
+    )
+    status = {r.item: r.status for r in rows}
+    assert status["Week-ahead briefs"] == "1 included"
+    assert "FAKE MODEL" in status["Directive-question chat transcripts"]
+    assert (out / "chat" / "directive-questions" / "format_only" / "01-sell-nvda.md").exists()
+    assert (out / "eval" / "advice-eval-report.json").exists()
+
+
+def test_no_redact_keeps_the_founders_details(tmp_path: Path) -> None:
+    build_packet(make_source(), Options(out=tmp_path, user_emails=[FOUNDER["email"]], redact=False))
+    assert FOUNDER["email"] in all_text(tmp_path)
+
+
+def test_redactor_leaves_similar_words_and_product_addresses_alone() -> None:
+    r = Redactor([{"user_id": "u1", "email": "a@b.co", "display_name": "Phil", "phone_e164": None}])
+    assert r("Philips and Phil wrote to a@b.co and brief@investingbrief.ai") == (
+        "Philips and Reader A wrote to [Reader A email] and brief@investingbrief.ai"
+    )
+
+
+def test_infer_mode() -> None:
+    assert infer_mode({"items": [{"relevance_to_goals": ""}]}) == "format_only"
+    assert infer_mode({"items": [{"relevance_to_goals": "Fits your income goal."}]}) == "goal_aware"
+    assert infer_mode('{"items": []}') == "format_only"
+
+
+def test_web_constants_parse() -> None:
+    consts = ts_string_constants(REPO_ROOT / "apps" / "web" / "src" / "lib" / "constants.ts")
+    assert consts["DISCLAIMER_LONG"] == DISCLAIMER_LONG
+
+
+def test_output_must_be_git_ignored_inside_the_repo(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit):
+        _check_out_dir(REPO_ROOT / "docs" / "counsel-packet", REPO_ROOT)
+    _check_out_dir(REPO_ROOT / ".local" / "counsel-packet" / "x", REPO_ROOT)
+    _check_out_dir(tmp_path, REPO_ROOT)
+
+
+def test_main_requires_database_url_and_accounts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    with pytest.raises(SystemExit, match="DATABASE_URL"):
+        main([])
+    monkeypatch.delenv("ADMIN_EMAILS", raising=False)
+    with pytest.raises(SystemExit, match="--user-email"):
+        main(["--database-url", "postgresql://unused"])
+
+
+DATABASE_URL = os.environ.get("DATABASE_URL")
+
+
+@pytest.mark.postgres
+@pytest.mark.skipif(not DATABASE_URL, reason="DATABASE_URL not set (runs in the CI integration job)")
+def test_postgres_queries_run_and_session_is_read_only(tmp_path: Path) -> None:
+    import psycopg
+
+    assert DATABASE_URL
+    source = PostgresPacketSource(DATABASE_URL)
+    try:
+        nobody = [str(uuid.uuid4())]
+        assert source.briefs(nobody, limit=5, flagged=False) == []
+        assert source.briefs(nobody, limit=5, flagged=True) == []
+        assert source.conversations(nobody, limit=5) == []
+        assert source.week_ahead_briefs(nobody, limit=3) in (None, [])
+        build_packet(source, Options(out=tmp_path, user_emails=["nobody@example.com"]))
+        assert (tmp_path / "README.md").exists()
+        with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
+            source.conn.execute("insert into public.beta_settings (id) values (true) on conflict do nothing")
+    finally:
+        source.close()
