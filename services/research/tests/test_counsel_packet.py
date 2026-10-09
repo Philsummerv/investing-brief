@@ -516,3 +516,28 @@ def test_two_lookalike_research_items_are_ambiguous_not_paired() -> None:
     )
     # The exact copy is still found; the re-worded one could have come from either item, so it isn't paired.
     assert (cmp.compared, cmp.identical, cmp.ambiguous, len(cmp.reworded)) == (2, 1, 1, 0)
+
+
+def test_accented_names_in_review_notes_and_phones_before_punctuation(tmp_path: Path) -> None:
+    jose = {**FOUNDER, "display_name": "José Núñez"}
+    flagged = brief(
+        jose, "2026-10-06", review_status="flagged", review_notes={"note": "Mentions José Núñez by name"}
+    )
+    src = make_source(profiles=[jose], brief_rows=[flagged])
+    build_packet(src, Options(out=tmp_path, user_emails=[jose["email"]]))
+    review = (tmp_path / "briefs" / "flagged" / "01-2026-10-06" / "review.md").read_text(encoding="utf-8")
+    assert "José" not in review and "Núñez" not in review and "Mentions Reader A by name" in review
+
+    r = Redactor([])
+    assert r("text me at 6505551234. Or 6505551234, thanks") == "text me at [phone]. Or [phone], thanks"
+    assert r("ratio 1.6505551234 and 6505551234.5") == "ratio 1.6505551234 and 6505551234.5"
+
+
+def test_index_says_when_the_transcript_call_limit_was_hit(tmp_path: Path) -> None:
+    tx = tmp_path / "tx"
+    tx.mkdir()
+    (tx / "summary.json").write_text('{"model": "m", "conversations": [], "usage": {"cap_reached": true}}')
+    rows = build_packet(
+        make_source(), Options(out=tmp_path / "p", user_emails=[FOUNDER["email"]], transcripts_dir=tx)
+    )
+    assert "CALL LIMIT REACHED" in {r.item: r.status for r in rows}["Directive-question chat transcripts"]

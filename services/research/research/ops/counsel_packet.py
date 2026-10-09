@@ -236,7 +236,8 @@ _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _PHONE = re.compile(r"(?<![\w/])(?:\+\d{10,15}|\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4})(?!\w)")
 # A bare US number (4155550123): area code and exchange start with 2-9 (NANP). Zero-padded CIKs start with 0 and
 # accession numbers are longer, so they are left alone.
-_BARE_PHONE = re.compile(r"(?<![\w/.,$-])[2-9]\d{2}[2-9]\d{6}(?![\w.,])")
+# A trailing "." or "," still counts ("text me at 6505551234."), unless a digit follows (a decimal).
+_BARE_PHONE = re.compile(r"(?<![\w/.,$-])[2-9]\d{2}[2-9]\d{6}(?!\w)(?![.,]\d)")
 _TOKEN_PARAM = re.compile(r"((?:token|sig)=)[A-Za-z0-9._~%-]{12,}")
 _TRACKED_LINK = re.compile(r"(/r/)[A-Za-z0-9._~-]{12,}")
 _KEEP_EMAIL_DOMAINS = ("investingbrief.ai", "example.com")  # the product's own sender, test addresses
@@ -429,7 +430,12 @@ def render_review(brief: dict[str, Any]) -> str:
         f"- **Result:** {brief.get('review_status')}",
         "",
     ]
-    lines += ["```json", json.dumps(notes, indent=2, default=str) if notes else "null", "```", ""]
+    lines += [
+        "```json",
+        json.dumps(notes, indent=2, default=str, ensure_ascii=False) if notes else "null",
+        "```",
+        "",
+    ]
     return "\n".join(lines)
 
 
@@ -958,6 +964,10 @@ def build_packet(source: PacketSource, opts: Options) -> list[Row]:
         shutil.copytree(opts.transcripts_dir, out / "chat" / "directive-questions", dirs_exist_ok=True)
         summary = json.loads((opts.transcripts_dir / "summary.json").read_text(encoding="utf-8"))
         note = " FAKE MODEL: placeholders only, rerun with --real" if summary.get("fake_model") else ""
+        if (summary.get("usage") or {}).get("cap_reached"):
+            note += (
+                " CALL LIMIT REACHED (--max-calls): later answers are error text, rerun with a higher limit"
+            )
         rows.append(
             Row(
                 "Directive-question chat transcripts",
