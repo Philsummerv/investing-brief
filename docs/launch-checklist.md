@@ -151,7 +151,13 @@ this page). Asking for items 1-7 and 21-22 in one engagement is the cheapest way
     showing their prices to other people, often per reader)?
   - Does sending the data **by email** count as "display" under the license (some licenses cover a website only)?
     The same question for text messages, later.
+  - May **AI-written text built from your numbers** be shown to readers? Our briefs are written by an AI model
+    that reads the vendor's data, and some vendors' terms limit AI use or "derived" output that contains their
+    data (Massive's terms do, for example).
+- **Where to start:** the analyst's pick for the beta is Tiingo's redistribution plan; check the three answers
+  above before signing.
 - **Required:** yes. **Status:** Not started. **Exchange fees included?** ______ **Email counts as display?** ______
+  **AI-written text allowed?** ______
   **Vendor and plan:** __________ **Signed by:** __________
   **Date:** __________
 
@@ -305,4 +311,4 @@ been switched on), questionnaire screenshots (a script still to write, run in Gi
 | Date | Change | Author |
 |---|---|---|
 | 2026-10-09 | First version: Story 6.4 AC1, AC5, AC6 and Story 6.7 AC4 items, the packet steps | Dev agent (Story 6.4) |
-| 2026-10-09 | Item 1: what is and isn't the same for every reader (checked in the code); vendor questions in item 9; new items 21 (state registration) and 22 (LLC) | Dev agent (Story 6.4) |
+| 2026-10-09 | Item 1: what is and isn't the same for every reader (checked in the code); vendor questions in item 9 (exchange fees, email as display, AI-written text from their data); new items 21 (state registration) and 22 (LLC) | Dev agent (Story 6.4) |
