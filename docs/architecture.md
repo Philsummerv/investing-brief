@@ -38,6 +38,7 @@ Python services are hand-rolled `hatchling` packages.
 | 2026-10-04 | 0.1.9 | Brief writing on Haiku 4.5 (F7 amended): `MODEL_COMPOSER` defaults to `claude-haiku-4-5`; request building is model-aware via `MODEL_CAPABILITIES` (§3 LLM model row). | Winston (Architect) |
 | 2026-10-05 | 0.1.10 | First scheduled run (2026-10-05): macro was cut off at its 05:05 soft deadline. Macro now runs alongside the sector step with a 05:15 deadline, a 15-minute attempt timeout and one retry; sector and analyst calls use the Batches API when there is time, with the usual sync fallback (§5.2). | Winston (Architect) |
 | 2026-10-08 | 0.1.11 | Story 3.12 (founder cost request): schedule an hour earlier (collect 03:30, analyze + macro 03:45, macro/sector soft deadline 04:35, research batch cutoffs 04:25 / 05:15, analyze job timeout 125 min) so batches get 40+ minutes; crons built from `*_START_ET` settings. `RESEARCH_COST_MODE` (lean default: fewer web searches) and the repeat filter (`REPEAT_FILTER_ENABLED`, memory = earlier `ticker_digests`). All reversible by env (§3 Analyze row, §16 Scheduler row, CONTRACTS §repeat-filter). | James (Dev) |
+| 2026-10-09 | 0.1.12 | Story 8.2 (PRD F30, built before go-live behind switches): §5.2 `filings` stage row and CLI stages, new §5.6 filing changes (flow, switches, why after the analysts), §9 migration `20261009000000_filing_changes.sql` and RLS row. `infra/deploy.sh`: the analyze job runs `analyze,macro,filings`; `FILING_CHANGES_*` env. | Winston (Architect), via Dev (James) |
 
 ---
 
@@ -232,13 +233,14 @@ Tables are defined in `supabase/migrations/`. JSON column shapes are in `docs/CO
   matcher must exclude every public token route: `/unsubscribe`, `/api/unsubscribe`, `/r/`.
 
 ### 5.2 Research service (`services/research`, Cloud Run Jobs)
-The CLI entry point is `python -m research.run --stage {collect,analyze,macro,compose,review,deliver,all} --date --user --symbols --dry-run --fixtures --no-batch --force`.
+The CLI entry point is `python -m research.run --stage {collect,macro,analyze,filings,compose,review,deliver,all} --date --user --symbols --dry-run --fixtures --no-batch --force`.
 
 | Stage | Module | Model use | Output |
 |---|---|---|---|
 | Collect | `collect/collector.py`, `edgar.py` (≤ 10 req/s global limiter, `SEC_USER_AGENT`), `market_data.py` (`MarketDataProvider` protocol), `finnhub.py` | none | `raw_ticker_data` |
 | Analyze | `agents/ticker_analyst.py` | Research call with `web_search_20260209` (`allowed_domains` = `SEARCH_DOMAINS`, `max_uses` per `RESEARCH_COST_MODE`: lean 2 / full 5, macro 4 / 8, sector 2 / 3, each overridable by `*_WEB_SEARCH_MAX_USES`; sector and macro search the same list). *(Story 3.12)* While `REPEAT_FILTER_ENABLED`, the analyst's user turn lists the ticker's items from the last `REPEAT_LOOKBACK_DAYS` digests and `finalize_digest` drops repeats (CONTRACTS §repeat-filter). The search list is reputable news and primary sources; a domain that blocks the crawler is removed automatically and should be pruned from config (CONTRACTS §source-domains). `SEARCH_DOMAINS` is `SOURCE_DOMAINS` minus `CRAWLER_BLOCKED_DOMAINS` (sites that block Anthropic's crawler; web search rejects a request that lists one). If the API still names a blocked site, the call is retried once without it and a WARNING (`web_search dropped crawler-blocked domains: ...`) lists the dropped domains; it never retries with an unrestricted search. `SOURCE_DOMAINS`, which keeps those sites, is the citation allow-list (`clean_sources`, reviewer), then a structuring call with JSON schema output. Quiet tickers and funds skip the LLM. **Hybrid batches (founder decision 2026-10-05):** in a scheduled run the sector and analyst calls go to the Batches API first (`BatchingLLM`, 50% off): concurrent research calls share one batch, then their structuring calls. Research batches are waited for until `BATCH_CUTOFF_SECTOR_ET` (04:25) / `BATCH_CUTOFF_ANALYZE_ET` (05:15; Story 3.12, were 05:05 / 05:20), structuring batches until stage deadline − 10 min; whatever isn't back runs synchronously (`LLM_SYNC_CONCURRENCY` 8). `RESEARCH_BATCH_ENABLED=false` makes every call synchronous (compose and review too); manual runs (`--no-batch`, `--ignore-deadlines`) are synchronous for sector and analysts. A batch is only submitted with at least `BATCH_MIN_WAIT_MINUTES` (8) to wait; a stage that starts later than its cutoff − 8 min runs all sync, and a cancelled batch is drained for at most 45 s. Each stage logs `llm mode stage=...` with the mode and the reason. The analysts can't start with macro and sector: their prompt carries the macro and sector items, and sector items decide which quiet tickers wake (F17). | `ticker_digests` |
 | Macro | `agents/macro.py` | One research + structure call, always synchronous (one call pair a day; a batch would save about $0.15 and could outlast the window). Runs alongside the sector step from 03:45 with soft deadline 04:35 (Story 3.12; was 04:45 / 05:15); an attempt is cut off after `MACRO_ATTEMPT_TIMEOUT_MINUTES` (15) and retried once if `MACRO_MIN_RETRY_MINUTES` (6) remain. The analysts wait for it. Index proxies SPY/QQQ/DIA/IWM. | `market_digests` |
+| Filings *(Story 8.2; off by default)* | `agents/filing_changes.py`, `collect/filing_sections.py`, `collect/edgar.py` | One synchronous structured call per new 10-K/10-Q of a held stock (`MODEL_FILING_CHANGES`, Sonnet 5), on only the changed passages that code found. Runs in the `research-analyze` job after the analysts, under the analyze deadline. See §5.6. | `filing_changes` |
 | Compose | `agents/composer.py` | Message Batches (sync with `--no-batch` or the deadline fallback). Mode-aware context. | `briefs` (draft) |
 | Review | `agents/reviewer.py`, `policy.py` | Regex pre-check, then an LLM verdict. One rewrite, then flag. Render check (disclaimer, footer, unsubscribe). | `briefs` ready or flagged |
 | Deliver | `deliver/deliverer.py`, `email.py` (Resend, `Idempotency-Key`, List-Unsubscribe headers), `sms.py`, `render.py` (Jinja + GSM-7) | none | `deliveries`, brief status |
@@ -251,6 +253,35 @@ Shared pieces:
 - `db.py`: `Storage` protocol, with a Postgres implementation and an in-memory one.
 - `models.py`: pydantic mirrors of CONTRACTS.
 - Locks: Postgres advisory locks (`pg_try_advisory_lock(hashtext('deliver:<brief_id>'))`).
+
+### 5.6 Filing changes (Story 8.2; PRD F24, F30)
+Contract: CONTRACTS §filing-changes. Built before go-live and **off by default** (F30): `FILING_CHANGES_ENABLED`
+(everyone) and `FILING_CHANGES_FOUNDER_PREVIEW` (readers whose email is in `ADMIN_EMAILS`). With both false, `run.py`
+drops the `filings` stage before anything else, so there is no `pipeline_runs` row, no EDGAR call and no model call,
+and the composer never reads `filing_changes`. `Settings.feature_active` / `feature_visible_to` are the pattern for the
+next E8–E11 features.
+
+Flow, inside the `research-analyze` job (`--stage analyze,macro,filings`), after the analysts:
+1. **Scope:** held symbols of the readers the switches allow (no watchlist names, no ETFs or funds).
+2. **Candidates:** 10-K/10-Q filings (no `/A`) in `raw_ticker_data` for the last `FILING_CHANGES_LOOKBACK_DAYS`
+   days with no `filing_changes` row, oldest first. A network failure leaves no row, so the next run retries.
+3. **Prior filing:** from the submissions list the collector already reads: previous 10-K; for a 10-Q the same
+   quarter a year earlier, else the previous 10-Q.
+4. **Code diff:** both main documents through `EdgarClient.document` (same User-Agent and 10 req/s limiter as
+   collect, 25 MB cap). `filing_sections.compare_filings` keeps Risk Factors, Legal Proceedings and MD&A, finds
+   added / removed / reworded paragraphs, drops figure-only updates, and caps the passages (about 20k tokens).
+5. **One model call** with a JSON schema; code checks ids, sections, lengths, importance, advice phrases and judgment
+   words (`policy.JUDGMENT_WORDS`), one retry, else `failed`. The headline is built by code from the counts.
+6. **Store** one row (`brief_date` = next trading day). Budget gate before each filing; no new filing after the
+   analyze deadline − 10 min.
+7. **Compose (next trading day):** `context_for` loads ready rows only for readers the switches allow; the item goes
+   first in Company with both filings as sources and `filing_change_id`; the reviewer gets the summaries as evidence.
+8. **Web:** `/briefs/filings/[id]` (protected by the `/briefs` prefix) reads the row under RLS (own holdings and
+   watchlist, `ready` only).
+
+Why after the analysts and not before: it keeps the brief's critical path unchanged (the analysts and macro keep their
+time), the 05:45 deadline has 20-30 minutes of slack on a normal day, and AC5 shows the summary the next trading day
+anyway. Why synchronous: a few filings a day, seasonal; a batch would save about $0.03 per filing and add waiting.
 
 ### 5.3 Chat service (`services/chat`, Cloud Run Service)
 
@@ -595,6 +626,7 @@ The schema is defined in the migrations. **Never edit an applied migration. Add 
 | `20260916010000_beta_ops.sql` | C4 consent types; C12 consent detach + `user_hash` trigger and backfill; C14 `consents.channel_address`; C13 profile column guard; email sync from auth; email suppression columns; `deliveries.status += complained`; brief release audit + `ready_at`; `invites` (token hash, optional email) + `require_invite`/`accept_invite` triggers on `auth.users` + service-role `create_invite()`; `pipeline_runs` + `pipeline_stage_latest`; `llm_usage` + `llm_spend_daily`; `ops_alerts`; `link_clicks`; `issue_reports`; RLS and grants. |
 | `20260916020000_delay_notice.sql` | F2: `delay_notices` (claim-before-send, unique partial index `(user_id, notice_date, channel) where status <> 'failed'`, `reason` check = flagged only until P1 is decided) + `briefs.delay_notice_sent_at`; service role only |
 | `20260916030000_qa_fixes.sql` | QA: `briefs` RLS replaced by `"own viewable briefs read"` (viewable rows only); `brief_day_states(p_from, p_to)` security-definer day metadata for the caller (no content); SMS-001 `consents.user_hash` nullable with `consents_subject_check` (no-account `sms_opt_out`/`sms_opt_in` with `channel_address`); index `(channel_address, created_at desc)`; service-role `sms_number_opted_out(phone)` |
+| `20261009000000_filing_changes.sql` | Story 8.2: `filing_changes` (one row per `(symbol, accession)`, status check, `summary` jsonb, `brief_date` index); RLS select for `ready` rows of the caller's own holdings/watchlist, no writes for API roles, nothing for anon; `llm_usage` and `pipeline_runs` stage checks add `filings` (CONTRACTS §filing-changes). |
 | `20261003000000_digest_read_scope.sql` | QA L1: `ticker_digests` read policy limited to the caller's own holdings and watchlist (was every signed-in user); `market_digests` stays readable; API roles can't write either, anon gets nothing (CONTRACTS §digest-access) |
 
 **RLS matrix:**
@@ -609,6 +641,7 @@ The schema is defined in the migrations. **Never edit an applied migration. Add 
 | issue_reports | none | select + insert own (triage fields must be empty) | all |
 | securities, market_digests | none | select | all |
 | ticker_digests | none | select only for symbols in own holdings or watchlist (CONTRACTS §digest-access, `20261003000000`) | all |
+| filing_changes | none | select only `ready` rows for symbols in own holdings or watchlist (`20261009000000`) | all |
 | raw_ticker_data, sector_digests, kb_chunks, invites, pipeline_runs, llm_usage, ops_alerts, link_clicks, delay_notices (+ views) | none | none | all |
 
 The migration was checked on a throwaway PostgreSQL 18 instance with a stub `auth` schema. It applies
