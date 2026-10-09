@@ -13,7 +13,7 @@ email or letter (keep it outside the code repository; just note where it is).
 
 | # | Item | Who does it | Required? | Status |
 |---|---|---|---|---|
-| 1 | Securities lawyer: the daily brief and chat as they are today (`format_only`) | Lawyer | Required | Not started |
+| 1 | Securities lawyer: the daily brief and chat as they are today (`format_only`), starting with "is a brief built from your holdings impersonal?" | Lawyer | Required | Not started |
 | 2 | Securities lawyer: importance ratings (1-5) | Lawyer | Required | Not started |
 | 3 | Securities lawyer: the reference library and its test set (compliance corpus) | Lawyer | Required once built | Not built yet |
 | 4 | Securities lawyer: Market commentary section | Lawyer | Only to turn commentary on | Not started |
@@ -33,13 +33,15 @@ email or letter (keep it outside the code repository; just note where it is).
 | 18 | Five-day test run passed (soak, Story 6.7) | Founder | Required | Not started |
 | 19 | Manual end-to-end test (Story 6.7 AC3) | Founder | Required | Not started |
 | 20 | Text-message registration (10DLC, Story 6.5) | Founder + lawyer | **Not required** for the email-only beta | Not started |
+| 21 | State law: does any state require registration anyway? | Lawyer | Required | Not started |
+| 22 | Business entity: form an LLC first? | Founder + lawyer | Required (a decision, either way) | Not started |
 
 ---
 
 ## Lawyer sign-offs
 
 The lawyer gets one folder with everything they need: the **counsel packet** (how to build it is at the end of
-this page). Asking for all of items 1-6 in one engagement is the cheapest way to do it.
+this page). Asking for items 1-7 and 21-22 in one engagement is the cheapest way to do it.
 
 ### 1. Securities lawyer: the brief and chat as they are today (`format_only`)
 - **What:** a US securities lawyer confirms the product fits the "publisher's exclusion" in the Investment
@@ -47,6 +49,26 @@ this page). Asking for all of items 1-6 in one engagement is the cheapest way to
   regular schedule. See `docs/brief.md` §12.1 for the reasoning.
 - **Why:** if it doesn't fit, the product could count as giving investment advice without being a registered
   adviser. The riskiest part is "impersonal": each reader's brief is built from their own holdings.
+- **The first question to ask:** is a brief built from each reader's own holdings still "impersonal" under
+  *Lowe v. SEC* and the 2024 Seeking Alpha decision (SDNY)? Our strongest point is that the research on a stock is
+  shared: it is written once per day and is the same for everyone who holds that stock. Checked in the code on
+  2026-10-09, here is what is true and what isn't:
+  - **The same for everyone:** the research on each stock (one shared record per stock per day). The research
+    step never sees who holds the stock, their other holdings, how much they own, or their questionnaire answers.
+    Each news item's section, importance rating, category, sources, and dates are copied into every brief by code.
+  - **Different per reader:** which stocks appear (their holdings and watchlist); how many items per section (2 or
+    5, by their chosen length); the order of stocks (by importance, then alphabetical; never by position size);
+    the **wording** of an item, because the writing step may shorten or simplify an item's headline and summary
+    for the reader's length, tone, and experience level (same facts, rating, and sources); and the short framing
+    written for each reader (intro, market summary, email and text teasers, the "learn as you read" note).
+  - **So the honest claim is:** "the analysis is identical; its wording can be adjusted for reading level", not
+    "word for word identical". If the lawyer wants word for word, we can switch off the per-reader re-wording
+    (a small code change) and keep only fixed-template framing.
+  - **Only in goal-based mode (off):** order by position size and goal-related notes; see item 5.
+  - **Not built yet:** "connect the dots" themes across a reader's holdings would be per-reader text and need the
+    same review before they ship.
+  - The packet's `identical-analysis.md` shows this on real briefs: each item next to the shared research it came
+    from, and, when two included accounts hold the same stock on the same day, side by side.
 - **Ask them too:** does being free help on the "for compensation" part of the adviser definition, and would
   sponsorships or public sample briefs change that (PRD F22, F23)? Is the chat's answer to "should I sell X?"
   enough?
@@ -124,7 +146,13 @@ this page). Asking for all of items 1-6 in one engagement is the cheapest way to
 - **What:** a paid market-data plan whose terms allow showing prices, key figures, and (ideally) analyst rating
   changes to other people. Record the vendor, plan, and the written display terms.
 - **Why:** the free Finnhub plan is for personal use; showing its data to others needs a license (PRD risk 3).
-- **Required:** yes. **Status:** Not started. **Vendor and plan:** __________ **Signed by:** __________
+- **Ask the vendor in writing:**
+  - Are **exchange fees** included in the price, or billed on top (stock exchanges charge their own fees for
+    showing their prices to other people, often per reader)?
+  - Does sending the data **by email** count as "display" under the license (some licenses cover a website only)?
+    The same question for text messages, later.
+- **Required:** yes. **Status:** Not started. **Exchange fees included?** ______ **Email counts as display?** ______
+  **Vendor and plan:** __________ **Signed by:** __________
   **Date:** __________
 
 ### 10. AI models chosen for real users (PRD risk 6, F7)
@@ -197,6 +225,23 @@ this page). Asking for all of items 1-6 in one engagement is the cheapest way to
 - **Not required for the email-only beta.** Needed only before texts are turned on (`SMS_ENABLED=true`), along
   with the TCPA part of item 6. Registration takes about 10-15 days once the business identity is chosen.
 
+## Business and state law
+
+### 21. State law: does any state require registration anyway?
+- **What:** ask the securities lawyer whether any US state requires investment-adviser registration (or a
+  notice filing) for this product even if the federal publisher's exclusion applies. States have their own
+  adviser laws, and not all of them copy the federal exclusion word for word.
+- **Why:** readers can live in any state; one state's rule can apply even when the federal answer is fine.
+- **Required:** yes. **Status:** Not started. **Answer:** __________ **Signed by:** __________ **Date:** __________
+
+### 22. Business entity: form an LLC first?
+- **What:** decide, with the lawyer's advice, whether to form an LLC (or another company) before inviting more
+  readers, instead of running the product as an individual.
+- **Why:** a company can separate personal assets from the product's legal risk, the data-vendor and lawyer
+  contracts would be signed in its name, and text-message registration (item 20) gets higher limits as a company
+  than as a sole proprietor (PRD risk 5).
+- **Required:** yes, as a decision (either answer is fine). **Decision:** __________ **Date:** __________
+
 ---
 
 ## Go-live
@@ -260,3 +305,4 @@ been switched on), questionnaire screenshots (a script still to write, run in Gi
 | Date | Change | Author |
 |---|---|---|
 | 2026-10-09 | First version: Story 6.4 AC1, AC5, AC6 and Story 6.7 AC4 items, the packet steps | Dev agent (Story 6.4) |
+| 2026-10-09 | Item 1: what is and isn't the same for every reader (checked in the code); vendor questions in item 9; new items 21 (state registration) and 22 (LLC) | Dev agent (Story 6.4) |

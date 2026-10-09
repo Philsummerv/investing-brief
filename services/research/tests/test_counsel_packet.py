@@ -319,6 +319,7 @@ def test_postgres_queries_run_and_session_is_read_only(tmp_path: Path) -> None:
         assert source.briefs(nobody, limit=5, flagged=False) == []
         assert source.briefs(nobody, limit=5, flagged=True) == []
         assert source.conversations(nobody, limit=5) == []
+        assert source.ticker_digests([("ZZZNONE", "2031-01-06")]) == {}
         assert source.week_ahead_briefs(nobody, limit=3) in (None, [])
         build_packet(source, Options(out=tmp_path, user_emails=["nobody@example.com"]))
         assert (tmp_path / "README.md").exists()
@@ -326,3 +327,47 @@ def test_postgres_queries_run_and_session_is_read_only(tmp_path: Path) -> None:
             source.conn.execute("insert into public.beta_settings (id) values (true) on conflict do nothing")
     finally:
         source.close()
+
+
+def shared_digest() -> dict:
+    """The shared research row behind four_section_items(): the company item is copied as is, the sector item was
+    re-worded in the brief."""
+    url = "https://www.sec.gov/Archives/edgar/data/320193/000032019326000079/x.htm"
+    company = section_item("Apple reports quarterly results (CIK 0000320193)", 5)
+    sector = section_item("Phone makers face new tariffs", None)
+    sector["summary"] = "The original, longer research wording about tariffs."
+    for item in (company, sector):
+        item.pop("source_urls")
+        item["source_ids"] = [0]
+    return {
+        "symbol": "AAPL",
+        "sources": [{"id": 0, "url": url}],
+        "sections": {"company": [company], "sector": [sector], "macro": [], "commentary": []},
+    }
+
+
+def test_identical_analysis_is_measured_against_the_shared_research(tmp_path: Path) -> None:
+    src = make_source(digest_rows={("AAPL", "2026-10-07"): shared_digest()})
+    rows = build_packet(src, Options(out=tmp_path, user_emails=[FOUNDER["email"], OTHER["email"]]))
+    status = {r.item: r.status for r in rows}
+    assert status["Same analysis for every reader?"].startswith("2 of 4 items word for word the same")
+
+    report = (tmp_path / "identical-analysis.md").read_text(encoding="utf-8")
+    assert "the research on each stock is identical for every reader" in report
+    assert "The original, longer research wording about tariffs." in report  # shared side of a re-worded item
+    assert "Phone makers face new tariffs summary." in report  # the reader's side
+    # Both included readers hold AAPL on 2026-10-07, so the same item is shown side by side.
+    assert "*Reader A:*" in report and "*Reader B:*" in report
+    assert "is the analysis the same for every reader?" in (tmp_path / "README.md").read_text(
+        encoding="utf-8"
+    )
+
+
+def test_identical_analysis_without_data(tmp_path: Path) -> None:
+    rows = build_packet(make_source(), Options(out=tmp_path, user_emails=[FOUNDER["email"]]))
+    assert {r.item: r.status for r in rows}["Same analysis for every reader?"].startswith(
+        "finding from the code"
+    )
+    assert "Not shown: this needs two or more" in (tmp_path / "identical-analysis.md").read_text(
+        encoding="utf-8"
+    )

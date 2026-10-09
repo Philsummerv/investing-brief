@@ -63,6 +63,7 @@ class PacketSource(Protocol):
     def kb_chunks(self) -> list[dict[str, Any]]: ...
     def compliance_corpus(self) -> list[dict[str, Any]] | None: ...
     def consent_texts(self) -> list[dict[str, Any]]: ...
+    def ticker_digests(self, keys: Sequence[tuple[str, str]]) -> dict[tuple[str, str], dict[str, Any]]: ...
 
 
 class PostgresPacketSource:
@@ -148,6 +149,17 @@ class PostgresPacketSource:
             return None  # the adjudicator corpus (FR39, Story 4.8) is not built yet
         return self._rows("select * from public.compliance_corpus")
 
+    def ticker_digests(self, keys: Sequence[tuple[str, str]]) -> dict[tuple[str, str], dict[str, Any]]:
+        """The shared research rows (one per stock and day, no user data) behind the sample briefs."""
+        if not keys:
+            return {}
+        rows = self._rows(
+            "select symbol, date::text as date, digest from public.ticker_digests "
+            "where (symbol, date) in (select * from unnest(%s::text[], %s::date[]))",
+            ([k[0] for k in keys], [k[1] for k in keys]),
+        )
+        return {(r["symbol"], r["date"]): _json(r["digest"]) for r in rows}
+
     def consent_texts(self) -> list[dict[str, Any]]:
         # Distinct wording only: no user ids, addresses, IPs, or user agents leave the database.
         return self._rows(
@@ -167,6 +179,7 @@ class InMemoryPacketSource:
     kb_rows: list[dict[str, Any]] = field(default_factory=list)
     compliance_rows: list[dict[str, Any]] | None = None
     consent_rows: list[dict[str, Any]] = field(default_factory=list)
+    digest_rows: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
 
     def users_by_email(self, emails: Sequence[str]) -> list[dict[str, Any]]:
         wanted = {e.lower() for e in emails}
@@ -199,6 +212,9 @@ class InMemoryPacketSource:
 
     def consent_texts(self) -> list[dict[str, Any]]:
         return list(self.consent_rows)
+
+    def ticker_digests(self, keys: Sequence[tuple[str, str]]) -> dict[tuple[str, str], dict[str, Any]]:
+        return {k: self.digest_rows[k] for k in keys if k in self.digest_rows}
 
 
 def is_viewable(b: dict[str, Any]) -> bool:
@@ -540,6 +556,151 @@ def render_conversation(conv: dict[str, Any], redact: Redactor) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Is the analysis of a stock the same for every reader? (Lowe v. SEC "impersonal")
+# ---------------------------------------------------------------------------
+
+# From reading the code (research/agents/ticker_analyst.py, composer.py, reviewer.py) on 2026-10-09.
+IDENTICAL_ANALYSIS_FINDING = """\
+**Short answer: the research on each stock is identical for every reader; the brief around it is not always word
+for word.**
+
+- **Identical for everyone (shared):** each stock is researched once per day into one shared record
+  (`ticker_digests`, one row per stock and date). The research step sees only the stock's public data and the
+  shared market and industry items. It never sees who holds the stock, their other holdings, position sizes, or
+  questionnaire answers. Each news item's section, importance rating, category, sources, and dates are copied
+  into every reader's brief by code and can't change per reader.
+- **Different per reader in `format_only` (the mode in use):**
+  1. *Which stocks appear:* the reader's own holdings and watchlist.
+  2. *How many items per section:* 2 for "short" briefs, 5 for "standard" (the same items, cut at a different
+     point).
+  3. *Order of stocks:* by the day's highest importance, then alphabetically. Position size is not used.
+  4. *Wording of an item:* the writing step (composer) may re-word an item's headline and summary to fit the
+     reader's chosen length, tone, and experience level, keeping the facts, rating, and sources. So the same item
+     can read differently for a beginner and an advanced reader. A policy-reviewer rewrite can also change wording.
+  5. *Framing written per reader:* the short intro, the market summary, the email and text-message teasers, and
+     the "learn as you read" note are written for each reader from the shared material.
+- **Only in `goal_aware` (switched off):** stocks are ordered by position size, the intro is tied to the reader's
+  stated goals, and a "relevance to your goals" note can be added per stock. That is why that mode needs its own
+  sign-off.
+- **Not built yet:** "connect the dots" themes across a reader's holdings (Epic 11) would be per-reader text and
+  need the same review before they ship.
+- **Option if counsel wants item text identical word for word:** switch off the per-reader re-wording (point 4)
+  so every reader gets the shared research text exactly. That is a small code change. The per-reader framing
+  (point 5) could also be limited to fixed templates."""
+
+
+def _item_key(item: dict[str, Any], urls: Sequence[str]) -> tuple[Any, ...]:
+    """The fields code copies unchanged from the shared research into every brief."""
+    return (item.get("category"), item.get("importance"), tuple(sorted(u for u in urls if u)))
+
+
+def _digest_items(digest: dict[str, Any]) -> dict[tuple[str, tuple[Any, ...]], dict[str, Any]]:
+    by_id = {s.get("id"): s.get("url") for s in digest.get("sources", [])}
+    out: dict[tuple[str, tuple[Any, ...]], dict[str, Any]] = {}
+    for key, items in (digest.get("sections") or {}).items():
+        for it in items or []:
+            urls = [u for i in it.get("source_ids", []) if (u := by_id.get(i))]
+            out.setdefault((key, _item_key(it, urls)), it)
+    return out
+
+
+@dataclass
+class Comparison:
+    compared: int = 0
+    identical: int = 0
+    reworded: list[tuple[str, str, dict[str, Any], dict[str, Any]]] = field(default_factory=list)
+    unmatched: int = 0
+    example: tuple[str, str, dict[str, Any]] | None = None
+    across_readers: list[tuple[str, str, list[tuple[str, dict[str, Any]]]]] = field(default_factory=list)
+
+
+def compare_with_shared(
+    briefs: Sequence[dict[str, Any]], digests: dict[tuple[str, str], dict[str, Any]], redact: Redactor
+) -> Comparison:
+    """Each brief item next to the shared research item it came from, and the same item across readers."""
+    cmp = Comparison()
+    seen: dict[tuple[Any, ...], list[tuple[str, dict[str, Any]]]] = {}
+    for b in briefs:
+        items = _json(b.get("items")) or {}
+        if not is_four_section(items):
+            continue
+        day = str(b["date"])
+        for h in items.get("holdings", []):
+            symbol = h.get("symbol")
+            shared = _digest_items(digests.get((symbol, day)) or {})
+            for section, entries in (h.get("sections") or {}).items():
+                for it in entries or []:
+                    key = _item_key(it, it.get("source_urls") or [])
+                    seen.setdefault((symbol, day, section, key), []).append((redact.label(b["user_id"]), it))
+                    if not shared:
+                        continue
+                    cmp.compared += 1
+                    src = shared.get((section, key))
+                    if src is None:
+                        cmp.unmatched += 1
+                    elif (src.get("headline"), src.get("summary")) == (it.get("headline"), it.get("summary")):
+                        cmp.identical += 1
+                        cmp.example = cmp.example or (f"{symbol} {day}", section, it)
+                    else:
+                        cmp.reworded.append((f"{symbol} {day}", section, src, it))
+    for (symbol, day, section, _), readers in seen.items():
+        if len({who for who, _ in readers}) > 1:
+            cmp.across_readers.append((f"{symbol} {day}", section, readers))
+    return cmp
+
+
+def _quote_item(it: dict[str, Any]) -> list[str]:
+    return [f"> **{it.get('headline', '')}**", ">", f"> {it.get('summary', '')}"]
+
+
+def render_identical_analysis(cmp: Comparison, redact: Redactor) -> str:
+    lines = ["# Is the analysis of a stock the same for every reader?", "", IDENTICAL_ANALYSIS_FINDING, ""]
+    lines += ["## Measured on the sample briefs in this packet", ""]
+    if not cmp.compared:
+        lines += [
+            "No sample brief could be matched to its shared research rows (none in the database yet).",
+            "",
+        ]
+    else:
+        lines += [
+            f"- News items compared with the shared research they came from: **{cmp.compared}**",
+            f"- Word for word the same as the shared research: **{cmp.identical}**",
+            f"- Re-worded for this reader (same facts, rating, and sources): **{len(cmp.reworded)}**",
+            f"- Not matched (the research row changed after the brief was written): {cmp.unmatched}",
+            "",
+        ]
+    if cmp.example:
+        where, section, it = cmp.example
+        lines += [
+            f"### Example, identical: {where}, {SECTION_TITLES.get(section, section)}",
+            "",
+            *_quote_item(it),
+            "",
+        ]
+    for where, section, src, it in cmp.reworded[:5]:
+        lines += [
+            f"### Re-worded: {where}, {SECTION_TITLES.get(section, section)}",
+            "",
+            "*Shared research:*",
+            "",
+        ]
+        lines += [*_quote_item(src), "", "*In this reader's brief:*", "", *_quote_item(it), ""]
+    lines += ["## The same item in different readers' briefs", ""]
+    if not cmp.across_readers:
+        lines += [
+            "Not shown: this needs two or more included accounts holding the same stock on the same day (add them "
+            "with `--user-email`). The comparison with the shared research above shows the same thing with one "
+            "reader.",
+            "",
+        ]
+    for where, section, readers in cmp.across_readers[:5]:
+        lines += [f"### {where}, {SECTION_TITLES.get(section, section)}", ""]
+        for who, it in readers:
+            lines += [f"*{who}:*", "", *_quote_item(it), ""]
+    return redact("\n".join(lines))
+
+
+# ---------------------------------------------------------------------------
 # Packet assembly
 # ---------------------------------------------------------------------------
 
@@ -627,6 +788,28 @@ def build_packet(source: PacketSource, opts: Options) -> list[Row]:
         Row("Flagged briefs (what the reviewer caught)", f"{len(flagged)} included", "briefs/flagged/")
         if flagged
         else Row("Flagged briefs (what the reviewer caught)", "none flagged yet")
+    )
+
+    # Same analysis for every reader? (the first question for counsel)
+    keys = sorted(
+        {
+            (h.get("symbol"), str(b["date"]))
+            for b in briefs
+            if is_four_section(b.get("items"))
+            for h in (_json(b.get("items")) or {}).get("holdings", [])
+        }
+    )
+    cmp = compare_with_shared(briefs, source.ticker_digests(keys), redact)
+    _write(out / "identical-analysis.md", render_identical_analysis(cmp, redact))
+    rows.append(
+        Row(
+            "Same analysis for every reader?",
+            f"{cmp.identical} of {cmp.compared} items word for word the same as the shared research; "
+            f"{len(cmp.reworded)} re-worded for the reader"
+            if cmp.compared
+            else "finding from the code included; no briefs to measure yet",
+            "identical-analysis.md",
+        )
     )
 
     # Week-ahead briefs (AC4)
@@ -737,8 +920,13 @@ def build_packet(source: PacketSource, opts: Options) -> list[Row]:
 
 
 QUESTIONS_FOR_COUNSEL = (
-    "Publisher's exclusion (Lowe v. SEC): do the daily brief and the chat stay impersonal enough in `format_only` "
-    "mode? The holdings decide which companies appear, but not the ranking or the wording.",
+    "Impersonal under Lowe v. SEC (and the 2024 SDNY Seeking Alpha decision): each reader's brief covers the "
+    "stocks they hold, but the research on each stock is shared and identical for everyone who holds it; only "
+    "the selection, the item count, and the reader-level wording differ (see identical-analysis.md). Is that "
+    "impersonal enough, and should the per-reader re-wording be switched off so item text is word for word "
+    "the same?",
+    "Publisher's exclusion more broadly: do the daily brief and the chat in `format_only` mode fit 'bona fide' "
+    "and 'general and regular circulation'?",
     "Is `goal_aware` mode (briefs and chat framed around the reader's stated goals and risk answers) acceptable, "
     "or does it need adviser registration? It stays off until you sign.",
     "Importance ratings (1-5, significance to the company): can a 5/5 next to a stock read as a buy or sell "
@@ -751,6 +939,9 @@ QUESTIONS_FOR_COUNSEL = (
     "number (A5). Acceptable?",
     "Is the chat's educational reframe for 'should I sell X?' questions enough?",
     "The disclaimers and consent wording in disclaimers.md: approve, or what to change?",
+    "Does any state require adviser registration or a notice filing even if the federal publisher's exclusion "
+    "applies?",
+    "Should the founder form an LLC (or other entity) before inviting more readers?",
 )
 
 
@@ -771,6 +962,12 @@ def render_index(rows: list[Row], opts: Options) -> str:
         "educational chat. AI agents research each company and write the brief; a reviewer checks every brief "
         "against a no-advice policy before it is sent; disclaimers are added by code. It never tells anyone to "
         "buy, sell, or hold. Today only the founder and a few invited friends use it.",
+        "",
+        "## The first question: is the analysis the same for every reader?",
+        "",
+        IDENTICAL_ANALYSIS_FINDING,
+        "",
+        "Measured examples are in [identical-analysis.md](identical-analysis.md).",
         "",
         "## What's in this packet",
         "",
