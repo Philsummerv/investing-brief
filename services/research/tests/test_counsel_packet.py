@@ -408,3 +408,36 @@ def test_consent_wording_hides_phone_numbers_and_raw_texts_for_every_account(tmp
     # The two STOP rows collapse into one template row with the counts added up.
     assert 'Texted "<their message>" from [phone] to [our number]: opted out of Investing Brief SMS.' in text
     assert "| sms_opt_out | 2026-09-16 | 3 | 2026-10-01 |" in text
+
+
+def test_greeting_first_name_is_redacted(tmp_path: Path) -> None:
+    greeting = brief(FOUNDER, "2026-10-07", html="<p>Good morning, Pat.</p>", markdown="Good morning, Pat.")
+    build_packet(make_source(brief_rows=[greeting]), Options(out=tmp_path, user_emails=[FOUNDER["email"]]))
+    folder = tmp_path / "briefs" / "01-2026-10-07"
+    for name in ("email.html", "email.txt"):
+        text = (folder / name).read_text(encoding="utf-8")
+        assert "Pat" not in text and "Good morning, Reader A." in text
+
+
+def test_redactor_name_words_and_low_findings() -> None:
+    r = Redactor(
+        [
+            {
+                "user_id": "u1",
+                "email": "a@b.co",
+                "display_name": "Dr. Will O'Brien-Smith Jr",
+                "phone_e164": None,
+            }
+        ]
+    )
+    # Each name word goes, case-insensitively, except common words, which only go when capitalized.
+    assert r("Hi Will, o'brien-smith wrote: will it rain?") == "Hi Reader A, Reader A wrote: will it rain?"
+    # Exact-domain match for the kept addresses; URL-encoded addresses are caught.
+    assert r("x@notexample.com x@evil-investingbrief.ai brief@investingbrief.ai") == (
+        "[email] [email] brief@investingbrief.ai"
+    )
+    assert r("https://x.test/?to=jane%40gmail.com") == "https://x.test/?to=[email]"
+    # A bare US number is a phone; a zero-padded CIK, a big figure, and an accession number are not.
+    assert r("call 4155550123 about CIK 0000320193, 3500000000 shares, 000032019326000079") == (
+        "call [phone] about CIK 0000320193, 3500000000 shares, 000032019326000079"
+    )

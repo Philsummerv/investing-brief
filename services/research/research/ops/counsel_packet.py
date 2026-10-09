@@ -234,9 +234,42 @@ _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 # E.164 (+14155550123) or a separated US number ((415) 555-0123, 415.555.0123). Bare digit runs are left alone:
 # they are usually CIKs or accession numbers.
 _PHONE = re.compile(r"(?<![\w/])(?:\+\d{10,15}|\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4})(?!\w)")
+# A bare US number (4155550123): area code and exchange start with 2-9 (NANP). Zero-padded CIKs start with 0 and
+# accession numbers are longer, so they are left alone.
+_BARE_PHONE = re.compile(r"(?<![\w/.,$-])[2-9]\d{2}[2-9]\d{6}(?![\w.,])")
 _TOKEN_PARAM = re.compile(r"((?:token|sig)=)[A-Za-z0-9._~%-]{12,}")
 _TRACKED_LINK = re.compile(r"(/r/)[A-Za-z0-9._~-]{12,}")
 _KEEP_EMAIL_DOMAINS = ("investingbrief.ai", "example.com")  # the product's own sender, test addresses
+# Words that are also common English words: matched only when capitalized, so "will" in a sentence survives.
+_COMMON_NAME_WORDS = frozenset(
+    [
+        "will",
+        "may",
+        "june",
+        "april",
+        "august",
+        "mark",
+        "grant",
+        "bill",
+        "rose",
+        "hope",
+        "joy",
+        "faith",
+        "chase",
+        "dean",
+        "frank",
+        "grace",
+        "price",
+        "rich",
+        "sky",
+    ]
+)
+_NAME_TITLES = frozenset(["mr", "mrs", "ms", "miss", "dr", "jr", "sr", "ii", "iii", "iv"])
+
+
+def _keep_email(address: str) -> bool:
+    domain = address.rsplit("@", 1)[-1].lower()
+    return any(domain == d or domain.endswith("." + d) for d in _KEEP_EMAIL_DOMAINS)
 
 
 class Redactor:
@@ -246,6 +279,7 @@ class Redactor:
         self.enabled = enabled
         self.labels: dict[str, str] = {}
         self.exact: list[tuple[str, str]] = []
+        self.name_words: list[tuple[re.Pattern[str], str]] = []
         for i, u in enumerate(users):
             label = f"Reader {chr(ord('A') + i)}" if i < 26 else f"Reader {i + 1}"
             self.labels[u["user_id"]] = label
@@ -257,6 +291,15 @@ class Redactor:
             ):
                 if value and len(value) >= 2:
                     self.exact.append((value, placeholder))
+            # Emails greet by first name ("Good morning, Phil."), so each word of the name is replaced too.
+            for word in re.findall(r"[^\W\d_][\w'-]*", u.get("display_name") or ""):
+                if len(word) < 3 or word.lower() in _NAME_TITLES:
+                    continue
+                if word.lower() in _COMMON_NAME_WORDS:
+                    pattern = re.compile(rf"(?<!\w){re.escape(word[:1].upper() + word[1:].lower())}(?!\w)")
+                else:
+                    pattern = re.compile(rf"(?<!\w){re.escape(word)}(?!\w)", re.I)
+                self.name_words.append((pattern, label))
         self.exact.sort(key=lambda p: len(p[0]), reverse=True)
 
     def label(self, user_id: str) -> str:
@@ -267,12 +310,14 @@ class Redactor:
             return text or ""
         if not self.enabled:
             return text
+        text = re.sub(r"%40", "@", text, flags=re.I)  # URL-encoded addresses (name%40gmail.com)
         for value, placeholder in self.exact:
             text = re.sub(rf"(?<!\w){re.escape(value)}(?!\w)", placeholder, text, flags=re.I)
-        text = _EMAIL.sub(
-            lambda m: m.group(0) if m.group(0).lower().endswith(_KEEP_EMAIL_DOMAINS) else "[email]", text
-        )
+        for pattern, label in self.name_words:
+            text = pattern.sub(label, text)
+        text = _EMAIL.sub(lambda m: m.group(0) if _keep_email(m.group(0)) else "[email]", text)
         text = _PHONE.sub("[phone]", text)
+        text = _BARE_PHONE.sub("[phone]", text)
         text = _TOKEN_PARAM.sub(r"\1REDACTED", text)
         return _TRACKED_LINK.sub(r"\1REDACTED", text)
 
