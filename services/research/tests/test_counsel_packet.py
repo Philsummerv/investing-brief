@@ -371,3 +371,40 @@ def test_identical_analysis_without_data(tmp_path: Path) -> None:
     assert "Not shown: this needs two or more" in (tmp_path / "identical-analysis.md").read_text(
         encoding="utf-8"
     )
+
+
+def test_consent_wording_hides_phone_numbers_and_raw_texts_for_every_account(tmp_path: Path) -> None:
+    stop = 'Texted "{}" from {} to +18005550100: opted out of Investing Brief SMS.'
+    src = make_source(
+        consent_rows=[
+            {
+                "type": "sms_opt_out",
+                "version": "2026-09-16",
+                "consent_text": stop.format("STOP", "+16505551234"),
+                "times_recorded": 1,
+                "first_seen": date(2026, 10, 2),
+            },
+            {
+                "type": "sms_opt_out",
+                "version": "2026-09-16",
+                "consent_text": stop.format("stop texting me, Jane Doe here", "+12125550199"),
+                "times_recorded": 2,
+                "first_seen": date(2026, 10, 1),
+            },
+            {
+                "type": "email",
+                "version": "2026-09-16",
+                "consent_text": "Unsubscribed friend@gmail.com",
+                "times_recorded": 1,
+                "first_seen": date(2026, 10, 3),
+            },
+        ]
+    )
+    # Even with --no-redact (founder only), other accounts' consent rows stay redacted.
+    build_packet(src, Options(out=tmp_path, user_emails=[FOUNDER["email"]], redact=False))
+    text = (tmp_path / "disclaimers.md").read_text(encoding="utf-8")
+    for secret in ("+16505551234", "+12125550199", "+18005550100", "Jane Doe", "friend@gmail.com"):
+        assert secret not in text
+    # The two STOP rows collapse into one template row with the counts added up.
+    assert 'Texted "<their message>" from [phone] to [our number]: opted out of Investing Brief SMS.' in text
+    assert "| sms_opt_out | 2026-09-16 | 3 | 2026-10-01 |" in text

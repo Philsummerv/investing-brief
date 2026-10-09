@@ -435,7 +435,36 @@ def contracts_section(heading_prefix: str, repo_root: Path = REPO_ROOT) -> str |
     return m.group(0).strip() if m else None
 
 
-def render_disclaimers(source: PacketSource, repo_root: Path = REPO_ROOT) -> str:
+# SMS keyword consent rows store the sender's number, our number, and their raw text (chat/keywords.py), so every
+# number would be its own "wording". Collapse them to the template before counting.
+_SMS_KEYWORD_CONSENT = re.compile(r'^Texted ".*?" from \S+ to \S*: ', re.S)
+SMS_KEYWORD_TEMPLATE = 'Texted "<their message>" from [phone] to [our number]: '
+
+
+def consent_wording(rows: Sequence[dict[str, Any]], redact: Redactor) -> list[dict[str, Any]]:
+    """Distinct consent wording with counts. Per-person values become placeholders, then everything is redacted."""
+    merged: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for c in rows:
+        text = _SMS_KEYWORD_CONSENT.sub(SMS_KEYWORD_TEMPLATE, c.get("consent_text") or "")
+        key = (c["type"], c["version"], redact(text))
+        row = merged.setdefault(
+            key,
+            {
+                "type": key[0],
+                "version": key[1],
+                "consent_text": key[2],
+                "times_recorded": 0,
+                "first_seen": None,
+            },
+        )
+        row["times_recorded"] += int(c.get("times_recorded") or 0)
+        seen = c.get("first_seen")
+        if seen is not None and (row["first_seen"] is None or str(seen) < str(row["first_seen"])):
+            row["first_seen"] = seen
+    return sorted(merged.values(), key=lambda r: (r["type"], r["version"], r["consent_text"]))
+
+
+def render_disclaimers(source: PacketSource, redact: Redactor, repo_root: Path = REPO_ROOT) -> str:
     lines = [
         "# Disclaimers and consent wording",
         "",
@@ -464,7 +493,9 @@ def render_disclaimers(source: PacketSource, repo_root: Path = REPO_ROOT) -> str
         "- Not found: apps/web/src/lib/constants.ts is missing."
     ]
     lines += ["", "## Consent wording actually recorded in the database", ""]
-    consents = source.consent_texts()
+    # Every account's consent rows are read (only the wording matters), so this redactor is always on, even with
+    # --no-redact: nothing personal from any account may pass through.
+    consents = consent_wording(source.consent_texts(), redact)
     if consents:
         lines += ["| Type | Version | Times recorded | First seen | Exact text |", "|---|---|---|---|---|"]
         lines += [
@@ -897,7 +928,7 @@ def build_packet(source: PacketSource, opts: Options) -> list[Row]:
         )
 
     # Disclaimers, questionnaire, product rules
-    _write(out / "disclaimers.md", render_disclaimers(source, opts.repo_root))
+    _write(out / "disclaimers.md", render_disclaimers(source, Redactor(users, enabled=True), opts.repo_root))
     rows.append(Row("Disclaimers and consent wording", "included", "disclaimers.md"))
     _write(out / "questionnaire.md", render_questionnaire(opts.repo_root))
     rows.append(Row("Questionnaire", "wording included; screenshots still to capture", "questionnaire.md"))
