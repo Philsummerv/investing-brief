@@ -1,0 +1,168 @@
+schema: 1
+story: '6.4'
+story_title: Counsel review packet & launch checklist (engineering half)
+gate: FAIL
+status_reason: >-
+  Two confirmed leaks in a packet meant for an outside lawyer (PRIV-001 phone numbers in the consent table,
+  PRIV-002 a reader's first name in the email greeting). Both fixes are small. The "same analysis for every reader?"
+  measurement can also say "word for word the same" when the text differs (CORR-001). Checklist, runbook,
+  read-only session and tests are otherwise sound.
+reviewer: Quinn (Test Architect)
+updated: '2026-10-09'
+top_issues:
+- id: PRIV-001
+  severity: high
+  finding: >-
+    disclaimers.md prints the consents table without redaction and across ALL users, not only the --user-email
+    accounts. SMS STOP/START records store the sender's phone, the Twilio number and the raw text in consent_text
+    (services/chat/chat/keywords.py:191 and :211), so every distinct number becomes a table row. Reproduced: a row
+    'Texted "STOP" from +16505551234 ...' appears verbatim in disclaimers.md. The code comment (counsel_packet.py:164)
+    and the story's Completion Notes say no addresses leave the database.
+  suggested_action: >-
+    In consent_texts(), replace the per-message parts in SQL or Python (e.g. collapse sms_opt_out/sms_opt_in texts to
+    a template such as 'Texted "<keyword>" from [phone] to [our number] ...') and pass every consent row through the
+    Redactor in render_disclaimers. Add a test with an SMS STOP row.
+  refs:
+  - services/research/research/ops/counsel_packet.py:163
+  - services/research/research/ops/counsel_packet.py:466
+  - services/chat/chat/keywords.py:191
+  owner: research-service
+- id: PRIV-002
+  severity: high
+  finding: >-
+    The Redactor replaces the whole display_name only. The stored email HTML and text start with
+    "Good morning, <first name>." (deliver/render.py:154 takes the first word), so the first name survives.
+    Reproduced: display_name "Phil Sommerville" leaves "Good morning, Phil." unchanged. With friends' accounts
+    included, their first names go to the lawyer.
+  suggested_action: >-
+    Also add each word of display_name (2+ letters) as an exact replacement, or at least the first word; add a test
+    on a brief whose html/markdown has the greeting.
+  refs:
+  - services/research/research/ops/counsel_packet.py:249
+  - services/research/research/deliver/render.py:154
+  owner: research-service
+- id: CORR-001
+  severity: medium
+  finding: >-
+    compare_with_shared counts an item as "word for word the same" when headline and summary match, but the composer
+    may also re-word link_to_company on macro/sector items and attribution on commentary per reader
+    (composer.py:582-597). Reproduced: a macro item with a per-reader link_to_company is counted identical. The
+    written finding (IDENTICAL_ANALYSIS_FINDING point 4, launch-checklist.md:61) also says only headline and
+    summary can change.
+  suggested_action: >-
+    Compare link_to_company and attribution too; add "the 'link to the company' sentence on macro and sector items"
+    to point 4 of the finding and to checklist item 1.
+  refs:
+  - services/research/research/ops/counsel_packet.py:641
+  - services/research/research/ops/counsel_packet.py:576
+  - docs/launch-checklist.md:61
+  owner: research-service
+- id: CORR-002
+  severity: medium
+  finding: >-
+    Shared items are keyed by (category, importance, sorted source URLs) and setdefault keeps only the first. Two
+    items in one section citing the same filing with the same rating (common for 8-Ks) collide: the second brief
+    item is reported as a "re-wording" of the first and both are quoted side by side as if one was rewritten from
+    the other. Reproduced (items A and B both filing/3/same URL: reported reworded A -> B). The same key groups
+    different items in "the same item in different readers' briefs".
+  suggested_action: >-
+    Keep a list per key; prefer an exact text match, else match by position or published_at; count ambiguous
+    matches separately instead of calling them re-worded.
+  refs:
+  - services/research/research/ops/counsel_packet.py:597
+  - services/research/research/ops/counsel_packet.py:634
+  owner: research-service
+- id: SAFE-001
+  severity: medium
+  finding: >-
+    _check_out_dir only refuses folders inside the repo that aren't under .local/; any folder outside the repo
+    (C:\Users\Public\..., ../../../outside) is accepted, and chat.counsel_transcripts --out has no check at all,
+    so transcripts can land in docs/ and be committed. The project rule is that files stay in the project.
+  suggested_action: >-
+    Require the resolved --out to be under <repo>/.local/ in both tools (resolve() already handles .. and links).
+  refs:
+  - services/research/research/ops/counsel_packet.py:1003
+  - services/chat/chat/counsel_transcripts.py:322
+  owner: research-service / chat-service
+- id: CI-001
+  severity: medium
+  finding: >-
+    The GitGuardian check on PR #40 fails. ab2ec00 builds the fake link tokens at run time, but b6c7802 still has them
+    in the branch history, which the scan covers.
+  suggested_action: >-
+    Founder confirms in the GitGuardian dashboard that the hit is the fake test token and marks it as a false
+    positive (or squash-merge), so a red check isn't normalised.
+  refs:
+  - services/research/tests/test_counsel_packet.py
+  owner: founder
+- id: PRIV-003
+  severity: low
+  finding: >-
+    Kept-domain test is a suffix match: x@notexample.com or x@evil-investingbrief.ai are kept. URL-encoded emails
+    (name%40gmail.com) and bare 10-digit phone numbers are not redacted (by design for CIKs); free text in chats can
+    name other people. The founder's read-through (launch-checklist.md:302) is the backstop.
+  suggested_action: >-
+    Match '@' + domain exactly or '.' + domain; decode %40 before the email pass.
+  refs:
+  - services/research/research/ops/counsel_packet.py:239
+  - services/research/research/ops/counsel_packet.py:273
+  owner: research-service
+- id: PRIV-004
+  severity: low
+  finding: >-
+    --no-redact is a deliberate flag and the index says "NOT REDACTED", but it is allowed with several accounts
+    (the ADMIN_EMAILS default can list friends).
+  suggested_action: Refuse --no-redact unless exactly one account is included.
+  refs:
+  - services/research/research/ops/counsel_packet.py:1029
+  owner: research-service
+- id: CORR-003
+  severity: low
+  finding: >-
+    "Not matched (the research row changed after the brief was written)" states one cause; legacy digests that only
+    have `developments` (composer.py:368) and other cases land there too.
+  suggested_action: Say "not matched (for example, the research row was rewritten later)".
+  refs:
+  - services/research/research/ops/counsel_packet.py:669
+  owner: research-service
+- id: COST-001
+  severity: low
+  finding: >-
+    chat.counsel_transcripts --real is opt-in and labelled "costs money", but has no call or token ceiling and doesn't
+    report usage at the end; the estimates differ (docstring about 25 calls per mode, checklist 50-100 calls, $1-5).
+    The Assistant's own loop limits bound it.
+  suggested_action: Sum usage into summary.json and print it; one estimate in both places.
+  refs:
+  - services/chat/chat/counsel_transcripts.py:283
+  - docs/launch-checklist.md:281
+  owner: chat-service
+- id: DOC-001
+  severity: low
+  finding: >-
+    Story Dev Notes say "fixture personas only, never real user data"; the generator uses the founder's real briefs
+    (documented in Completion Notes). PO should accept the change or keep the fixture route.
+  suggested_action: PO decision; update Dev Notes either way.
+  refs:
+  - docs/stories/6.4.story.md
+  owner: PO
+verified:
+- 'Read-only session: conn.read_only=True before any statement; the postgres test (insert raises ReadOnlySqlTransaction) ran and passed in the CI integration job.'
+- 'Default redaction is on; --no-redact must be typed and the index says NOT REDACTED.'
+- 'Unsubscribe (?token=) and /r/ tokens are redacted; emails and E.164 phones of included accounts are redacted.'
+- 'Missing data (no users, no briefs, no digests, no kind column, no compliance table, no eval) degrades to "not available"; tested.'
+- 'Finding is otherwise accurate: ticker_analyst never sees per-reader data (it uses summed holdings only for research priority); format_only order is importance then symbol; 2/5 items per section; section/importance/category/sources copied by code.'
+- 'Checklist: vendor question on AI-written text from their data is in item 9 (launch-checklist.md:154); PR #28 is still open (item 14); migrations 20261003000000 and 20261005000000 exist (items 15-16; live state not checked).'
+- 'Tests: research 11 passed, 1 skipped (postgres, runs in CI); chat 3 passed; no network, fake model by default; ruff check and format clean.'
+nfr_validation:
+  security:
+    status: FAIL
+    notes: PRIV-001 and PRIV-002 leak personal data into a packet for an outside party.
+  performance:
+    status: PASS
+    notes: One read-only session with a 60s statement timeout; small queries.
+  reliability:
+    status: PASS
+    notes: Everything not built yet is reported as not available instead of failing.
+  maintainability:
+    status: CONCERNS
+    notes: CORR-001/CORR-002 make the measured comparison claim more than the code shows.
