@@ -1,0 +1,156 @@
+schema: 1
+story: '8.2'
+story_title: What changed in filings (PRD v0.7.5 F30, off by default)
+gate: CONCERNS
+status_reason: >-
+  Safe to merge: with both switches at their defaults nothing runs, no row is written and the brief shows nothing new.
+  Before FILING_CHANGES_FOUNDER_PREVIEW goes on, fix S2 and S3. Before FILING_CHANGES_ENABLED goes on, fix S1 and S4.
+reviewer: Quinn (Test Architect)
+updated: '2026-10-09'
+top_issues:
+- id: S1
+  severity: high
+  finding: >-
+    The change summaries on /briefs/filings/[id] never go through the LLM reviewer. Only the brief item (headline and
+    overview) is reviewed. The per-change text is checked only by code (find_directive_phrases and JUDGMENT_WORDS),
+    and those patterns are a narrow tripwire. All of these pass the code checks: "which could weigh on the shares",
+    "may pressure margins next year", "suggests the stock may fall", "a clear positive", "a cause for concern",
+    "signals improving fundamentals", "Consider reviewing your position". Nothing checks the summaries against the
+    filing text either: the reviewer's evidence is the stored summary itself. AC2 ("passes the reviewer") is met for
+    the brief item but not for the page.
+  suggested_action: >-
+    Before the summary is stored, run the reviewer (or a small review call) on the overview and every change, with
+    the changed passages as evidence. Store it only if it passes. Add the phrases above as negative fixtures, and widen
+    JUDGMENT_WORDS to cover hedged predictions ("could|may|might|likely to" + weigh/pressure/hurt/boost/lift, "cause for
+    concern", "a (clear )?positive|negative").
+  refs:
+  - services/research/research/agents/filing_changes.py:205
+  - services/research/research/policy.py:107
+  - apps/web/src/app/briefs/filings/[id]/page.tsx
+  owner: research-service
+- id: S2
+  severity: medium
+  finding: >-
+    Founder preview is not limited to the founder for reading. The RLS policy lets any signed-in holder or watcher of
+    the symbol read every ready row. They don't need to guess the UUID: the Supabase REST API lists them
+    (GET /rest/v1/filing_changes?symbol=eq.AAPL). The page doesn't read the switches either. So with only the preview
+    on, beta testers could read unreviewed AI summaries (see S1) before go-live and counsel review. With defaults there
+    are no rows, so there is no exposure today. The dev note in the story ("only by guessing its UUID") is wrong.
+  suggested_action: >-
+    Until FILING_CHANGES_ENABLED: add an admin-only condition to the RLS policy, or don't grant select to
+    authenticated and have the page read through the server after checking a web-side switch plus ADMIN_EMAILS. Add a
+    pgTAP case that a non-admin holder can't read a preview row.
+  refs:
+  - supabase/migrations/20261009000000_filing_changes.sql:30
+  - apps/web/src/app/briefs/filings/[id]/page.tsx:45
+  owner: db / web-app
+- id: S3
+  severity: medium
+  finding: >-
+    The diff can be very slow, and the deadline can't stop it. diff_section pairs paragraphs with SequenceMatcher on
+    full, unclipped paragraphs (autojunk=False). It allows up to 6,000 comparisons per section, and the cheap quick
+    filter lets about 93% of English paragraph pairs through. Measured locally: about 55 ms per comparison on
+    1,500-character paragraphs, so about 5.5 minutes per section and up to about 17 minutes per filing when a section
+    is restructured. A synthetic restructured section ran for more than 10 minutes and was stopped. compare_filings
+    runs in asyncio.to_thread. When asyncio.wait_for hits the deadline it cancels the await, but the thread keeps
+    running, and asyncio.run waits for it at shutdown. That can push the job past its 125-minute task timeout. The
+    brief is not affected, because analyze is already stored and compose is a separate job. But the job is marked
+    failed and an alert goes out, and on an earnings day it holds up the next filings.
+  suggested_action: >-
+    Pair on clipped text (for example the first 600 characters) or on word-shingle Jaccard, lower
+    MAX_PAIR_COMPARISONS (around 1,500), and give each section a time budget. Add a test that a fully restructured
+    150-paragraph section finishes in a few seconds.
+  refs:
+  - services/research/research/collect/filing_sections.py:218
+  - services/research/research/agents/filing_changes.py:363
+  - services/research/research/agents/filing_changes.py:430
+  owner: research-service
+- id: S4
+  severity: medium
+  finding: >-
+    An odd layout can give a wrong summary instead of no summary. compare_filings checks only that a section was found
+    in both filings. Some cases make every paragraph look added or removed: a 10-Q whose Risk Factors now says "no
+    material changes since our 10-K" against a year-earlier 10-Q that printed them all, a section cut short by a stray
+    "PART II" line of 160 characters or less, or a re-formatted section. The result would be, for example, "New 10-Q:
+    12 risk factors removed". That is true of the text, but misleading, because the risks are still in the 10-K.
+  suggested_action: >-
+    Add a sanity check before the call. If a section's size changes by more than about 3x, or more than about 70% of
+    its paragraphs are unmatched, mark it unparsed (or "restructured") and leave it out. Add a fixture for the
+    "incorporated by reference" case.
+  refs:
+  - services/research/research/collect/filing_sections.py:268
+  - services/research/research/collect/filing_sections.py:31
+  owner: research-service
+- id: L1
+  severity: low
+  finding: >-
+    With defaults, briefs are not byte-identical. BriefSectionItem.filing_change_id is dumped as null into every stored
+    brief item, and into every item in the compose and review prompts (composer.py:608). The reviewer evidence also
+    gains "filing_changes": []. Readers see no difference, but every compose and review prompt gets a few hundred more
+    tokens. AC6 says "no brief change".
+  suggested_action: >-
+    Leave filing_change_id out when it is None (in the prompt dump and the stored dump), and leave the evidence key out
+    when the list is empty.
+  refs:
+  - services/research/research/models.py:561
+  - services/research/research/agents/composer.py:608
+  - services/research/research/agents/reviewer.py:247
+  owner: research-service
+- id: L2
+  severity: low
+  finding: >-
+    Capacity once FILING_CHANGES_ENABLED is on. Filings are done one at a time after the analysts, so the window is
+    only from when the analysts finish to 05:35. On a peak earnings day with about 200 held symbols, roughly 40
+    filings at about 1-2 minutes each won't fit. Deferred filings pile up and can fall out of the 5-day lookback
+    without anyone noticing. The cost estimate in the story is a little low: with 3 sections at 20k characters each,
+    a call can reach about 15k input tokens, so up to about $0.09 per call.
+  suggested_action: >-
+    Measure during the founder preview. Before ENABLED, raise an alert when a filing leaves the lookback window
+    without a row, and consider 2-3 filings at once (SEC's 10 requests a second allows it).
+  refs:
+  - services/research/research/agents/filing_changes.py:411
+  owner: research-service / founder
+- id: L3
+  severity: low
+  finding: >-
+    get_text checks the size cap only after the whole body is downloaded (resp.content), so it doesn't protect memory.
+    On the 1 GiB job, html.parser on two large inline-XBRL 10-Ks creates many small strings. That is probably fine,
+    but it hasn't been measured.
+  suggested_action: >-
+    Stream the download and stop at max_bytes, or check Content-Length first.
+  refs:
+  - services/research/research/collect/http.py:120
+  owner: research-service
+nfr_validation:
+  security:
+    status: CONCERNS
+    notes: >-
+      Writes are blocked, anon gets nothing, and ready rows are limited to holders and watchers (pgTAP +3). But the
+      preview isn't limited to the founder for reading (S2). The page escapes text and checks every URL with safeUrl.
+  performance:
+    status: CONCERNS
+    notes: >-
+      With defaults nothing runs. When on, the diff can take minutes and the deadline can't cancel it (S3).
+  reliability:
+    status: PASS
+    notes: >-
+      One filing never sinks the others or the analyze job. Network failures are retried for 5 days, a rejected output
+      is retried once and then marked failed, and the stage is fully dropped while the switches are off (no
+      pipeline_runs row, so it works before the migration).
+  maintainability:
+    status: PASS
+    notes: >-
+      The F30 switch pattern (feature_active / feature_visible_to) is reusable. CONTRACTS, architecture, the PRD and
+      the shards are consistent: the shard bodies match prd.md line for line, and only the PO notes differ.
+verification:
+  - 'pytest services/research: 471 passed, 17 skipped (Postgres tests run in CI); ruff check and ruff format clean'
+  - 'Off by default: run.py drops "filings" before any skip or ledger row; composer reads filing_changes only via
+    feature_visible_to; test_pipeline_skips_the_stage_entirely_while_switched_off asserts no HTTP call, no model call
+    and no pipeline_runs row'
+  - 'deploy.sh: research-analyze runs analyze,macro,filings; the FILING_CHANGES_* switches default to false and are
+    validated; the stage name is in STAGES'
+  - 'Compliance probe: 10 hedged or judging phrases run through wording_problems; all 10 passed (S1)'
+  - 'Diff timing: about 55 ms per SequenceMatcher comparison on 1,500-character English paragraphs (S3)'
+  - 'PRD F30 matches the 2026-10-09 decision (built before go-live behind off-by-default switches, founder may use it
+    while testing, on for others only after 6.7 and the counsel items); D22 is marked replaced'
+  - 'Web (vitest, tsc, lint) and pgTAP not run locally (Smart App Control); they rely on CI'
