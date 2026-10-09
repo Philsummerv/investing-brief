@@ -290,11 +290,35 @@ def test_web_constants_parse() -> None:
     assert consts["DISCLAIMER_LONG"] == DISCLAIMER_LONG
 
 
-def test_output_must_be_git_ignored_inside_the_repo(tmp_path: Path) -> None:
-    with pytest.raises(SystemExit):
-        _check_out_dir(REPO_ROOT / "docs" / "counsel-packet", REPO_ROOT)
+def test_output_only_under_the_repo_local_folder(tmp_path: Path) -> None:
+    for bad in (
+        REPO_ROOT / "docs" / "counsel-packet",
+        REPO_ROOT / ".local" / ".." / "docs",
+        tmp_path,  # outside the repository
+        REPO_ROOT.parent / "outside",
+    ):
+        with pytest.raises(SystemExit):
+            _check_out_dir(bad, REPO_ROOT)
     _check_out_dir(REPO_ROOT / ".local" / "counsel-packet" / "x", REPO_ROOT)
-    _check_out_dir(tmp_path, REPO_ROOT)
+
+
+def test_no_redact_needs_exactly_one_account(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit, match="exactly one account"):
+        main(
+            [
+                "--database-url",
+                "postgresql://unused",
+                "--no-redact",
+                "--user-email",
+                "a@x.co",
+                "--user-email",
+                "b@x.co",
+            ]
+        )
+    with pytest.raises(ValueError):
+        build_packet(
+            make_source(), Options(out=tmp_path, user_emails=[FOUNDER["email"], OTHER["email"]], redact=False)
+        )
 
 
 def test_main_requires_database_url_and_accounts(monkeypatch: pytest.MonkeyPatch) -> None:

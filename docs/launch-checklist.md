@@ -289,7 +289,9 @@ $env:ANTHROPIC_API_KEY = "<key from the Claude Console>"
 python -m chat.counsel_transcripts --out ..\..\.local\counsel-transcripts --real
 ```
 
-(Without `--real` it uses a free stand-in model; that version only proves the wiring and is marked "fake".)
+(Without `--real` it uses a free stand-in model; that version only proves the wiring and is marked "fake".
+It stops after 150 calls at most, which you can change with `--max-calls`, and prints how many calls and tokens it
+used. Both tools only write inside the project's `.local` folder.)
 
 **Step 2, the packet.** Use the production database connection string (Supabase, Project Settings, Database,
 connection string; the same pooler string you saved before):

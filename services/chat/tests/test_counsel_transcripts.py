@@ -6,7 +6,9 @@ import json
 import re
 from pathlib import Path
 
-from chat.counsel_transcripts import CONVERSATIONS, FAKE_BANNER, main
+import pytest
+
+from chat.counsel_transcripts import CONVERSATIONS, FAKE_BANNER, REPO_ROOT, check_out_dir, main, run
 
 
 def test_conversation_set_meets_ac2() -> None:
@@ -18,7 +20,7 @@ def test_conversation_set_meets_ac2() -> None:
 
 
 def test_fake_run_writes_both_modes_without_network(tmp_path: Path) -> None:
-    assert main(["--out", str(tmp_path)]) == 0
+    run(tmp_path, ("format_only", "goal_aware"), real=False)
 
     summary = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
     assert summary["fake_model"] is True
@@ -40,5 +42,25 @@ def test_fake_run_writes_both_modes_without_network(tmp_path: Path) -> None:
 
 
 def test_single_mode(tmp_path: Path) -> None:
-    assert main(["--out", str(tmp_path), "--mode", "format_only"]) == 0
+    run(tmp_path, ("format_only",), real=False)
     assert not (tmp_path / "goal_aware").exists()
+
+
+def test_usage_is_counted_and_the_call_ceiling_holds(tmp_path: Path) -> None:
+    summary = run(tmp_path, ("format_only",), real=False, max_calls=5)
+    usage = summary["usage"]
+    assert usage["calls"] == 5 and usage["cap_reached"] is True
+    assert "error" in summary["conversations"][-1]["statuses"]
+    assert "ceiling was reached" in (tmp_path / "README.md").read_text(encoding="utf-8")
+
+    full = run(tmp_path / "full", ("format_only",), real=False)["usage"]
+    assert full["cap_reached"] is False and 21 <= full["calls"] <= 30  # 21 turns plus guard retries
+
+
+def test_out_must_be_under_the_repo_local_folder(tmp_path: Path) -> None:
+    for bad in (tmp_path, REPO_ROOT / "docs" / "counsel", REPO_ROOT / ".local" / ".." / "docs"):
+        with pytest.raises(SystemExit):
+            check_out_dir(bad)
+    check_out_dir(REPO_ROOT / ".local" / "counsel-transcripts")
+    with pytest.raises(SystemExit):
+        main(["--out", str(tmp_path)])

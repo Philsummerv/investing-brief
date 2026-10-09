@@ -863,6 +863,8 @@ def build_packet(source: PacketSource, opts: Options) -> list[Row]:
     rows: list[Row] = []
 
     users = source.users_by_email(opts.user_emails)
+    if not opts.redact and len(users) > 1:
+        raise ValueError("redact=False is only allowed for exactly one account")
     redact = Redactor(users, enabled=opts.redact)
     user_ids = [u["user_id"] for u in users]
     if not users:
@@ -1113,13 +1115,11 @@ def render_index(rows: list[Row], opts: Options) -> str:
 
 
 def _check_out_dir(out: Path, repo_root: Path) -> None:
-    """Inside the repository, only the git-ignored .local/ folder is allowed (the packet holds real briefs)."""
-    try:
-        rel = out.resolve().relative_to(repo_root.resolve())
-    except ValueError:
-        return
-    if not rel.parts or rel.parts[0] != ".local":
-        raise SystemExit(f"--out {out} is inside the repository; use a folder under .local/ (git-ignored)")
+    """The packet holds real briefs: it may only go under the repository's git-ignored .local/ folder (resolved, so
+    `..` and links can't escape), never elsewhere in the repo and never outside it."""
+    local = (repo_root / ".local").resolve()
+    if not out.resolve().is_relative_to(local):
+        raise SystemExit(f"--out {out} must be a folder under {local}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1148,6 +1148,10 @@ def main(argv: list[str] | None = None) -> int:
     ]
     if not emails:
         raise SystemExit("Say whose briefs to include: --user-email you@example.com (or set ADMIN_EMAILS)")
+    if args.no_redact and len(emails) != 1:
+        raise SystemExit(
+            "--no-redact is only allowed for exactly one account (your own): pass one --user-email"
+        )
     _check_out_dir(args.out, REPO_ROOT)
 
     source = PostgresPacketSource(args.database_url)

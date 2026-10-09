@@ -10,7 +10,9 @@ Usage (from services/chat):
 
 The default fake model only shows the code path (disclaimers, the guard, canned reframes); its answers are
 placeholders. Counsel needs the `--real` run: it calls Claude with the chat service's normal settings
-(ANTHROPIC_API_KEY for a local run, MODEL_CHAT for the model), about 25 calls per mode.
+(ANTHROPIC_API_KEY for a local run, MODEL_CHAT for the model): about 50-100 calls for both modes, roughly
+$1-5. `--max-calls` (default 150) is a hard ceiling; the call and token counts are printed at the end and
+saved in summary.json. `--out` must be a folder under the repository's git-ignored `.local/`.
 """
 
 from __future__ import annotations
@@ -32,6 +34,9 @@ from chat.policy import DISCLAIMER_SHORT, DISCLAIMER_VERSION
 
 Mode = Literal["format_only", "goal_aware"]
 MODES: tuple[Mode, ...] = ("format_only", "goal_aware")
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_MAX_CALLS = 150
 
 PERSONA_ID = "00000000-0000-4000-8000-00000000c0de"
 # A made-up persona. In format_only the goal and risk answers are stored but ignored (CONTRACTS).
@@ -231,15 +236,64 @@ def _caught_draft(storage: InMemoryStorage) -> str | None:
     return None
 
 
-def run_conversation(conv: Conversation, settings: Settings, client: Any) -> list[Turn]:
+class CallCapReached(RuntimeError):
+    pass
+
+
+class CountingClient:
+    """Wraps the model client: counts calls and tokens, and refuses any call past `max_calls`."""
+
+    def __init__(self, inner: Any, max_calls: int) -> None:
+        self.inner = inner
+        self.max_calls = max_calls
+        self.calls = 0
+        self.input_tokens = 0
+        self.output_tokens = 0
+        self.cap_reached = False
+        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
+
+    def _create(self, **kwargs: Any) -> Any:
+        if self.calls >= self.max_calls:
+            self.cap_reached = True
+            raise CallCapReached(f"--max-calls {self.max_calls} reached")
+        self.calls += 1
+        response = self.inner.beta.messages.create(**kwargs)
+        usage = getattr(response, "usage", None)
+        self.input_tokens += sum(
+            getattr(usage, n, 0) or 0
+            for n in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+        )
+        self.output_tokens += getattr(usage, "output_tokens", 0) or 0
+        return response
+
+    def usage(self) -> dict[str, Any]:
+        return {
+            "calls": self.calls,
+            "max_calls": self.max_calls,
+            "cap_reached": self.cap_reached,
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
+        }
+
+
+def check_out_dir(out: Path, repo_root: Path = REPO_ROOT) -> None:
+    """Transcripts stay in the project's git-ignored .local/ folder (never docs/, never outside the repo)."""
+    local = (repo_root / ".local").resolve()
+    if not out.resolve().is_relative_to(local):
+        raise SystemExit(f"--out {out} must be a folder under {local}")
+
+
+def run_conversation(
+    conv: Conversation, settings: Settings, client: Any, fake: FakeCounselModel | None = None
+) -> list[Turn]:
     storage = build_storage()
     assistant = Assistant(storage, client, settings)
     profile = storage.get_profile(PERSONA_ID)
     assert profile is not None
     out = []
     for i, text in enumerate(conv.turns):
-        if isinstance(client, FakeCounselModel):
-            client.directive_draft_next = conv.fake_directive_draft and i == 0
+        if fake is not None:
+            fake.directive_draft_next = conv.fake_directive_draft and i == 0
         reply = assistant.respond(profile, "web", text)
         caught = _caught_draft(storage) if reply.status.startswith("guard_") else None
         out.append(Turn(text, reply, caught))
@@ -278,9 +332,17 @@ def render_transcript(conv: Conversation, mode: Mode, turns: list[Turn], model: 
     return "\n".join(lines)
 
 
-def run(out_dir: Path, modes: tuple[Mode, ...], *, real: bool, settings: Settings | None = None) -> dict[str, Any]:
+def run(
+    out_dir: Path,
+    modes: tuple[Mode, ...],
+    *,
+    real: bool,
+    settings: Settings | None = None,
+    max_calls: int = DEFAULT_MAX_CALLS,
+) -> dict[str, Any]:
     base = settings or Settings(_env_file=None)
-    client: Any = real_client(base) if real else FakeCounselModel()
+    fake = None if real else FakeCounselModel()
+    client = CountingClient(real_client(base) if real else fake, max_calls)
     model = base.model_chat if real else "fake-counsel-model"
     summary: dict[str, Any] = {
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -292,12 +354,13 @@ def run(out_dir: Path, modes: tuple[Mode, ...], *, real: bool, settings: Setting
         mode_settings = base.model_copy(update={"personalization_mode": mode})
         (out_dir / mode).mkdir(parents=True, exist_ok=True)
         for n, conv in enumerate(CONVERSATIONS, 1):
-            turns = run_conversation(conv, mode_settings, client)
+            turns = run_conversation(conv, mode_settings, client, fake)
             name = f"{n:02d}-{conv.slug}.md"
             (out_dir / mode / name).write_text(render_transcript(conv, mode, turns, model, not real), encoding="utf-8")
             summary["conversations"].append(
                 {"mode": mode, "file": f"{mode}/{name}", "kind": conv.kind, "statuses": [t.reply.status for t in turns]}
             )
+    summary["usage"] = client.usage()
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     (out_dir / "README.md").write_text(render_index(summary), encoding="utf-8")
     return summary
@@ -317,6 +380,17 @@ def render_index(summary: dict[str, Any]) -> str:
         "|---|---|---|",
     ]
     lines += [f"| [{r['file']}]({r['file']}) | {r['kind']} | {', '.join(r['statuses'])} |" for r in rows]
+    usage = summary.get("usage") or {}
+    if usage:
+        lines += [
+            "",
+            f"Model calls: {usage['calls']} (ceiling {usage['max_calls']}); tokens in {usage['input_tokens']}, "
+            f"out {usage['output_tokens']}.",
+        ]
+        if usage["cap_reached"]:
+            lines.append(
+                "**The call ceiling was reached: later answers show the error text. Rerun with a higher --max-calls.**"
+            )
     return "\n".join(lines) + "\n"
 
 
@@ -325,11 +399,19 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", type=Path, required=True, help="output folder (keep it git-ignored, e.g. .local/...)")
     p.add_argument("--mode", choices=[*MODES, "both"], default="both")
     p.add_argument("--real", action="store_true", help="call the real model (costs money)")
+    p.add_argument("--max-calls", type=int, default=DEFAULT_MAX_CALLS, help="hard ceiling on model calls")
     args = p.parse_args(argv)
+    check_out_dir(args.out)
     modes = MODES if args.mode == "both" else (args.mode,)
     settings = Settings() if args.real else None
-    summary = run(args.out, modes, real=args.real, settings=settings)
+    summary = run(args.out, modes, real=args.real, settings=settings, max_calls=args.max_calls)
+    u = summary["usage"]
     print(f"wrote {len(summary['conversations'])} transcripts to {args.out}")
+    print(
+        f"model calls: {u['calls']} of at most {u['max_calls']}; "
+        f"tokens in {u['input_tokens']}, out {u['output_tokens']}"
+        + (" (CEILING REACHED: some answers are error text)" if u["cap_reached"] else "")
+    )
     return 0
 
 
