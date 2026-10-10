@@ -7,6 +7,7 @@ import {
   hasNews,
   importanceLabel,
   orderedSections,
+  shownThemes,
   significanceLabel,
 } from "@/lib/brief";
 import { formatShortDate, isIsoDate } from "@/lib/dates";
@@ -308,6 +309,42 @@ function FourSectionHoldings({
 
 const panel = "rounded-[18px] border border-line bg-card p-5 sm:p-6";
 
+/**
+ * Story 11.1: "connect the dots" lines at the top of the brief, in the neutral style (no colour or icon that suggests
+ * good or bad news). Each links to the holdings it names and to its source.
+ */
+function Themes({ brief }: { brief: BriefContent }) {
+  const themes = shownThemes(brief);
+  if (themes.length === 0) return null;
+  return (
+    <section aria-labelledby="themes-heading" className={panel}>
+      <h2 id="themes-heading" className="mb-2 text-xs font-semibold uppercase tracking-[0.08em] text-fg-3">
+        Today&apos;s common thread
+      </h2>
+      <ul className="flex flex-col gap-3.5">
+        {themes.map((theme, i) => (
+          <li key={i} className="flex flex-col gap-1.5">
+            <p className="leading-relaxed text-fg">{theme.text}</p>
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-fg-3">
+              <span>Jump to:</span>
+              {theme.symbols.map((symbol) => (
+                <a
+                  key={symbol}
+                  href={`#holding-${symbol}`}
+                  className="inline-flex min-h-6 items-center font-mono text-link hover:text-link-hover hover:underline"
+                >
+                  {symbol}
+                </a>
+              ))}
+            </span>
+            <SourceLinks urls={theme.source_urls} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function BriefView({
   brief,
   commentaryEnabled = false,
@@ -320,7 +357,8 @@ export function BriefView({
 }) {
   return (
     <article className="space-y-10">
-      {/* Order per spec §4.5: intro, your holdings, market overview, coming up, learn a term. */}
+      {/* Order per spec §4.5: intro, your holdings, market overview, coming up, learn a term. Story 11.1 themes lead. */}
+      <Themes brief={brief} />
       {brief.intro ? <p className="text-lg leading-relaxed text-fg-2">{brief.intro}</p> : null}
 
       {brief.holdings.length > 0 ? (

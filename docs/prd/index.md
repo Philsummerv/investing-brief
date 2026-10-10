@@ -1,6 +1,6 @@
 # Investing Brief PRD: Sharded Epics
 
-> Re-sharded by the PO ("Sarah") on 2026-10-09 from `docs/prd.md` v0.7.5 for the Scrum Master (first sharded 2026-09-16 from v0.3).
+> Re-sharded by the PO ("Sarah") on 2026-10-09 from `docs/prd.md` v0.7.5 (E11 re-synced from v0.7.6) for the Scrum Master (first sharded 2026-09-16 from v0.3).
 > **`docs/prd.md` stays the source of truth.** Goals, settled decisions, FR/NFR text, UI goals, technical assumptions, and the PM checklist live only there. Edit the PRD, then re-shard.
 > PO validation, follow-ups, and pending founder decisions: `docs/po-validation.md`.
 

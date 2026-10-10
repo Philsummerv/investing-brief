@@ -102,6 +102,34 @@ SIGNAL_WORDS = re.compile(
     re.I,
 )
 
+# Story 11.1 AC3: a theme line says what connects the holdings, never what will happen to their prices, whether the news
+# is good or bad for them, or what to do, and never talks about the reader's portfolio. Code checks every theme line
+# with this (and DIRECTIVE_PATTERNS) before it is put in a brief and again at review (docs/CONTRACTS.md#themes).
+_RATINGS = (
+    r"(?:strong )?(?:buy|sell|hold|outperform|underperform|overweight|underweight|neutral|equal[- ]weight)"
+)
+_MOVES = (
+    r"rise|fall|drop|climb|gain|lose|rally|slide|slump|plunge|soar|jump|sink|suffer|benefit|outperform|underperform"
+    r"|move|tumble|surge|crash|skyrocket|rebound|recover|collapse|spike"
+)
+THEME_PROHIBITED = re.compile(
+    r"\bexposure\b|\byour (?:portfolio|positions?|allocation|stake|shares)\b|\bportfolio risk\b"
+    rf"|\b(?:could|may|might|will|would|likely to|set to|poised to|expected to|about to) (?:{_MOVES})\b"
+    r"|\b(?:worth|time for|time to) (?:a )?(?:review|reviewing|reconsider|reconsidering|watching|acting|action|look)\b"
+    r"|\b(?:good|bad|positive|negative|great|terrible) (?:news|sign|day) for\b"
+    r"|\b(?:headwinds?|tailwinds?|at risk)\b"
+    # QA THM-004: rating, action and target words that can sit in a headline.
+    rf"|\b(?:upgrade[sd]?|downgrade[sd]?|rais(?:es|ed|ing)|cuts?|lower(?:s|ed)?|moves?|initiate[sd]?)\b[^.?!]{{0,60}}?"
+    rf"\b(?:to|at) (?:an? )?{_RATINGS}\b"
+    rf"|\b{_RATINGS} rating\b|\b(?:rated|rates) (?:an? )?{_RATINGS}\b"
+    r"|\bprice targets?\b|\b(?:upside|downside)\b|\bfair value\b"
+    r"|\btime to (?:buy|sell|trim|add|get out|cash out|take profits?)\b"
+    r"|\b(?:should|must|need to|ought to|better) (?:buy|sell|hold|trim|add|dump|avoid|brace|load up)\b"
+    r"|\bbuy the dip\b|\b(?:buy|sell)(?:ing)? opportunit(?:y|ies)\b|\bbrace for\b|\bstocks? to (?:buy|sell|avoid)\b",
+    re.I,
+)
+
+
 # Story 8.2 AC2: a filing-change summary says what changed, never whether it is good or bad for the company or the
 # stock. Checked by code on every summary before it is stored (the brief item then passes the full reviewer too).
 JUDGMENT_WORDS = re.compile(
@@ -185,6 +213,13 @@ def find_directive_phrases(text: str, field: str = "text") -> list[PolicyHit]:
     return hits
 
 
+def theme_problems(text: str) -> list[PolicyHit]:
+    """Every policy hit in a theme line: the directive pre-check plus THEME_PROHIBITED."""
+    hits = find_directive_phrases(text, "theme")
+    hits += [PolicyHit("other", "theme", m.group(0)) for m in THEME_PROHIBITED.finditer(text or "")]
+    return hits
+
+
 def brief_text_fields(brief: Brief) -> list[tuple[str, str]]:
     fields: list[tuple[str, str]] = [
         ("title", brief.title),
@@ -213,6 +248,8 @@ def brief_text_fields(brief: Brief) -> list[tuple[str, str]]:
         fields.append((f"upcoming[{i}].event", up.event))
     if brief.learning_note:
         fields.append(("learning_note.explanation", brief.learning_note.explanation))
+    for i, theme in enumerate(brief.themes):
+        fields.append((f"themes[{i}].text", theme.text))
     return fields
 
 

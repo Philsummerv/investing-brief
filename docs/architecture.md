@@ -39,6 +39,7 @@ Python services are hand-rolled `hatchling` packages.
 | 2026-10-05 | 0.1.10 | First scheduled run (2026-10-05): macro was cut off at its 05:05 soft deadline. Macro now runs alongside the sector step with a 05:15 deadline, a 15-minute attempt timeout and one retry; sector and analyst calls use the Batches API when there is time, with the usual sync fallback (§5.2). | Winston (Architect) |
 | 2026-10-08 | 0.1.11 | Story 3.12 (founder cost request): schedule an hour earlier (collect 03:30, analyze + macro 03:45, macro/sector soft deadline 04:35, research batch cutoffs 04:25 / 05:15, analyze job timeout 125 min) so batches get 40+ minutes; crons built from `*_START_ET` settings. `RESEARCH_COST_MODE` (lean default: fewer web searches) and the repeat filter (`REPEAT_FILTER_ENABLED`, memory = earlier `ticker_digests`). All reversible by env (§3 Analyze row, §16 Scheduler row, CONTRACTS §repeat-filter). | James (Dev) |
 | 2026-10-09 | 0.1.12 | Story 8.2 (PRD F30, built before go-live behind switches): §5.2 `filings` stage row and CLI stages, new §5.6 filing changes (flow, switches, why after the analysts), §9 migration `20261009000000_filing_changes.sql` and RLS row. `infra/deploy.sh`: the analyze job runs `analyze,macro,filings`; `FILING_CHANGES_*` env. | Winston (Architect), via Dev (James) |
+| 2026-10-09 | 0.1.13 | Story 11.1 (PRD F30, built before go-live behind switches): new §5.7 connect-the-dots themes (code-built in compose from shared research, no AI call; reviewer checks and removal; email and web display; `THEMES_*` registered as a gated feature next to `FILING_CHANGES_*`). | Winston (Architect) |
 
 ---
 
@@ -381,6 +382,20 @@ flowchart TB
 ```
 
 ---
+
+### 5.7 Connect-the-dots themes (Story 11.1; CONTRACTS §themes)
+Built by code in the compose stage, not by a model, to keep the brief impersonal (E11 compliance check; the per-ticker
+research is shared, and the per-reader composer text is what varies, so themes avoid it).
+- `research/agents/themes.py` `build_themes(holdings, shared)`: candidates = story URLs (`url_key`, built on
+  `repeats.normalize_url`) cited on 2+ of the reader's holdings in today's brief, minus market-wide and whole-portfolio
+  stories; ranked by holdings touched, then importance; at most 2; text from a fixed template with the shared item's
+  headline. `composer.context_for` calls it only when `settings.feature_visible_to("themes", email)`
+  (`THEMES_ENABLED`, or `THEMES_FOUNDER_PREVIEW` + `ADMIN_EMAILS`), using `ticker_analyst.load_shared_context` for the
+  shared headlines; `finalize_brief` copies `ctx.themes` into `Brief.themes`, which serializes only when non-empty.
+- Review: `reviewer._theme_checks` (deterministic) and `THEME_REVIEW_RULES` in the review request when themes exist; a
+  failed theme is dropped by code (`ctx.themes = []`), never rewritten (CONTRACTS §themes).
+- Render: `render.py` passes the first theme to the email templates; `apps/web` `BriefView` shows the panel from
+  `briefs.items.themes`. No migration (JSON column), no new table, no new AI call, no new stage.
 
 ## 6. External APIs
 

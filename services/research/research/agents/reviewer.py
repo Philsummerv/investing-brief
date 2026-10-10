@@ -6,6 +6,7 @@ Flagged briefs stay in status 'draft' and are never delivered.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -31,6 +32,7 @@ from research.models import (
     SMS_TEXT_MAX,
     Brief,
     BriefRecord,
+    BriefTheme,
     ComposerOutput,
     Profile,
     ReviewResult,
@@ -42,6 +44,7 @@ from research.policy import (
     DISCLAIMER_LONG,
     SMS_FOOTER,
     scan_brief,
+    theme_problems,
 )
 
 log = logging.getLogger(__name__)
@@ -175,6 +178,7 @@ def precheck(brief: Brief, ctx: ComposeContext) -> list[Violation]:
             )
         )
     violations += _four_section_checks(brief, ctx)
+    violations += _theme_checks(brief, ctx)
     if len(brief.email_teaser) > EMAIL_TEASER_MAX:
         violations.append(
             Violation(
@@ -238,6 +242,66 @@ def _four_section_checks(brief: Brief, ctx: ComposeContext) -> list[Violation]:
     return found
 
 
+def _theme_checks(brief: Brief, ctx: ComposeContext) -> list[Violation]:
+    """Story 11.1 AC3, deterministic: each theme the brief carries is one the code computes for the current digests
+    (text, symbols, items, sources), cites items in this brief that carry its source, and passes the theme word check.
+    A theme the code computes now but the brief lacks (switches or digests changed after compose) is not a violation:
+    it is simply not shown, and costs no rewrite (QA THM-003)."""
+    found: list[Violation] = []
+
+    def add(where: str, excerpt: str, why: str, rule: str = "other") -> None:
+        found.append(Violation(rule=rule, field=where, excerpt=excerpt[:120], explanation=why))  # type: ignore[arg-type]
+
+    expected = [t.model_dump() for t in ctx.themes]
+    items = {
+        f"{h.symbol}.{key}.{n}": item
+        for h in brief.holdings
+        for key, section in h.sections.items()
+        for n, item in enumerate(section)
+    }
+    for i, theme in enumerate(brief.themes):
+        where = f"themes[{i}]"
+        if theme.model_dump() not in expected:
+            add(where, theme.text, "Theme does not match the code-computed theme for today's items")
+        cited = [items[r] for r in theme.refs if r in items]
+        if not cited or len(cited) != len(theme.refs):
+            add(where, theme.text, "Theme cites an item that is not in this brief", "missing_source")
+        elif not all(set(item.source_urls) & set(theme.source_urls) for item in cited):
+            add(where, theme.text, "Theme item does not carry the theme's source", "missing_source")
+        for hit in theme_problems(theme.text):
+            add(f"{where}.text", hit.excerpt, "Theme wording failed the theme pre-check", hit.rule)
+    return found
+
+
+_THEME_FIELD = re.compile(r"\s*themes?\b", re.I)
+# A holding item, by path ("holdings[AAPL]...", "items[0]...") or by ref ("AAPL.company.1.headline", QA THM-009).
+_ITEM_FIELD = re.compile(r"\s*(?:holdings|items)\b|\s*[\w.\-]+\.(?:company|sector|macro|commentary)\b", re.I)
+
+
+def names_theme(v: Violation) -> bool:
+    """The violation's field names `themes` or `theme` (any case, QA THM-002). Only these can skip the rewrite: an
+    item or intro problem can quote words a theme shares (QA THM-009)."""
+    return bool(_THEME_FIELD.match(v.field))
+
+
+def is_theme_violation(v: Violation, themes: Sequence[BriefTheme]) -> bool:
+    """A violation that may be about a theme line, so the theme is removed: its field names the themes, or its excerpt
+    is in a theme's text and the field doesn't point at a holding item (a theme's headline can also be an item's)."""
+    if names_theme(v):
+        return True
+    excerpt = v.excerpt.strip()
+    return bool(excerpt) and not _ITEM_FIELD.match(v.field) and any(excerpt in t.text for t in themes)
+
+
+# Story 11.1 AC3: added to the review request only when the brief carries themes, so other reviews are unchanged.
+THEME_REVIEW_RULES = """\
+This brief starts with `themes`: code-built lines of the form "Today's story \u201c<headline>\u201d mentions <symbols>", \
+naming a cited story and the reader's holdings it mentions. A theme may only say which holdings a story mentions. Fail \
+it (field `themes[N].text`) if it predicts what will happen to their prices (prediction_as_fact, for example "these \
+three could fall"), carries a rating, price target or upside, says the news is good or bad for them, or suggests an \
+action or a review of the reader's holdings or exposure (other, for example "worth reviewing your exposure")."""
+
+
 def _evidence(ctx: ComposeContext) -> dict[str, Any]:
     evidence: dict[str, Any] = {
         # Every symbol in the brief (all holdings, not just featured ones), so no item lacks its evidence (QA S2).
@@ -257,6 +321,8 @@ def review_request(brief: Brief, ctx: ComposeContext, settings: Settings) -> LLM
         f"<brief>\n{dumps(_brief_for_prompt(brief, ctx.mode))}\n</brief>\n\n"
         f"<evidence>\n{dumps(_evidence(ctx))}\n</evidence>"
     )
+    if brief.themes:
+        user += f"\n\n<theme_rules>\n{THEME_REVIEW_RULES}\n</theme_rules>"
     return LLMRequest(
         model=settings.model_reviewer,
         system=reviewer_system(ctx.mode),
@@ -419,11 +485,24 @@ async def review(
         else:
             failed[uid] = outcome
 
+    # Story 11.1 AC4: a theme is built by code from a fixed template, so a rewrite can't re-word it. A failed theme is
+    # removed by code; when every violation names the themes, the brief is re-reviewed without them and no rewrite call
+    # is made. A violation that only quotes a theme's words still gets the normal rewrite (QA THM-009).
+    themes_removed: set[str] = set()
+    for uid, outcome in failed.items():
+        if briefs[uid].themes and any(is_theme_violation(v, briefs[uid].themes) for v in outcome.violations):
+            contexts[uid].themes = []
+            themes_removed.add(uid)
+    rewritten: dict[str, Brief] = {
+        uid: briefs[uid].model_copy(update={"themes": []})
+        for uid in themes_removed
+        if all(names_theme(v) for v in failed[uid].violations)
+    }
     rewrite_reqs = {
         f"rewrite-{uid}": rewrite_request(briefs[uid], outcome.violations, contexts[uid], settings)
         for uid, outcome in failed.items()
+        if uid not in rewritten
     }
-    rewritten: dict[str, Brief] = {}
     for cid, result in (
         await execute(llm, rewrite_reqs, use_batch=use_batch, deadline=deadline, tag="rewrite")
     ).items():
@@ -444,8 +523,32 @@ async def review(
     second = await review_round(
         rewritten, contexts, llm, settings, use_batch=use_batch, deadline=deadline, tag="re-review"
     )
+    # AC4: a theme that still fails after the rewrite is removed and the rest of the brief re-reviewed once more. A
+    # theme is never the reason a brief that is otherwise clean is held.
+    retry: dict[str, Brief] = {}
+    for uid, outcome in second.items():
+        if (
+            outcome.passed is False
+            and rewritten[uid].themes
+            and all(names_theme(v) for v in outcome.violations)
+        ):
+            contexts[uid].themes = []
+            retry[uid] = rewritten[uid].model_copy(update={"themes": []})
+    third = (
+        await review_round(
+            retry, contexts, llm, settings, use_batch=use_batch, deadline=deadline, tag="theme-review"
+        )
+        if retry
+        else {}
+    )
     for uid, outcome in second.items():
         notes = {"first": failed[uid].notes(), "second": outcome.notes()}
+        if uid in third:
+            notes["third"] = third[uid].notes()
+            outcome, rewritten[uid] = third[uid], retry[uid]
+            themes_removed.add(uid)
+        if uid in themes_removed:
+            notes["themes_removed"] = True
         if outcome.passed:
             status[uid] = _mark_ready(
                 storage, recs[uid], rewritten[uid], by_user[uid], settings, "rewritten", notes

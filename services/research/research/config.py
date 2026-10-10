@@ -165,7 +165,7 @@ Effort = Literal["low", "medium", "high", "xhigh", "max"]
 PersonalizationMode = Literal["format_only", "goal_aware"]
 ResearchCostMode = Literal["lean", "full"]
 # Founder decision F30: features built before go-live behind `<name>_enabled` / `<name>_founder_preview` switches.
-GatedFeature = Literal["filing_changes"]
+GatedFeature = Literal["filing_changes", "themes"]
 
 # Story 3.12: web searches per research call in each RESEARCH_COST_MODE. "full" is the behaviour before 2026-10-08.
 # Lean halves macro and sector (rounded up) and cuts the analysts to 2, since they also get free news and filings.
@@ -301,6 +301,11 @@ class Settings(BaseSettings):
     model_filing_changes: str = DEFAULT_MODEL
     # New 10-K/10-Q filings collected in the last this-many days are picked up if a run missed them.
     filing_changes_lookback_days: int = Field(default=5, ge=1, le=14)
+    # Story 11.1 (connect-the-dots themes, docs/CONTRACTS.md#themes), founder decision F30 (2026-10-09): off by default.
+    # `themes_enabled` turns them on for everyone (only after go-live, Story 6.7); `themes_founder_preview` turns them on
+    # only for readers whose email is in ADMIN_EMAILS. While both are false, briefs are exactly as before.
+    themes_enabled: bool = False
+    themes_founder_preview: bool = False
     # Comma-separated, any case (the same list as the web app's /admin check). The founder preview uses it.
     admin_emails: str = ""
 

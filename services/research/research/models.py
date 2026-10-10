@@ -5,7 +5,14 @@ from __future__ import annotations
 from datetime import date, datetime, time
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+)
 
 SMS_TEXT_MAX = 600
 
@@ -585,6 +592,16 @@ class BriefHolding(BaseModel):
     sections: dict[str, list[BriefSectionItem]]
 
 
+class BriefTheme(BaseModel):
+    """Story 11.1 (docs/CONTRACTS.md#themes): one connect-the-dots line, built by code from a fixed template. No model
+    writes or picks it."""
+
+    text: str  # at most THEME_MAX_CHARS, e.g. "Today's story “...” mentions AAPL, NVDA and TSM"
+    symbols: list[str]  # every holding it touches, alphabetical; the text's count is len(symbols)
+    refs: list[str]  # the brief items it was built from, "SYMBOL.section.n"
+    source_urls: list[str]  # the shared source(s) those items cite
+
+
 class Brief(BaseModel):
     title: str
     intro: str
@@ -597,6 +614,16 @@ class Brief(BaseModel):
     # PRD v0.5 (F8, F9). Defaults keep briefs stored before v0.5 valid.
     email_teaser: str = ""
     holdings: list[BriefHolding] = Field(default_factory=list)
+    # Story 11.1: at most 2, only for readers the THEMES_* switches allow. Left out of the JSON when empty, so a brief
+    # without themes is stored exactly as before.
+    themes: list[BriefTheme] = Field(default_factory=list)
+
+    @model_serializer(mode="wrap")
+    def _omit_empty_themes(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data = handler(self)
+        if not self.themes:
+            data.pop("themes", None)
+        return data
 
 
 class ItemRewrite(BaseModel):

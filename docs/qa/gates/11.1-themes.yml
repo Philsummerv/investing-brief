@@ -1,0 +1,98 @@
+schema: 1
+story: '11.1'
+story_title: Connect-the-dots themes
+gate: PASS
+status_reason: 'Final re-check of 364926c: THM-009 and THM-010 fixed and verified by probes. Off is still byte for byte;
+  513 research tests pass, ruff clean, CI green. Safe to merge; the founder preview may be switched on. Low items remain
+  for before turning on for everyone.'
+reviewer: Quinn (Test Architect)
+updated: '2026-10-09'
+top_issues:
+- id: THM-011
+  severity: low
+  finding: 'The word check now catches all six earlier headlines except plain move words ("plunge", "sell-off"), which the
+    PM accepted as fact reporting under the new template. Still passing: "Analysts slash targets on chipmakers", "Apple
+    is a top pick for 2027", "Nvidia looks cheap after selloff", "Wall Street sours on Nvidia". The LLM reviewer''s theme_rules
+    cover these.'
+  suggested_action: Add "targets" (plural, without "price"), "top pick", "looks cheap/expensive" if wanted.
+  refs:
+  - services/research/research/policy.py:115
+  owner: research-service
+- id: THM-008
+  severity: low
+  finding: With THEMES_ENABLED, every reader's context loads the market and all sector digests again, at compose and at
+    review. Fine at beta size.
+  suggested_action: Load the shared context once per run before turning on for everyone.
+  refs:
+  - services/research/research/agents/composer.py:497
+  owner: research-service
+- id: THM-012
+  severity: low
+  finding: Daily market live blogs with a dated slug still count as one story (cnbc.com/2026/10/01/stock-market-today-live-updates.html,
+    cnn.com/business/live-news/stock-market-10-01-26). If cited on a few holdings they could link unrelated stocks; the
+    macro and every-holding skips catch most cases.
+  suggested_action: Watch the cited links in the founder preview; add "live-updates" / "live-news" to the hub words if seen.
+  refs:
+  - services/research/research/agents/themes.py:41
+  owner: research-service
+closed_issues:
+- id: THM-001
+  severity: high
+  closed: '2026-10-09'
+  evidence: 'url_key builds on repeats.normalize_url. Probe: AAPL/XOM/PFE with three Finnhub ?id= links -> no theme; EDGAR
+    browse-edgar -> no theme; the same Finnhub id with utm_ and m. -> one theme.'
+- id: THM-002
+  severity: medium
+  closed: '2026-10-09'
+  evidence: 'Field "theme[0]" now removes the theme without a rewrite: [''review'', ''re-review''] -> rewritten. (See THM-009
+    for the new excerpt rule.)'
+- id: THM-003
+  severity: medium
+  closed: '2026-10-09'
+  evidence: 'Switch on after compose: [''review''] -> passed, no rewrite. Switch off after compose: the stored theme is
+    removed and re-reviewed, no rewrite.'
+- id: THM-004
+  severity: medium
+  closed: '2026-10-09'
+  evidence: New template "Today's story "<headline>" mentions AAPL, NVDA and TSM" (no "your holdings"); downgrade to sell,
+    upgrade to Buy / upside, should buy the dip, time to sell, set to tumble, brace for, stocks to avoid are all rejected.
+    Residue in THM-011.
+- id: THM-005
+  severity: medium
+  closed: '2026-10-09'
+  evidence: Macro-only candidates, candidates citing a shared macro item, and stories touching every holding (4+ holdings)
+    are skipped; covered by tests.
+- id: THM-006
+  severity: low
+  closed: '2026-10-09'
+  evidence: The email theme line links its first http(s) source (HTML link text is the host; text email "Source:").
+- id: THM-007
+  severity: low
+  closed: '2026-10-09'
+  evidence: cnbc.com/amp/... and amp.cnbc.com/... both match cnbc.com/...; source and headline come from one story.
+- id: THM-009
+  severity: medium
+  closed: '2026-10-09'
+  evidence: Item problem reported as AAPL.company.1.headline and an intro problem quoting theme words now get the normal
+    rewrite (review, rewrite, re-review); an item problem keeps the theme. Only a theme/themes field skips the rewrite.
+- id: THM-010
+  severity: low
+  closed: '2026-10-09'
+  evidence: Hyphenated hub pages (cnbc.com/world-markets, apnews.com/hub/stock-market, seekingalpha.com/market-news, marketwatch.com/latest-news,
+    yahoo topic pages, nasdaq market-activity, quote and live pages) no longer link holdings. Slug and dated articles still
+    count (theverge.com/tech/apple-earnings, reuters.com/technology/nvidia-tsmc-deal-expands, finance.yahoo.com/news/...,
+    Bloomberg, Business Wire, EDGAR Archives, Finnhub ?id=).
+verified:
+- 'Off is off: with defaults the brief JSON, compose prompt, review request and email are unchanged; the new render keys
+  print nothing without a theme (trim_blocks/lstrip_blocks).'
+- 'Same holdings give the same line: the template, ranking and skip rules use only the shared research and the reader''s
+  holdings.'
+- 'Review always finishes: at most review, rewrite, re-review, theme-review.'
+- Research suite 513 passed, ruff check and format clean; CI green on 364926c (research, web, chat, integration).
+pm_amendments:
+- 'Must amend: AC2 (code writes from a fixed template, now "Today''s story "<headline>" mentions <symbols>", no composer
+  and no AI call), AC4 (a failing theme is removed by code, not rewritten), E11 cost check (no AI tokens; two small reads
+  per brief).'
+- 'Should amend: AC1 (which URL differences count as the same story; macro-only, shared-macro and every-holding stories
+  are skipped), AC5 (panel above the intro; in email its own line with a source link above the teaser), AC6 (log line until
+  /admin exists).'

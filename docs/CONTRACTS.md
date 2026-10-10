@@ -269,7 +269,11 @@ reason.
         "commentary": [ BriefSectionItem ]
       }
     }
-  ]
+  ],
+  // Story 11.1 (#themes): at most 2 connect-the-dots lines, built by code. Only for readers the THEMES_* switches
+  // allow, and only when there is a candidate. The key is left out entirely when there are none, so every other brief
+  // is stored byte for byte as before.
+  "themes": [ BriefTheme ]
 }
 
 // BriefSectionItem: a SectionItem as the composer wrote it for this user. The composer may shorten or
@@ -296,6 +300,77 @@ Item date line (web, Story 4.13): the event date with as much detail as there is
 event's day, month, or quarter; then "(older news)" when the event ended more than 7 days before the brief's date
 (never for scheduled events). Without an event date, the publication date alone ("Oct 2"); with neither, nothing.
 All in neutral grey. No database migration: `briefs.items` and the digest columns are JSON.
+
+## Connect-the-dots themes {#themes}
+
+PRD Story 11.1 (F24, F30). A line at the top of the brief naming a story that mentions several holdings, for example
+"Today's story “US widens its review of tariffs on imported chips” mentions AAPL, NVDA and TSM". It says which holdings a story mentions; it never predicts prices, judges the news as good or bad for them,
+rates them, or suggests an action. The template names the story first and never says "your holdings" (QA THM-004,
+decided 2026-10-09).
+
+```jsonc
+// BriefTheme (briefs.items.themes[])
+{
+  "text": "<= 160 chars, from the template below",
+  "symbols": ["AAPL", "NVDA", "TSM"],                 // every holding it touches, alphabetical; the count is len(symbols)
+  "refs": ["AAPL.sector.0", "NVDA.sector.0", "TSM.sector.0"],   // the brief items it was built from (SYMBOL.section.n)
+  "source_urls": ["https://www.reuters.com/..."]     // the shared source(s) those items cite
+}
+```
+
+**Candidate rule (code only; `research/agents/themes.py`).** Run per brief on the holdings' items as code copied them
+from the digests (before any composer re-wording), held symbols only (never watchlist names), holdings with coverage
+`full` or `limited` only:
+1. Match citations by story URL (QA THM-001, THM-007): `repeats.normalize_url` (no scheme, `www.` or `m.`, default
+   port, fragment, trailing slash or `utm_*` parameters; lower-case host; EDGAR's leading zeros dropped) with AMP copies
+   folded in (`amp.` host, an `amp` path part). The rest of the query **counts** (Finnhub's `?id=` names the article).
+   A link never matches anything when it is a bare site (no path), a section page (no query and no path part with a
+   digit or a hyphen other than a hub name such as `world-markets`, `stock-market`, `market-news`, `latest-news`,
+   `stock-market-news` or `market-activity`; e.g. `/markets`, `/world/news`), a page with a `hub`, `topic`, `live`,
+   `quote` or `tag` path part (QA THM-010), or an EDGAR company page (`/cgi-bin/browse-edgar`). Article slugs under a
+   section (`/tech/apple-earnings`) still count.
+2. A **candidate** is a story URL cited by items on **2 or more different holdings**. URLs tying exactly the same items (one
+   shared item with several sources) are merged into one candidate. This covers the same shared sector or macro item
+   (FR16, which analysts attach with its source URLs) and the same article on different holdings.
+3. **Skip** (QA THM-005) market-wide stories, where every item is in Macro & policy or the URL is one of the day's shared
+   macro items (market digest `macro_items`), and stories that touch **every** holding of a reader with **4 or more**
+   holdings. Both would read as a statement about the whole portfolio.
+4. **Rank** by number of holdings touched (desc), then the highest importance among its items (FR43, desc), then the
+   URL. Never by weights, position sizes, goals or any questionnaire answer.
+5. Take at most **2**, skipping a candidate that reuses an item already in a chosen theme.
+6. **Text** = `Today's story “{headline}” mentions {symbols}`, symbols as "AAPL and NVDA" or "AAPL, NVDA and
+   TSM"; the first 4 are named, the rest become "and N more". `headline` is the shared sector/macro item's headline (market or sector
+   digest) when one cites the URL, otherwise the highest-rated item's digest headline; trimmed so the line is at most
+   160 characters. All words come from shared research, so every reader with the same holdings gets the same line.
+7. A line that matches the directive pre-check or `policy.THEME_PROHIBITED` (exposure, "your portfolio", "could fall",
+   "set to tumble", "worth reviewing", "headwind", "good news for", ratings such as "upgrades ... to Buy" or "Buy
+   rating", "price target", "upside", "time to sell", "should buy", "buy the dip", "brace for", ...) is dropped and the next candidate is tried. No candidate, no
+   theme: nothing is invented and no filler is written.
+
+**No model call.** Themes add no AI call and no prompt or output tokens: the composer and rewriter prompts are
+unchanged, and the composer never sees or writes themes. Added cost is about zero (two small database reads per brief).
+
+**Review (FR20, Story 11.1 AC3-AC4).** Deterministic, before the LLM, on the themes the brief carries: each is one of
+the themes code computes for the current digests (text, symbols, refs, sources), every ref is an item in the brief that
+cites one of the theme's sources, and the text passes `theme_problems`. A theme code would compute now but the brief
+lacks (the switches, `ADMIN_EMAILS` or a digest changed after compose) is **not** a violation (QA THM-003). The LLM
+reviewer gets the extra `<theme_rules>` block (only when the brief has themes). A violation touches a theme when its
+field is `themes...` or `theme...` (any case), or its excerpt is in a theme's text and its field isn't a holding item
+(by path or by ref such as `AAPL.company.1.headline`) (QA THM-002, THM-009). A theme can't be re-worded, so a failing theme is
+removed by code: when every violation's field names the themes, the brief is re-reviewed without them and no rewrite call is
+made; a violation that only quotes a theme's words removes the theme but still gets the normal rewrite (THM-009); with other
+violations the rewrite runs as usual without themes; a theme that fails only on the re-review is removed and the brief
+gets one more review (`theme-review`). `review_notes.themes_removed` records it. A theme never holds a brief that is
+otherwise clean.
+
+**Where it shows.** Web brief page: "Today's common thread" panel above the intro, neutral style, with links to the
+named holdings' cards (`#holding-SYMBOL`) and the sources. Email: the first theme is a paragraph above the teaser with its
+source linked after it (the site name; plain text: a "Source: <url>" line; QA THM-006). Not in SMS (Story 11.4 may lead with it) or the week-ahead brief. Theme rate: compose logs
+"N of M briefs carry a theme"; `/admin` shows it once that page is built (AC6).
+
+**Switches (F30).** `THEMES_ENABLED` (everyone) and `THEMES_FOUNDER_PREVIEW` (only readers whose email is in
+`ADMIN_EMAILS`), both `false` by default. While neither applies to a reader, nothing about their brief, prompts, email
+or review changes.
 
 ## Four-section research and importance ratings {#four-sections}
 
@@ -741,6 +816,8 @@ Budget rule (D4, D5): before each analyst call, `spent = sum(cost_usd) where usa
 | `LLM_DAILY_BUDGET_USD` | research (chat reads it for the admin view) | `10` | See [LLM usage](#llm-usage) |
 | `PIPELINE_ENABLED` | research | `true` | Kill switch. When false, every stage (including deliver) logs, writes a `skipped` run row, and exits 0. |
 | `COMMENTARY_SECTION_ENABLED` | research, chat, web (server only) | `false` | PRD FR44. While false, Market commentary is neither collected nor researched, and every reader (admins included) sees "This part of the brief is coming soon." (founder decision 2026-10-01). Set true only after the signed counsel item (PRD Story 6.4 AC5) and a change-log entry here. See [Four sections](#four-sections). |
+| `THEMES_ENABLED` | research | `false` | Story 11.1 ([Themes](#themes)). Connect-the-dots lines for every reader. Turn on only after go-live (Story 6.7). |
+| `THEMES_FOUNDER_PREVIEW` | research | `false` | Story 11.1, F30: themes only for readers whose email is in `ADMIN_EMAILS` (research reads that list too). |
 | `TECHNICALS_ENABLED` | research | `false` | PRD F27, Story 3.11. When true, collect fetches ~300 days of daily candles per stock and computes `technicals`. Finnhub's free plan has no daily candles (it answers 403), so keep it false until the data plan includes them. |
 
 **Invites are single-use link tokens** (the UX review amended PRD D2: binding to an exact email breaks
@@ -957,8 +1034,8 @@ Batching (research service; §pipeline-schedule):
 | `BATCH_MIN_WAIT_MINUTES`, `BATCH_CANCEL_DRAIN_SECONDS` | `8`, `45` | No batch with less wait than this; at most this long draining a cancelled batch. |
 
 Gated features (research service; PRD F30): `FILING_CHANGES_ENABLED`, `FILING_CHANGES_FOUNDER_PREVIEW` (both
-`false`), `MODEL_FILING_CHANGES`, `FILING_CHANGES_LOOKBACK_DAYS`, and `ADMIN_EMAILS` for the founder preview; see
-[#filing-changes](#filing-changes).
+`false`), `MODEL_FILING_CHANGES`, `FILING_CHANGES_LOOKBACK_DAYS`, `THEMES_ENABLED`, `THEMES_FOUNDER_PREVIEW` (both
+`false`), and `ADMIN_EMAILS` for the founder previews; see [#filing-changes](#filing-changes) and [#themes](#themes).
 
 Research cost (research service; Story 3.12, founder request 2026-10-08; every one reversible by env, see
 `docs/runbooks/pause-resume-shutdown.md` "Switch back to full quality"):
@@ -1047,3 +1124,4 @@ Don't point the web-search agents at Haiku 4.5: it lacks the `web_search_2026020
 | 2026-10-08 | Story 3.12 (founder cost request): §pipeline-schedule moves an hour earlier (collect 03:30, analyze + macro 03:45, macro/sector soft deadline 04:35, research batch cutoffs 04:25 and 05:15; compose, review and delivery unchanged) with `COLLECT_START_ET` / `ANALYZE_START_ET` / `COMPOSE_START_ET`; new §repeat-filter (`REPEAT_FILTER_ENABLED`, `REPEAT_LOOKBACK_DAYS`) and its quiet-rule clause; `RESEARCH_COST_MODE` (lean default) and the per-agent `*_WEB_SEARCH_MAX_USES` overrides. | Dev (James) |
 | 2026-10-09 | Story 8.2 (PRD F24, F30): new §filing-changes (switches `FILING_CHANGES_ENABLED` / `FILING_CHANGES_FOUNDER_PREVIEW`, both off by default, founder preview via `ADMIN_EMAILS`; prior-filing rule; code-side section parsing and changed passages; the checked model output; the `filing_changes` table and its `summary` shape; the brief item and web page; cost). §brief `BriefSectionItem.filing_change_id`. §pipeline-schedule `filings` stage (analyze job, after the analysts). §pipeline-runs stage names and `filings` counts. §llm-usage `filings` stage and budget rule. §digest-access `filing_changes` row. Migration `20261009000000_filing_changes.sql`. | Architect (Winston), via Dev (James) |
 | 2026-10-09 | Story 8.2 QA (gate CONCERNS S1-S4, L1-L3): every summary passes the reviewer against the changed passages before it is stored, and `JUDGMENT_WORDS` covers hedged predictions and verdicts (S1); `filing_changes` is service role only and the page checks the switches, `ADMIN_EMAILS` and holding/watching on the server (S2); bounded paragraph pairing (S3); restructured sections left out, `sections_restructured` (S4); `filing_change_id` and the empty evidence key left out when unused (L1); `expired` count and WARNING (L2); streamed download with the cap (L3); cost estimate corrected. | Dev (James) |
+| 2026-10-09 | Story 11.1 (PRD F24, F30): new §themes (connect-the-dots lines built by code from a fixed template, `Today's story “…” mentions …`; story-URL matching with the query kept and hub, section and company pages excluded; market-wide and whole-portfolio stories skipped; at most 2; theme word check; review removes a failing theme, never rewrites it); §brief `themes` field (left out when empty); switches `THEMES_ENABLED` / `THEMES_FOUNDER_PREVIEW`, both off by default. QA THM-001 to THM-010 applied. | Architect (Winston) / Dev (James) |
