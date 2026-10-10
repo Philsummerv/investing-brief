@@ -1,156 +1,155 @@
 schema: 1
 story: '8.2'
 story_title: What changed in filings (PRD v0.7.5 F30, off by default)
-gate: CONCERNS
+gate: PASS
 status_reason: >-
-  Safe to merge: with both switches at their defaults nothing runs, no row is written and the brief shows nothing new.
-  Before FILING_CHANGES_FOUNDER_PREVIEW goes on, fix S2 and S3. Before FILING_CHANGES_ENABLED goes on, fix S1 and S4.
+  Re-review: S1-S4 and L1-L3 are fixed (bcee1d8, 588ea19, 7a84b65) and verified. With the defaults it is still a
+  complete no-op. Low items R1-R5 are for the founder preview. Turning on FILING_CHANGES_ENABLED still waits for go-live
+  (6.7), counsel (6.4) and the measured cost (AC4).
 reviewer: Quinn (Test Architect)
 updated: '2026-10-09'
 top_issues:
-- id: S1
-  severity: high
+- id: R1
+  severity: low
   finding: >-
-    The change summaries on /briefs/filings/[id] never go through the LLM reviewer. Only the brief item (headline and
-    overview) is reviewed. The per-change text is checked only by code (find_directive_phrases and JUDGMENT_WORDS),
-    and those patterns are a narrow tripwire. All of these pass the code checks: "which could weigh on the shares",
-    "may pressure margins next year", "suggests the stock may fall", "a clear positive", "a cause for concern",
-    "signals improving fundamentals", "Consider reviewing your position". Nothing checks the summaries against the
-    filing text either: the reviewer's evidence is the stored summary itself. AC2 ("passes the reviewer") is met for
-    the brief item but not for the page.
+    The wider JUDGMENT_WORDS list can reject factual lawsuit descriptions. For example, "Reworded the description of
+    the class action over the 2025 share price decline" matches the stock/shares ... fall pattern. If the rewrite keeps
+    that wording, a correct summary is stored as "failed", and both drafts are paid for.
   suggested_action: >-
-    Before the summary is stored, run the reviewer (or a small review call) on the overview and every change, with
-    the changed passages as evidence. Store it only if it passes. Add the phrases above as negative fixtures, and widen
-    JUDGMENT_WORDS to cover hedged predictions ("could|may|might|likely to" + weigh/pressure/hurt/boost/lift, "cause for
-    concern", "a (clear )?positive|negative").
+    During the preview, read the "rejected output" WARNING lines and the failed rows. Loosen the stock/shares pattern
+    (for example skip it after "class action", "lawsuit" or "alleg") if it fires on Legal Proceedings.
   refs:
-  - services/research/research/agents/filing_changes.py:205
-  - services/research/research/policy.py:107
-  - apps/web/src/app/briefs/filings/[id]/page.tsx
+  - services/research/research/policy.py:118
   owner: research-service
-- id: S2
-  severity: medium
+- id: R2
+  severity: low
   finding: >-
-    Founder preview is not limited to the founder for reading. The RLS policy lets any signed-in holder or watcher of
-    the symbol read every ready row. They don't need to guess the UUID: the Supabase REST API lists them
-    (GET /rest/v1/filing_changes?symbol=eq.AAPL). The page doesn't read the switches either. So with only the preview
-    on, beta testers could read unreviewed AI summaries (see S1) before go-live and counsel review. With defaults there
-    are no rows, so there is no exposure today. The dev note in the story ("only by guessing its UUID") is wrong.
+    Matching stops after 2 seconds per section, and any pairs not reached by then count as unmatched. So on a slower
+    CPU, or a long 10-K MD&A, the "70% unmatched" check can mark a section restructured that would have compared
+    fine. The result can also depend on how fast the machine is. This fails safe (no summary, never a wrong one), but
+    it can hide useful changes.
   suggested_action: >-
-    Until FILING_CHANGES_ENABLED: add an admin-only condition to the RLS policy, or don't grant select to
-    authenticated and have the page read through the server after checking a web-side switch plus ADMIN_EMAILS. Add a
-    pgTAP case that a non-admin holder can't read a preview row.
+    During the preview, count sections_restructured and the "left out" log lines. If MD&A is often left out, raise the
+    budget or match on word sets instead of SequenceMatcher.
+  refs:
+  - services/research/research/collect/filing_sections.py:45
+  - services/research/research/collect/filing_sections.py:304
+  owner: research-service
+- id: R3
+  severity: low
+  finding: >-
+    Migration 20261009000000 was edited in place after review. That is only safe because it has not been applied
+    anywhere. Had the first version been applied, the re-run would keep the old select grant for authenticated users
+    (the new version only revokes). The new version does revoke all from anon and authenticated, so in practice it
+    corrects that too.
+  suggested_action: >-
+    After applying it, check that has_table_privilege('authenticated', 'public.filing_changes', 'select') is false. CI's
+    pgTAP case already asserts 42501 for a signed-in holder.
   refs:
   - supabase/migrations/20261009000000_filing_changes.sql:30
-  - apps/web/src/app/briefs/filings/[id]/page.tsx:45
-  owner: db / web-app
+  owner: founder
+- id: R4
+  severity: low
+  finding: >-
+    The web page has its own switches (FILING_CHANGES_ENABLED and FILING_CHANGES_FOUNDER_PREVIEW in Vercel) that must
+    match the research job. If they are left unset, the page returns 404 for everyone, even when the founder's brief
+    shows the link. That fails safe, and the story's founder task says to set them in Vercel.
+  suggested_action: >-
+    Set both in Vercel when turning on the preview.
+  refs:
+  - apps/web/src/lib/flags.ts:47
+  owner: founder
+- id: R5
+  severity: low
+  finding: >-
+    A filing can now cost up to 4 calls: 2 drafts and 2 reviews, about $0.28 at most. The daily budget is checked
+    before each filing, not between calls. An unreadable review stores nothing, so the filing is tried again on each
+    run inside the 5-day lookback. Worst case is about $1.40 for one filing. The deadline still cancels the whole
+    filing at 05:45.
+  suggested_action: >-
+    Watch llm_usage stage 'filings' during the preview (AC4).
+  refs:
+  - services/research/research/agents/filing_changes.py:404
+  owner: founder
+closed_issues:
+- id: S1
+  severity: high
+  closed: '2026-10-09'
+  evidence: >-
+    summarize() now sends every draft that passes the code checks to MODEL_REVIEWER, with the changed passages as
+    evidence (REVIEW_SYSTEM covers hedged predictions, judgments, directives and uncited claims). There is one
+    rewrite, then status failed. An unreadable verdict raises LLMError, so nothing is stored. JUDGMENT_WORDS now catches
+    8 of my 10 probe phrases; the two it misses ("Investors should watch the litigation closely" and "The company
+    expects revenue to grow in fiscal 2027") are left to the reviewer. Four descriptive phrases still pass, such as "a
+    negative ruling" and "the price of its shares may be volatile". Tests are in test_filing_changes_qa.py.
+- id: S2
+  severity: medium
+  closed: '2026-10-09'
+  evidence: >-
+    filing_changes is now service-role only: no policy, and all privileges revoked from anon and authenticated. The
+    pgTAP case "a signed-in holder cannot read filing changes through the API" passes in CI (integration job, run
+    38007449976 on 7a84b65). The page checks things in this order: (1) requireUser redirects a logged-out visitor
+    before any read; (2) filingChangesVisibleTo(user.email) checks server-only env, so with both switches off every
+    reader gets a 404, and with the preview on only ADMIN_EMAILS get through; (3) the service-role client reads one
+    ready row by id; (4) the RLS-scoped client checks that the reader holds or watches the stock, and if not the page
+    returns 404. createAdminClient is "server-only" and reads SUPABASE_SERVICE_ROLE_KEY, which has no NEXT_PUBLIC
+    copy. No path is open to a non-holder or to someone who is logged out.
 - id: S3
   severity: medium
-  finding: >-
-    The diff can be very slow, and the deadline can't stop it. diff_section pairs paragraphs with SequenceMatcher on
-    full, unclipped paragraphs (autojunk=False). It allows up to 6,000 comparisons per section, and the cheap quick
-    filter lets about 93% of English paragraph pairs through. Measured locally: about 55 ms per comparison on
-    1,500-character paragraphs, so about 5.5 minutes per section and up to about 17 minutes per filing when a section
-    is restructured. A synthetic restructured section ran for more than 10 minutes and was stopped. compare_filings
-    runs in asyncio.to_thread. When asyncio.wait_for hits the deadline it cancels the await, but the thread keeps
-    running, and asyncio.run waits for it at shutdown. That can push the job past its 125-minute task timeout. The
-    brief is not affected, because analyze is already stored and compose is a separate job. But the job is marked
-    failed and an alert goes out, and on an earnings day it holds up the next filings.
-  suggested_action: >-
-    Pair on clipped text (for example the first 600 characters) or on word-shingle Jaccard, lower
-    MAX_PAIR_COMPARISONS (around 1,500), and give each section a time budget. Add a test that a fully restructured
-    150-paragraph section finishes in a few seconds.
-  refs:
-  - services/research/research/collect/filing_sections.py:218
-  - services/research/research/agents/filing_changes.py:363
-  - services/research/research/agents/filing_changes.py:430
-  owner: research-service
+  closed: '2026-10-09'
+  evidence: >-
+    Pairing now compares only the first 600 characters, stops at 1,500 comparisons, and stops after 2 seconds per
+    section. My restructured section (75 versus 75 English paragraphs) now finishes in 2.02 seconds, down from more
+    than 10 minutes. So one filing can't spend more than about 6 seconds pairing paragraphs, and the thread the
+    deadline can't cancel ends on its own.
 - id: S4
   severity: medium
-  finding: >-
-    An odd layout can give a wrong summary instead of no summary. compare_filings checks only that a section was found
-    in both filings. Some cases make every paragraph look added or removed: a 10-Q whose Risk Factors now says "no
-    material changes since our 10-K" against a year-earlier 10-Q that printed them all, a section cut short by a stray
-    "PART II" line of 160 characters or less, or a re-formatted section. The result would be, for example, "New 10-Q:
-    12 risk factors removed". That is true of the text, but misleading, because the risks are still in the 10-K.
-  suggested_action: >-
-    Add a sanity check before the call. If a section's size changes by more than about 3x, or more than about 70% of
-    its paragraphs are unmatched, mark it unparsed (or "restructured") and leave it out. Add a fixture for the
-    "incorporated by reference" case.
-  refs:
-  - services/research/research/collect/filing_sections.py:268
-  - services/research/research/collect/filing_sections.py:31
-  owner: research-service
+  closed: '2026-10-09'
+  evidence: >-
+    restructured_reason leaves a section out in three cases: one filing refers to the 10-K while the other lists every
+    risk, the section changed size more than 3x, or more than 70% of its paragraphs match nothing. Left-out sections
+    are listed on the page as "Not compared". My 10-Q case ("no material changes" against a full year-earlier list) is
+    now left out in both directions instead of reading as "30 risk factors removed".
 - id: L1
   severity: low
-  finding: >-
-    With defaults, briefs are not byte-identical. BriefSectionItem.filing_change_id is dumped as null into every stored
-    brief item, and into every item in the compose and review prompts (composer.py:608). The reviewer evidence also
-    gains "filing_changes": []. Readers see no difference, but every compose and review prompt gets a few hundred more
-    tokens. AC6 says "no brief change".
-  suggested_action: >-
-    Leave filing_change_id out when it is None (in the prompt dump and the stored dump), and leave the evidence key out
-    when the list is empty.
-  refs:
-  - services/research/research/models.py:561
-  - services/research/research/agents/composer.py:608
-  - services/research/research/agents/reviewer.py:247
-  owner: research-service
+  closed: '2026-10-09'
+  evidence: >-
+    A null filing_change_id is left out by a model_serializer, and model_dump now matches main. The reviewer evidence
+    has no filing_changes key while the list is empty. Tested.
 - id: L2
   severity: low
-  finding: >-
-    Capacity once FILING_CHANGES_ENABLED is on. Filings are done one at a time after the analysts, so the window is
-    only from when the analysts finish to 05:35. On a peak earnings day with about 200 held symbols, roughly 40
-    filings at about 1-2 minutes each won't fit. Deferred filings pile up and can fall out of the 5-day lookback
-    without anyone noticing. The cost estimate in the story is a little low: with 3 sections at 20k characters each,
-    a call can reach about 15k input tokens, so up to about $0.09 per call.
-  suggested_action: >-
-    Measure during the founder preview. Before ENABLED, raise an alert when a filing leaves the lookback window
-    without a row, and consider 2-3 filings at once (SEC's 10 requests a second allows it).
-  refs:
-  - services/research/research/agents/filing_changes.py:411
-  owner: research-service / founder
+  closed: '2026-10-09'
+  evidence: >-
+    expired_candidates logs a WARNING and counts "expired" for a filing that leaves the lookback without a row. The
+    cost estimate is updated to $0.05-0.10 per filing (at most about $0.28).
 - id: L3
   severity: low
-  finding: >-
-    get_text checks the size cap only after the whole body is downloaded (resp.content), so it doesn't protect memory.
-    On the 1 GiB job, html.parser on two large inline-XBRL 10-Ks creates many small strings. That is probably fine,
-    but it hasn't been measured.
-  suggested_action: >-
-    Stream the download and stop at max_bytes, or check Content-Length first.
-  refs:
-  - services/research/research/collect/http.py:120
-  owner: research-service
+  closed: '2026-10-09'
+  evidence: >-
+    get_text streams the body and stops when Content-Length or the bytes received pass 25 MB. Tested.
 nfr_validation:
   security:
-    status: CONCERNS
+    status: PASS
     notes: >-
-      Writes are blocked, anon gets nothing, and ready rows are limited to holders and watchers (pgTAP +3). But the
-      preview isn't limited to the founder for reading (S2). The page escapes text and checks every URL with safeUrl.
+      The table is service-role only. The page checks login, then the switches and ADMIN_EMAILS, then that the reader
+      holds or watches the stock. The service key is used on the server only. URLs are checked with safeUrl.
   performance:
-    status: CONCERNS
+    status: PASS
     notes: >-
-      With defaults nothing runs. When on, the diff can take minutes and the deadline can't cancel it (S3).
+      Pairing is limited per section. Each filing is cancelled at the deadline. With the defaults nothing runs.
   reliability:
     status: PASS
     notes: >-
-      One filing never sinks the others or the analyze job. Network failures are retried for 5 days, a rejected output
-      is retried once and then marked failed, and the stage is fully dropped while the switches are off (no
-      pipeline_runs row, so it works before the migration).
+      Every odd case (a layout that can't be compared, an unreadable review, network errors) gives no summary or a
+      retry, never a wrong summary. Filings that run out of retries are logged.
   maintainability:
     status: PASS
     notes: >-
-      The F30 switch pattern (feature_active / feature_visible_to) is reusable. CONTRACTS, architecture, the PRD and
-      the shards are consistent: the shard bodies match prd.md line for line, and only the PO notes differ.
+      The QA fixes are documented in CONTRACTS, architecture, PRD 8.8 and the story. There are 28 new tests.
 verification:
-  - 'pytest services/research: 471 passed, 17 skipped (Postgres tests run in CI); ruff check and ruff format clean'
-  - 'Off by default: run.py drops "filings" before any skip or ledger row; composer reads filing_changes only via
-    feature_visible_to; test_pipeline_skips_the_stage_entirely_while_switched_off asserts no HTTP call, no model call
-    and no pipeline_runs row'
-  - 'deploy.sh: research-analyze runs analyze,macro,filings; the FILING_CHANGES_* switches default to false and are
-    validated; the stage name is in STAGES'
-  - 'Compliance probe: 10 hedged or judging phrases run through wording_problems; all 10 passed (S1)'
-  - 'Diff timing: about 55 ms per SequenceMatcher comparison on 1,500-character English paragraphs (S3)'
-  - 'PRD F30 matches the 2026-10-09 decision (built before go-live behind off-by-default switches, founder may use it
-    while testing, on for others only after 6.7 and the counsel items); D22 is marked replaced'
-  - 'Web (vitest, tsc, lint) and pgTAP not run locally (Smart App Control); they rely on CI'
+  - 'pytest services/research on 7a84b65: 499 passed, 17 skipped; ruff check and ruff format clean'
+  - 'CI on 7a84b65 (run 38007449976): research, web, chat and integration (pgTAP) all pass'
+  - 'Off by default: run.py and the composer are unchanged since the first review (the stage is dropped and nothing is
+    read while both switches are off). The web page returns 404 for everyone, and dumped brief items match main again'
+  - 'Re-probed: 10 phrases (8 caught by code, the other 2 left to the reviewer), 5 descriptive phrases (4 pass, 1 false
+    positive, R1), restructured section timing 2.02 s, and the 10-Q "no material changes" case left out'
