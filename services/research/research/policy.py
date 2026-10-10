@@ -111,7 +111,21 @@ JUDGMENT_WORDS = re.compile(
     r"company|investors|shareholders|holders)\b"
     # Not "concerning" or "promising": both are also ordinary verbs ("a risk factor concerning tariffs").
     r"|\b(?:encouraging|worrying|alarming|reassuring|troubling|bullish|bearish)\b"
-    r"|\b(?:strengthens|weakens|improves|hurts|helps) (?:the )?(?:investment case|outlook for the stock)\b",
+    r"|\b(?:strengthens|weakens|improves|hurts|helps) (?:the )?(?:investment case|outlook for the stock)\b"
+    # QA S1: hedged predictions and verdicts ("could weigh on the shares", "may pressure margins", "a clear positive").
+    r"|\b(?:could|may|might|would|will|likely to|expected to|set to|poised to)\s+(?:\w+\s+)?(?:weigh|pressure|hurt|"
+    r"boost|lift|dent|drag|benefit|squeeze|erode|dampen|bolster)\b"
+    r"|\b(?:stock|shares|share price|valuation)\b.{0,40}\b(?:fall|drop|decline|sink|slide|rise|climb|rally|jump|"
+    r"gain|soar|outperform|underperform)s?\b"
+    r"|\bsuggests?\b.{0,40}\b(?:may|could|might|will|likely)\b"
+    # Only as a verdict ("a clear positive.", "a negative for investors"), never "a negative ruling".
+    r"|\ba (?:clear |big |major |net |real )?(?:positive|negative)"
+    r"(?=\s*(?:[.,;:!)]|$|for\b|sign\b|development\b|step\b|news\b))"
+    r"|\bcause for (?:concern|optimism|alarm|celebration)\b"
+    r"|\bsignal(?:s|ing|led)? (?:improving|weakening|stronger|weaker|better|worse|deteriorating|strengthening)\b"
+    r"|\b(?:improving|deteriorating|weakening|strengthening|solid|strong|weak) fundamentals\b"
+    r"|\bconsider (?:reviewing|selling|buying|trimming|adding|reducing|increasing|exiting)\b"
+    r"|\byour (?:position|holdings?|portfolio|shares|investment)\b",
     re.I,
 )
 

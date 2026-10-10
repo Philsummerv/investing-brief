@@ -87,12 +87,26 @@ def model_output(**overrides: Any) -> dict[str, Any]:
     return out
 
 
-def handler_for(*outputs: dict[str, Any]):
-    remaining = list(outputs)
+PASS = {"passed": True, "violations": [], "summary": "Descriptive and supported."}
+
+
+def verdict_fail(excerpt: str = "could weigh on the shares") -> dict[str, Any]:
+    return {
+        "passed": False,
+        "violations": [{"rule": "prediction_as_fact", "field": "changes[0].summary", "excerpt": excerpt,
+                        "explanation": "Predicts an effect on the stock."}],
+        "summary": "One prediction.",
+    }  # fmt: skip
+
+
+def handler_for(*outputs: dict[str, Any], reviews: tuple[dict[str, Any], ...] = (PASS,)):
+    """Drafts in order for the summary calls, verdicts in order for the review calls (QA S1)."""
+    remaining, verdicts = list(outputs), list(reviews)
 
     def handle(req, tag: str) -> Any:
         assert tag.startswith("filings:AAPL:0000320193-26-000110")
-        return remaining.pop(0) if len(remaining) > 1 else remaining[0]
+        queue = verdicts if ":review" in tag else remaining
+        return queue.pop(0) if len(queue) > 1 else queue[0]
 
     return handle
 
@@ -331,6 +345,13 @@ async def test_stage_stores_one_shared_cited_summary_and_records_its_cost() -> N
         == "InvestingBriefTests/0.1 tests@example.com"
     )
     assert routes["new"].call_count == 1 and routes["prior"].call_count == 1
+    assert [t for t, _ in llm.calls] == [
+        "filings:AAPL:0000320193-26-000110",
+        "filings:AAPL:0000320193-26-000110:review1",  # QA S1: reviewed before it is stored
+    ]
+    review_tag, review = llm.calls[1]
+    assert stage_from_tag(review_tag) == "filings"
+    assert review.model == "claude-sonnet-5" and "Vietnam" in review.user and "<summary>" in review.user
     tag, req = llm.calls[0]
     assert stage_from_tag(tag) == "filings"  # its own stage in the usage ledger (AC4, NFR18)
     assert req.symbol == "AAPL" and req.model == "claude-sonnet-5"
@@ -351,7 +372,7 @@ async def test_stage_stores_one_shared_cited_summary_and_records_its_cost() -> N
     # Done once per filing: the next run makes no EDGAR or model call.
     again = await run(storage, preview_settings(), llm)
     assert again.counts == {"symbols": 2, "filings": 0}
-    assert len(llm.calls) == 1 and routes["submissions"].call_count == 1
+    assert len(llm.calls) == 2 and routes["submissions"].call_count == 1
 
 
 @respx.mock
@@ -364,6 +385,7 @@ async def test_rejected_output_is_retried_once_then_marked_failed() -> None:
     assert [t for t, _ in llm.calls] == [
         "filings:AAPL:0000320193-26-000110",
         "filings:AAPL:0000320193-26-000110:retry",
+        "filings:AAPL:0000320193-26-000110:review2",
     ]
     assert "judges the change" in llm.calls[1][1].user
 

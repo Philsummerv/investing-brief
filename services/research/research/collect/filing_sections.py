@@ -7,6 +7,8 @@ Code does this part, so the model only ever sees the changed passages and the to
 from __future__ import annotations
 
 import re
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from html.parser import HTMLParser
@@ -35,8 +37,24 @@ MAX_HEADING_CHARS = 160
 MIN_PARAGRAPH_WORDS = 8
 # A changed paragraph is paired with a removed one when they are at least this similar.
 PAIR_MIN_RATIO = 0.6
-# Pairing compares every added paragraph with every removed one; past this many pairs, the rest stay added/removed.
-MAX_PAIR_COMPARISONS = 6000
+# QA S3: pairing compares added with removed paragraphs on their first PAIR_CLIP_CHARS characters only, at most
+# MAX_PAIR_COMPARISONS times and for at most PAIR_TIME_BUDGET_SECONDS per section. Past either limit the rest stay
+# added/removed, so the work always stops by itself (it runs in a thread the stage deadline can't cancel).
+PAIR_CLIP_CHARS = 600
+MAX_PAIR_COMPARISONS = 1500
+PAIR_TIME_BUDGET_SECONDS = 2.0
+# QA S4: sanity checks. A section that fails one is left out ("restructured"), so an odd layout gives no summary rather
+# than a wrong one ("12 risk factors removed" when the 10-Q now just points to the 10-K).
+RESTRUCTURED_SIZE_RATIO = 3.0  # one side more than 3x the other ...
+RESTRUCTURED_MIN_CHARS = 3000  # ... when the larger side has at least this much text
+RESTRUCTURED_UNMATCHED_SHARE = 0.7  # more than 70% of the paragraphs only on one side ...
+RESTRUCTURED_MIN_PARAGRAPHS = 8  # ... when both sides together have at least this many
+# "There have been no material changes to the risk factors in our 10-K" and similar: the section points elsewhere.
+REFERS_ELSEWHERE = re.compile(
+    r"\bno material changes?\b|\bincorporated (?:herein )?by reference\b|\bhave not (?:been )?materially changed\b"
+    r"|\brefer to (?:the )?(?:risk factors|item 1a)\b",
+    re.I,
+)
 # Size limits for the model's input (about 4 characters per token).
 MAX_PASSAGE_CHARS = 1500
 MAX_SECTION_CHARS = 20_000
@@ -182,13 +200,17 @@ class SectionDiff:
     passages: list[Passage] = field(default_factory=list)
     figures_only_updates: int = 0
     truncated: bool = False
+    # Share of all paragraphs (both filings) that are only on one side and weren't paired (QA S4).
+    unmatched_share: float = 0.0
 
 
 def _clip(text: str) -> str:
     return text if len(text) <= MAX_PASSAGE_CHARS else text[: MAX_PASSAGE_CHARS - 1].rstrip() + "…"
 
 
-def diff_section(new: Section, prior: Section, next_id: int) -> SectionDiff:
+def diff_section(
+    new: Section, prior: Section, next_id: int, clock: Callable[[], float] = time.monotonic
+) -> SectionDiff:
     """Paragraphs only in the new filing (added), only in the prior one (removed), and similar pairs (changed).
     Paragraphs where only figures or dates differ (the usual quarter-to-quarter update) are counted, not passed on."""
     new_norms = {_norm(p) for p in new.paragraphs}
@@ -213,15 +235,17 @@ def diff_section(new: Section, prior: Section, next_id: int) -> SectionDiff:
 
     pairs: list[tuple[str, str]] = []
     comparisons = 0
+    stop_at = clock() + PAIR_TIME_BUDGET_SECONDS
+    clipped = {t: _norm(t)[:PAIR_CLIP_CHARS] for t in [*still_added, *still_removed]}
     unpaired_removed = list(still_removed)
     only_added = []
     for p in still_added:
         best, best_ratio = None, PAIR_MIN_RATIO
         for r in unpaired_removed:
-            if comparisons >= MAX_PAIR_COMPARISONS:
+            if comparisons >= MAX_PAIR_COMPARISONS or clock() >= stop_at:
                 break
             comparisons += 1
-            matcher = SequenceMatcher(None, _norm(p), _norm(r), autojunk=False)
+            matcher = SequenceMatcher(None, clipped[p], clipped[r], autojunk=False)
             if matcher.real_quick_ratio() < best_ratio or matcher.quick_ratio() < best_ratio:
                 continue
             ratio = matcher.ratio()
@@ -233,8 +257,13 @@ def diff_section(new: Section, prior: Section, next_id: int) -> SectionDiff:
             unpaired_removed.remove(best)
             pairs.append((p, best))
 
+    total = len(new.paragraphs) + len(prior.paragraphs)
     diff = SectionDiff(
-        key=new.key, new_title=new.title, prior_title=prior.title, figures_only_updates=figures_only
+        key=new.key,
+        new_title=new.title,
+        prior_title=prior.title,
+        figures_only_updates=figures_only,
+        unmatched_share=(len(only_added) + len(unpaired_removed)) / total if total else 0.0,
     )
     candidates: list[tuple[FilingChangeKind, str, str]] = (
         [("changed", p, r) for p, r in pairs]
@@ -262,20 +291,50 @@ def diff_section(new: Section, prior: Section, next_id: int) -> SectionDiff:
     return diff
 
 
-ComparedSections = dict[FilingSectionKey, SectionDiff]
+class ComparedSections(dict[FilingSectionKey, SectionDiff]):
+    """The compared sections, in SECTION_KEYS order. `skipped`: sections found in both filings but left out by the
+    sanity checks, with the reason (QA S4)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.skipped: dict[FilingSectionKey, str] = {}
+
+
+def restructured_reason(new: Section, prior: Section, diff: SectionDiff) -> str | None:
+    """Why a section can't be compared paragraph by paragraph, or None. Each check stands for a layout change rather
+    than a content change: one filing points to another document ("no material changes since our 10-K") while the
+    other lists everything, the section shrank or grew more than 3x, or most paragraphs match nothing."""
+    new_size, prior_size = sum(map(len, new.paragraphs)), sum(map(len, prior.paragraphs))
+    small, large = sorted((new_size, prior_size))
+    new_refers = bool(REFERS_ELSEWHERE.search(" ".join(new.paragraphs[:5])))
+    prior_refers = bool(REFERS_ELSEWHERE.search(" ".join(prior.paragraphs[:5])))
+    if new_refers != prior_refers and large > 2 * max(small, 1):
+        return "one filing refers to another document for this section instead of listing it"
+    if large >= RESTRUCTURED_MIN_CHARS and large > RESTRUCTURED_SIZE_RATIO * max(small, 1):
+        return f"the section changed size more than {RESTRUCTURED_SIZE_RATIO:g}x"
+    total = len(new.paragraphs) + len(prior.paragraphs)
+    if total >= RESTRUCTURED_MIN_PARAGRAPHS and diff.unmatched_share > RESTRUCTURED_UNMATCHED_SHARE:
+        return f"{diff.unmatched_share:.0%} of its paragraphs match nothing in the other filing"
+    return None
 
 
 def compare_filings(new_document: str, prior_document: str) -> ComparedSections:
     """Diffs for every standard section found in both filings, in SECTION_KEYS order. Passage ids are unique across
-    sections. A section found in only one filing is not compared (a parsing miss must never read as "all added")."""
+    sections. A section found in only one filing is not compared (a parsing miss must never read as "all added"),
+    and neither is one that fails the sanity checks (`restructured_reason`)."""
     new_sections = split_sections(document_lines(new_document))
     prior_sections = split_sections(document_lines(prior_document))
-    out: ComparedSections = {}
+    out = ComparedSections()
     next_id = 0
     for key in SECTION_KEYS:
         if key in new_sections and key in prior_sections:
-            out[key] = diff_section(new_sections[key], prior_sections[key], next_id)
-            next_id += len(out[key].passages)
+            diff = diff_section(new_sections[key], prior_sections[key], next_id)
+            reason = restructured_reason(new_sections[key], prior_sections[key], diff)
+            if reason is not None:
+                out.skipped[key] = reason
+                continue
+            out[key] = diff
+            next_id += len(diff.passages)
     return out
 
 

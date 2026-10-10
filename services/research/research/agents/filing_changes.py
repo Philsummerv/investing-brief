@@ -51,6 +51,7 @@ from research.models import (
     FilingCitation,
     FilingRef,
     Profile,
+    ReviewResult,
 )
 from research.ops.budget import BudgetGate
 from research.policy import (
@@ -82,6 +83,9 @@ Rules:
 on chips sold to China", "no longer describes the patent case with X as pending"). Never say whether a change is good \
 or bad, positive or negative, encouraging or worrying, or what it means for the stock, its price, or its outlook. \
 Never predict anything.
+- Name the topic of a change, not its possible effects: "added a risk factor about tariffs on imported \
+components", never "tariffs could hurt margins" or "may weigh on the shares". Don't restate what the company says \
+might happen, and never mention the stock, its price, or the reader's holdings.
 - Use only the passages given. Don't add facts, numbers, or context that aren't in them.
 - `changes`: at most {MAX_CHANGES}, most significant first. One entry per distinct change: in Risk Factors one entry \
 per risk factor added, removed, or materially reworded. Group passages that belong to the same change. Skip edits \
@@ -95,6 +99,34 @@ never a likely price direction, a price impact, or a call to act:
 {IMPORTANCE_RUBRIC}
 
 Content policy that applies to everything you write:
+{ADVICE_POLICY_FORMAT_ONLY}
+"""
+
+
+# QA S1: every summary is reviewed before it is stored, against the passages it summarizes (the web page shows the
+# per-change text, which the brief's own review never sees).
+REVIEW_SYSTEM = f"""\
+You are the compliance reviewer for investingbrief.ai, an educational news service that is not a registered \
+investment adviser. You check one AI-written summary of what a company changed between two SEC filings, before it is \
+shown to retail investors. You also get the changed passages it was written from. The response format is enforced by \
+a schema.
+
+Fail the summary (passed=false) and list a violation for each instance of:
+- prediction_as_fact or other: any prediction or likely effect, hedged or not ("could weigh on the shares", "may \
+pressure margins next year", "suggests the stock may fall", "is likely to boost sales").
+- other: any judgment of whether a change is good or bad for the company, its stock, or investors ("a clear \
+positive", "a cause for concern", "signals improving fundamentals", "a red flag", "reassuring").
+- directive_language: anything that tells the reader to act or to look at their own position ("consider reviewing \
+your position", "worth trimming").
+- missing_source: any statement not supported by the passages the change cites, a change whose `kind` (added, \
+removed, changed) or section doesn't match its passages, or an overview claim that no change supports.
+- price_target, timing_call, allocation, guarantee: as their names say.
+
+Describing what the company added, removed, or reworded is allowed, including naming the topic of a risk factor or a \
+lawsuit. Quote the exact offending text in `excerpt` and name the field (overview or changes[i].summary). Do not flag \
+style. If there are no violations, return passed=true with an empty list.
+
+Advice policy:
 {ADVICE_POLICY_FORMAT_ONLY}
 """
 
@@ -155,11 +187,8 @@ def find_candidates(
     return sorted(found.values(), key=lambda c: (c.filed_at, c.symbol, c.accession))
 
 
-def filing_changes_request(
-    symbol: str, filing: FilingRef, prior: FilingRef, compared: ComparedSections, settings: Settings,
-    problems: Sequence[str] = (),
-) -> LLMRequest:  # fmt: skip
-    sections = {
+def _passages_for_prompt(compared: ComparedSections) -> dict[str, Any]:
+    return {
         SECTION_NAMES[key]: {
             "section": key,
             "title_in_new_filing": diff.new_title,
@@ -169,6 +198,35 @@ def filing_changes_request(
         for key, diff in compared.items()
         if diff.passages
     }
+
+
+def expired_candidates(
+    storage: Storage, settings: Settings, run_date: date, symbols: Sequence[str]
+) -> list[Candidate]:
+    """QA L2: new 10-K/10-Q filings collected on the day that just left the lookback window and never got a row. They
+    won't be tried again; each is logged as a WARNING and counted as "expired"."""
+    if not symbols:
+        return []
+    day = run_date - timedelta(days=settings.filing_changes_lookback_days)
+    securities = storage.get_securities(symbols)
+    done = storage.filing_change_keys(symbols)
+    out = []
+    for symbol, raw in storage.get_raw_ticker_data(day, symbols).items():
+        security = securities.get(symbol)
+        if (security.type if security else raw.type) in SKIP_TYPES:
+            continue
+        for filing in raw.filings:
+            accession = accession_from_url(filing.url)
+            if filing.form in FORMS and accession is not None and (symbol, accession) not in done:
+                out.append(Candidate(symbol, filing.form, accession, filing.url, filing.filed_at))
+    return out
+
+
+def filing_changes_request(
+    symbol: str, filing: FilingRef, prior: FilingRef, compared: ComparedSections, settings: Settings,
+    problems: Sequence[str] = (),
+) -> LLMRequest:  # fmt: skip
+    sections = _passages_for_prompt(compared)
     user = (
         f"Company: {symbol}\n"
         f"New filing: Form {filing.form} filed {filing.filed_at} (period ended {filing.report_date or 'not stated'})\n"
@@ -235,6 +293,39 @@ def check_output(output: FilingChangeOutput, compared: ComparedSections) -> list
     return problems
 
 
+def review_request(
+    symbol: str, output: FilingChangeOutput, compared: ComparedSections, settings: Settings
+) -> LLMRequest:
+    """QA S1: the reviewer model checks the whole summary (overview and every change) against the passages."""
+    user = (
+        f"Company: {symbol}\n\n"
+        f"<summary>\n{dumps(output.model_dump(mode='json'))}\n</summary>\n\n"
+        f"<changed_passages>\n{dumps(_passages_for_prompt(compared))}\n</changed_passages>"
+    )
+    return LLMRequest(
+        model=settings.model_reviewer,
+        system=REVIEW_SYSTEM,
+        user=user,
+        max_tokens=settings.max_tokens_reviewer,
+        effort=settings.effort_reviewer,
+        output_schema=output_schema(ReviewResult),
+        symbol=symbol,
+    )
+
+
+def review_problems(result: LLMResult) -> list[str]:
+    """The reviewer's violations as problems for the rewrite; empty when it passed. An unreadable verdict raises
+    LLMError, so the filing is tried again on a later run instead of being stored unreviewed."""
+    try:
+        verdict = result.parse(ReviewResult)
+    except ValidationError as exc:
+        raise LLMError(f"invalid review output: {exc}") from exc
+    if verdict.passed and not verdict.violations:
+        return []
+    found = [f"{v.field}: {v.rule} ({v.excerpt!r}): {v.explanation}" for v in verdict.violations]
+    return found or [f"review failed: {verdict.summary}"]
+
+
 def _plural(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
 
@@ -288,6 +379,7 @@ def build_summary(
         importance=output.importance,
         changes=changes,
         sections_compared=list(compared),
+        sections_restructured=list(compared.skipped),
         figures_only_updates=sum(d.figures_only_updates for d in compared.values()),
         truncated=any(d.truncated for d in compared.values()),
     )
@@ -309,8 +401,9 @@ async def summarize(
     llm: LLMClient,
     settings: Settings,
 ) -> tuple[FilingChangeSummary | None, str | None, int, int, list[str]]:
-    """(summary or None, model, input tokens, output tokens, problems). One retry with the problems listed (like the
-    analyst's structure retry), then give up."""
+    """(summary or None, model, input tokens, output tokens, problems). Each draft must pass code's checks and then
+    the reviewer (QA S1). One rewrite with the problems listed, then give up. Tokens add up every call, reviews
+    included."""
     tag = f"filings:{symbol}:{filing.accession}"
     model, tokens_in, tokens_out = None, 0, 0
     problems: list[str] = []
@@ -322,7 +415,20 @@ async def summarize(
         tokens_out += result.output_tokens
         output, problems = _parse(result, compared)
         if output is not None and not problems:
-            return build_summary(symbol, filing, prior, output, compared), model, tokens_in, tokens_out, []
+            verdict = await llm.complete(
+                review_request(symbol, output, compared, settings), tag=f"{tag}:review{attempt + 1}"
+            )
+            tokens_in += verdict.input_tokens
+            tokens_out += verdict.output_tokens
+            problems = review_problems(verdict)
+            if not problems:
+                return (
+                    build_summary(symbol, filing, prior, output, compared),
+                    model,
+                    tokens_in,
+                    tokens_out,
+                    [],
+                )
         log.warning("filing changes %s %s: rejected output (attempt %d): %s", symbol, filing.accession,
                     attempt + 1, "; ".join(problems))  # fmt: skip
     return None, model, tokens_in, tokens_out, problems
@@ -362,8 +468,14 @@ async def process(
     new_document, prior_document = await edgar.document(current.url), await edgar.document(prior.url)
     compared = await asyncio.to_thread(compare_filings, new_document, prior_document)
     if not compared:
-        row.status, row.error = "unparsed", "no standard section found in both filings"
+        skipped = "; ".join(f"{SECTION_NAMES[k]}: {why}" for k, why in compared.skipped.items())
+        row.status = "unparsed"
+        row.error = (
+            f"no comparable section ({skipped})" if skipped else "no standard section found in both filings"
+        )
         return row
+    if compared.skipped:
+        log.info("filing changes %s %s: left out %s", candidate.symbol, candidate.accession, compared.skipped)
     if not any(d.passages for d in compared.values()):
         row.status, row.error = "no_changes", "no changed passages in the compared sections"
         return row
@@ -398,6 +510,10 @@ async def run_filing_changes(
     symbols = covered_symbols(storage, settings, profiles)
     candidates = find_candidates(storage, settings, run_date, symbols)
     report.counts = {"symbols": len(symbols), "filings": len(candidates)}
+    for gone in expired_candidates(storage, settings, run_date, symbols):
+        log.warning("filing changes %s %s %s left the %d-day lookback without a summary; it won't be tried again",
+                    gone.symbol, gone.form, gone.accession, settings.filing_changes_lookback_days)  # fmt: skip
+        report.add("expired")
     if not candidates:
         return report
     cutoff = deadline - timedelta(minutes=settings.batch_fallback_margin_minutes) if deadline else None

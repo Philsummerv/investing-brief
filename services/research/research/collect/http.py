@@ -114,17 +114,36 @@ async def get_text(
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     jitter: Callable[[float, float], float] = random.uniform,
 ) -> str:
-    """A text document (an EDGAR filing, Story 8.2), with the same retries as `get_json`. Bodies over `max_bytes`
-    are refused, so one huge exhibit can't exhaust the job's memory."""
+    """A text document (an EDGAR filing, Story 8.2), with the same retries as `get_json`. The body is streamed and
+    the download stops as soon as it passes `max_bytes` (or the declared Content-Length does), so one huge exhibit
+    can't exhaust the job's memory (QA L3)."""
 
-    def body(resp: httpx.Response) -> str:
-        if len(resp.content) > max_bytes:
-            raise CollectorError(f"document over {max_bytes} bytes")
-        return resp.text
+    async def fetch() -> httpx.Response:
+        async with client.stream("GET", url, headers=headers) as resp:
+            if resp.status_code >= 400:
+                return httpx.Response(resp.status_code, headers=resp.headers, request=resp.request)
+            declared = resp.headers.get("Content-Length", "")
+            if declared.isdigit() and int(declared) > max_bytes:
+                raise CollectorError(f"document over {max_bytes} bytes")
+            chunks, size = [], 0
+            async for chunk in resp.aiter_bytes():
+                size += len(chunk)
+                if size > max_bytes:
+                    raise CollectorError(f"document over {max_bytes} bytes")
+                chunks.append(chunk)
+            # The bytes are already decoded, so the copy carries no Content-Encoding or Content-Length.
+            kept = {
+                k: v
+                for k, v in resp.headers.items()
+                if k.lower() not in ("content-encoding", "content-length")
+            }
+            return httpx.Response(
+                resp.status_code, headers=kept, content=b"".join(chunks), request=resp.request
+            )
 
     return await _get(
-        client, url, body, headers=headers, attempts=attempts, backoff=backoff, limiter=limiter, sleep=sleep,
-        clock=clock, jitter=jitter,
+        client, url, lambda resp: resp.text, fetch=fetch, headers=headers, attempts=attempts, backoff=backoff,
+        limiter=limiter, sleep=sleep, clock=clock, jitter=jitter,
     )  # fmt: skip
 
 
@@ -133,6 +152,7 @@ async def _get[T](
     url: str,
     parse: Callable[[httpx.Response], T],
     *,
+    fetch: Callable[[], Awaitable[httpx.Response]] | None = None,
     params: dict[str, Any] | None = None,
     headers: dict[str, str] | None = None,
     attempts: int,
@@ -148,7 +168,7 @@ async def _get[T](
             await limiter.wait()
         retry_after: float | None = None
         try:
-            resp = await client.get(url, params=params, headers=headers)
+            resp = await fetch() if fetch else await client.get(url, params=params, headers=headers)
         except httpx.TimeoutException:
             last_error = "timeout"
         except httpx.TransportError as exc:

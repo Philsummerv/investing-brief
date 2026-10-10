@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, time
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer
 
 SMS_TEXT_MAX = 600
 
@@ -499,6 +499,8 @@ class FilingChangeSummary(BaseModel):
     importance: int
     changes: list[FilingChange]
     sections_compared: list[FilingSectionKey]
+    # Found in both filings but left out because the layout changed too much to compare (QA S4).
+    sections_restructured: list[FilingSectionKey] = Field(default_factory=list)
     # Paragraphs where only figures or dates changed; counted, never sent to the model or summarized.
     figures_only_updates: int = 0
     # True when the changed passages were cut to the size limit before the call.
@@ -557,8 +559,16 @@ class BriefSectionItem(BaseModel):
     source_urls: list[str]
     published_at: str | None = None  # copied from the digest item by code, never model-written (Story 4.12)
     event_date: EventDate | None = None  # copied from the digest item by code (Story 4.13)
-    # Story 8.2: set by code on a filing-change item; the web page links /briefs/filings/<id>.
+    # Story 8.2: set by code on a filing-change item; the web page links /briefs/filings/<id>. Left out of the dump
+    # when null (QA L1), so briefs and prompts are unchanged while the feature is off.
     filing_change_id: str | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_null_filing_change_id(self, handler: Any) -> Any:
+        data = handler(self)
+        if isinstance(data, dict) and data.get("filing_change_id") is None:
+            data.pop("filing_change_id", None)
+        return data
 
 
 class BriefHolding(BaseModel):
