@@ -3,126 +3,123 @@ story: '11.1'
 story_title: Connect-the-dots themes
 gate: CONCERNS
 status_reason: >-
-  Off really is off (brief JSON, compose and review prompts, email checked) and CI is green, so merging with the
-  switches off is safe. Not safe to switch on: URL matching ignores the query, so every Finnhub news link counts as
-  one story and makes false themes (THM-001); two reviewer paths can still hold or slow a brief (THM-002, THM-003).
+  Re-check of 1edc0b7: THM-001 to THM-007 fixed and verified by re-running the probes. One new problem from the
+  THM-002 fix (THM-009): an item or intro problem whose quote also appears in a theme is treated as a theme problem,
+  the rewrite is skipped and the brief is flagged. Safe to merge with the switches off; fix THM-009 before the
+  founder preview.
 reviewer: Quinn (Test Architect)
 updated: '2026-10-09'
 top_issues:
-- id: THM-001
-  severity: high
+- id: THM-009
+  severity: medium
   finding: >-
-    themes.url_key drops the query string. Production news links look like https://finnhub.io/api/news?id=<hash>
-    (tests/test_cost_lean.py:40-43), so every Finnhub article becomes the same key, and EDGAR's fallback
-    browse-edgar?CIK=... links do the same. Probe: AAPL, XOM and PFE each citing a different Finnhub article gave
-    "3 of your holdings (AAPL, PFE, XOM) are linked to the same story today: Exxon refinery outage", and the cited
-    source was the Apple article. A generic hub page (cnbc.com/markets) also links unrelated holdings.
+    is_theme_violation also counts a violation as a theme problem when its excerpt is found in a theme's text and
+    the field doesn't start with holdings/items. The reviewer prompt gives holding items a ref field
+    ("AAPL.company.1"), and the fallback theme headline is the item's own headline, so an item problem reported as
+    "AAPL.company.1.headline" matches. An intro problem quoting words that also appear in the theme (e.g.
+    "tariffs") matches too. Then the theme is removed, no rewrite runs, the re-review sees the same problem and
+    the brief is flagged. Probes: both cases gave ['review', 're-review'] -> flagged; before 1edc0b7 they got their
+    one rewrite.
   suggested_action: >-
-    Build url_key on repeats.normalize_url (keeps ?id=, drops utm_*, www./m., EDGAR leading zeros) and keep the
-    bare-site rule; also skip known section/hub paths. Add tests with Finnhub ?id= and EDGAR browse links.
+    Only a field naming themes/theme may skip the rewrite. When only the excerpt matches, remove the theme but
+    still run the rewrite (or treat it as a theme only when the excerpt is in no other text field,
+    brief_text_fields minus themes). Add tests for the ref-style field and an intro quote.
   refs:
-  - services/research/research/agents/themes.py:30
-  - services/research/research/agents/repeats.py:96
+  - services/research/research/agents/reviewer.py:280
   owner: research-service
-- id: THM-002
-  severity: medium
-  finding: >-
-    is_theme_violation only matches a field that starts with "themes". If the LLM reviewer labels the field
-    "theme[0]" (or reports the theme under another field), the theme is not removed; the rewrite cannot change it,
-    the re-review fails again, and the brief is flagged (probe: review, rewrite, re-review -> flagged). A theme held
-    an otherwise clean brief (AC4).
-  suggested_action: >-
-    Treat a violation as a theme violation when the field matches ^themes?\b or its excerpt is found in a theme's
-    text; add a test for the singular field name.
-  refs:
-  - services/research/research/agents/reviewer.py:274
-  owner: research-service
-- id: THM-003
-  severity: medium
-  finding: >-
-    Review rebuilds the themes from the switches and digests at review time. A brief composed without themes and
-    reviewed after the switch, ADMIN_EMAILS or a digest changed fails the pre-check ("Theme missing from the brief")
-    and costs a paid rewrite call (probe: ['rewrite', 're-review']); with THEMES_ENABLED flipped mid-run that is one
-    extra call per brief. A forced re-review of older briefs does the same.
-  suggested_action: >-
-    Do not report a missing theme as a violation (only check themes the brief carries), or store the computed themes
-    with the draft; document "change the switches only outside the 04:00-07:00 run".
-  refs:
-  - services/research/research/agents/reviewer.py:270
-  owner: research-service
-- id: THM-004
-  severity: medium
-  finding: >-
-    The code word check is applied to the whole line, headline included, but misses advice and rating words that can
-    sit in a headline. All of these pass theme_problems: "Analysts downgrade chipmakers to sell", "Is it time to
-    sell Nvidia?", "Why investors should buy the dip in chips", "Morgan Stanley upgrades Apple to Buy, sees 20%
-    upside", "Tech stocks set to tumble", "Investors should brace for more losses". Only the LLM reviewer stands
-    between these and the reader. Next to "N of your holdings", a negative-move headline ("Chip stocks plunge")
-    also reads as a statement about the reader's holdings as a group.
-  suggested_action: >-
-    Extend THEME_PROHIBITED with rating and action words (buy/sell/hold as a rating, upgrade/downgrade to, price
-    target, upside/downside, time to buy/sell, should buy/sell, set to/poised to + tumble/surge/soar) and add these
-    cases to the tests. PM/counsel: decide whether move words (plunge, sell-off) may appear in a theme headline,
-    and whether the template should drop "N of your holdings" for a neutral form ("Today's story ... mentions AAPL,
-    NVDA and TSM").
-  refs:
-  - services/research/research/policy.py:108
-  owner: research-service / PM
-- id: THM-005
-  severity: medium
-  finding: >-
-    Ranking by holdings touched means the broadest story always wins. A shared macro item (Fed, CPI) cited on every
-    holding's macro section, or a market-wrap page, becomes "5 of your holdings (... and 1 more) are linked to the
-    same story today" most days, which is trivial and reads as a whole-portfolio statement. Not measured on real
-    digests yet.
-  suggested_action: >-
-    Check on the founder preview; consider skipping macro-only candidates or ones that touch every holding.
-  refs:
-  - services/research/research/agents/themes.py:135
-  owner: research-service / PM
-- id: THM-006
+- id: THM-010
   severity: low
   finding: >-
-    The email shows the first theme without its source link (the web panel links it). AC5 allows it; the
-    "every theme cited" idea only holds on the web.
-  suggested_action: Link the source host after the line in the HTML email, or accept and note it.
+    The section-page rule keys on a digit or hyphen in the path. Slug articles are kept correctly
+    (theverge.com/tech/apple-earnings), and /markets, /world/us, /stocks, /technology/nvidia, /news are dropped. But
+    hyphenated hub pages still count as one story: cnbc.com/world-markets, apnews.com/hub/stock-market,
+    seekingalpha.com/market-news, marketwatch.com/latest-news, finance.yahoo.com/topic/stock-market-news,
+    investing.com/news/stock-market-news, nasdaq.com/market-activity/stocks/aapl. If an analyst cites one on 2-3
+    holdings' sector or company items, the theme names one item's headline for unrelated stocks. The macro-only and
+    every-holding rules catch the commonest case.
+  suggested_action: >-
+    Add a small list of known hub path words (hub, topic, latest-news, market-news, stock-market, world-markets,
+    market-activity) to _HUB_PATHS, and check real cited URLs in the founder preview.
   refs:
-  - services/research/research/deliver/templates/brief_email.html.j2:21
+  - services/research/research/agents/themes.py:36
   owner: research-service
-- id: THM-007
+- id: THM-011
   severity: low
   finding: >-
-    AMP and mobile copies of one article (cnbc.com/amp/..., m.cnbc.com/...) don't match (missed themes only).
-    The theme's source is the first URL hit while the headline is the highest-rated item's; they only disagree
-    when keys collide (THM-001).
-  suggested_action: Fixed mostly by THM-001; add an /amp suffix/prefix rule if wanted.
+    The word check now catches all six earlier headlines except plain move words ("plunge", "sell-off"), which
+    the PM accepted as fact reporting under the new template. Still passing: "Analysts slash targets on
+    chipmakers", "Apple is a top pick for 2027", "Nvidia looks cheap after selloff", "Wall Street sours on
+    Nvidia". The LLM reviewer's theme_rules cover these.
+  suggested_action: Add "targets" (plural, without "price"), "top pick", "looks cheap/expensive" if wanted.
   refs:
-  - services/research/research/agents/themes.py:90
+  - services/research/research/policy.py:115
   owner: research-service
 - id: THM-008
   severity: low
   finding: >-
-    With THEMES_ENABLED, every reader's context loads the market and all sector digests again, at compose and again
-    at review. Fine at beta size.
+    With THEMES_ENABLED, every reader's context loads the market and all sector digests again, at compose and at
+    review. Fine at beta size.
   suggested_action: Load the shared context once per run before turning on for everyone.
   refs:
   - services/research/research/agents/composer.py:497
   owner: research-service
+closed_issues:
+- id: THM-001
+  severity: high
+  closed: '2026-10-09'
+  evidence: >-
+    url_key builds on repeats.normalize_url. Probe: AAPL/XOM/PFE with three Finnhub ?id= links -> no theme; EDGAR
+    browse-edgar -> no theme; the same Finnhub id with utm_ and m. -> one theme.
+- id: THM-002
+  severity: medium
+  closed: '2026-10-09'
+  evidence: >-
+    Field "theme[0]" now removes the theme without a rewrite: ['review', 're-review'] -> rewritten. (See THM-009
+    for the new excerpt rule.)
+- id: THM-003
+  severity: medium
+  closed: '2026-10-09'
+  evidence: >-
+    Switch on after compose: ['review'] -> passed, no rewrite. Switch off after compose: the stored theme is removed
+    and re-reviewed, no rewrite.
+- id: THM-004
+  severity: medium
+  closed: '2026-10-09'
+  evidence: >-
+    New template "Today's story "<headline>" mentions AAPL, NVDA and TSM" (no "your holdings"); downgrade to sell,
+    upgrade to Buy / upside, should buy the dip, time to sell, set to tumble, brace for, stocks to avoid are all
+    rejected. Residue in THM-011.
+- id: THM-005
+  severity: medium
+  closed: '2026-10-09'
+  evidence: >-
+    Macro-only candidates, candidates citing a shared macro item, and stories touching every holding (4+ holdings)
+    are skipped; covered by tests.
+- id: THM-006
+  severity: low
+  closed: '2026-10-09'
+  evidence: The email theme line links its first http(s) source (HTML link text is the host; text email "Source:").
+- id: THM-007
+  severity: low
+  closed: '2026-10-09'
+  evidence: cnbc.com/amp/... and amp.cnbc.com/... both match cnbc.com/...; source and headline come from one story.
 verified:
 - >-
-  Off is off with defaults: brief JSON drops the key, compose prompt identical, review request has no theme_rules, email templates add no bytes (trim_blocks/lstrip_blocks).
+  Off is off: with defaults the brief JSON, compose prompt, review request and email are unchanged; the new
+  render keys print nothing without a theme (trim_blocks/lstrip_blocks).
 - >-
-  Watchlist excluded (ctx.holdings only); one holding or none gives no theme; max 2; same holdings give the same line.
+  Same holdings give the same line: the template, ranking and skip rules use only the shared research and the
+  reader's holdings.
 - >-
-  Web: theme text rendered as text; source links go through safeUrl (http/https only); "Jump to" anchors are the reader's own holding cards (#holding-SYMBOL). HTML email autoescapes.
+  Review always finishes: at most review, rewrite, re-review, theme-review.
 - >-
-  Review loop ends: at most review, rewrite, re-review, theme-review.
-- >-
-  Research suite 470 passed, ruff clean locally; CI green (research, web, chat, integration).
+  Research suite 500 passed, ruff check and format clean; CI green on 1edc0b7 (research, web, chat, integration).
 pm_amendments:
 - >-
-  Must amend: AC2 (code writes from a fixed template, no composer and no AI call), AC4 (a failing theme is removed by code, not rewritten), E11 cost check ("a few output tokens" -> none; two small reads per brief).
+  Must amend: AC2 (code writes from a fixed template, now "Today's story "<headline>" mentions <symbols>", no
+  composer and no AI call), AC4 (a failing theme is removed by code, not rewritten), E11 cost check (no AI tokens;
+  two small reads per brief).
 - >-
-  Should amend: AC5 (panel above the intro until an "at a glance" block exists; in email its own line above the teaser, not the teaser's first sentence), AC6 (log line until /admin exists).
-- >-
-  Add to AC1 once THM-001 is fixed: which URL differences count as the same source (query kept when it names the story).
+  Should amend: AC1 (which URL differences count as the same story; macro-only, shared-macro and every-holding
+  stories are skipped), AC5 (panel above the intro; in email its own line with a source link above the teaser),
+  AC6 (log line until /admin exists).
