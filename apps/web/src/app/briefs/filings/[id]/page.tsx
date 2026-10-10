@@ -12,6 +12,8 @@ import {
   filingLabel,
   parseFilingChangeSummary,
 } from "@/lib/filing-changes";
+import { filingChangesVisibleTo } from "@/lib/flags";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { requireUser } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "What changed in a filing" };
@@ -35,18 +37,24 @@ function ExternalLink({ href, children }: { href: string; children: ReactNode })
 
 /**
  * Story 8.2: one shared, cited summary of what a company changed between a new 10-K or 10-Q and the earlier filing it
- * is compared with. Reached from the Company item in a brief. RLS returns the row only for a symbol in the reader's own
- * holdings or watchlist (docs/CONTRACTS.md#filing-changes); anything else is a 404.
+ * is compared with. Reached from the Company item in a brief.
+ *
+ * QA S2: `filing_changes` is service-role only, so no signed-in user can list it through the API. This page reads one
+ * row on the server, and only when (1) the switches let this reader see the feature (`filingChangesVisibleTo`: everyone
+ * with FILING_CHANGES_ENABLED, otherwise ADMIN_EMAILS with FILING_CHANGES_FOUNDER_PREVIEW) and (2) the reader holds or
+ * watches the stock. Anything else is a 404 (docs/CONTRACTS.md#filing-changes).
  */
 export default async function FilingChangePage({ params }: PageProps<"/briefs/filings/[id]">) {
   const { id } = await params;
   const path = filingChangePath(id);
   if (!path) notFound();
 
-  const { supabase } = await requireUser(path);
-  const { data, error } = await supabase
+  const { supabase, user } = await requireUser(path);
+  if (!filingChangesVisibleTo(user.email)) notFound();
+
+  const { data, error } = await createAdminClient()
     .from("filing_changes")
-    .select("summary")
+    .select("symbol,summary")
     .eq("id", id.toLowerCase())
     .eq("status", "ready")
     .maybeSingle();
@@ -54,11 +62,21 @@ export default async function FilingChangePage({ params }: PageProps<"/briefs/fi
     console.error("filing_changes read failed", error.message);
     notFound();
   }
-  const summary = data ? parseFilingChangeSummary(data.summary) : null;
+  if (!data) notFound();
+
+  // The reader's own holdings and watchlist (RLS limits both to their rows).
+  const [held, watched] = await Promise.all([
+    supabase.from("holdings").select("symbol").eq("user_id", user.id).eq("symbol", data.symbol).limit(1),
+    supabase.from("watchlist").select("symbol").eq("user_id", user.id).eq("symbol", data.symbol).limit(1),
+  ]);
+  if (!held.data?.length && !watched.data?.length) notFound();
+
+  const summary = parseFilingChangeSummary(data.summary);
   if (!summary) notFound();
 
   const groups = changesBySection(summary);
   const compared = summary.sections_compared.map((key) => FILING_SECTION_TITLES[key]).join(", ");
+  const restructured = summary.sections_restructured.map((key) => FILING_SECTION_TITLES[key]).join(", ");
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -127,6 +145,9 @@ export default async function FilingChangePage({ params }: PageProps<"/briefs/fi
 
       <div className="mt-10 space-y-1.5 text-sm text-fg-3">
         {compared ? <p>Sections compared: {compared}.</p> : null}
+        {restructured ? (
+          <p>Not compared because their layout changed too much between the two filings: {restructured}.</p>
+        ) : null}
         {summary.figures_only_updates > 0 ? (
           <p>
             {summary.figures_only_updates === 1

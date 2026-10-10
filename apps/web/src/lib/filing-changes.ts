@@ -50,6 +50,8 @@ const summarySchema = z.object({
     .catch([])
     .transform((items) => items.flatMap((c) => changeSchema.safeParse(c).data ?? [])),
   sections_compared: z.array(z.enum(FILING_SECTIONS).catch("risk_factors")).catch([]),
+  // QA S4: found in both filings but left out because the layout changed too much (absent on older rows).
+  sections_restructured: z.array(z.enum(FILING_SECTIONS).catch("risk_factors")).catch([]),
   figures_only_updates: z.number().int().min(0).catch(0),
   truncated: z.boolean().catch(false),
 });

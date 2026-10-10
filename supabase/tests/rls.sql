@@ -55,7 +55,7 @@ insert into public.ticker_digests (symbol, date, digest)
 values ('RLSA', '2026-09-01', '{}'), ('RLSB', '2026-09-01', '{}'),
        ('RLSW', '2026-09-01', '{}'), ('RLSX', '2026-09-01', '{}');
 insert into public.market_digests (date, digest) values ('1999-01-01', '{}');
--- Filing changes (Story 8.2, migration 20261009000000): same scope as digests, and only "ready" rows.
+-- Filing changes (Story 8.2, migration 20261009000000): service role only (QA S2); A holds RLSA.
 insert into public.filing_changes (symbol, form, accession, filed_at, status)
 values ('RLSA', '10-Q', 'rls-a-ready', '2026-09-01', 'ready'),
        ('RLSA', '10-Q', 'rls-a-failed', '2026-09-02', 'failed'),
@@ -148,10 +148,11 @@ select throws_ok(
   'authenticated users cannot write ticker digests'
 );
 
-select results_eq(
-  $$ select accession from public.filing_changes where symbol like 'RLS%' order by accession $$,
-  $$ values ('rls-a-ready'::text) $$,
-  'a user reads only ready filing changes for their own holdings and watchlist'
+select throws_ok(
+  $$ select accession from public.filing_changes where symbol = 'RLSA' $$,
+  '42501',
+  null,
+  'a signed-in holder cannot read filing changes through the API (service role only, QA S2)'
 );
 
 select throws_ok(

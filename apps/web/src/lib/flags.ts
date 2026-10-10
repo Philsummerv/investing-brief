@@ -29,3 +29,23 @@ export function smsEnabled(): boolean {
 export function commentaryEnabled(): boolean {
   return parseBooleanFlag(process.env.COMMENTARY_SECTION_ENABLED);
 }
+
+/** Server-only `ADMIN_EMAILS`: comma-separated, any case. */
+export function isAdminEmail(email: string | null | undefined, list: string | undefined = process.env.ADMIN_EMAILS): boolean {
+  const wanted = email?.trim().toLowerCase();
+  if (!wanted) return false;
+  return (list ?? "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .some((e) => e === wanted);
+}
+
+/**
+ * Story 8.2 (PRD F30, QA S2): who may open a filing change summary. The same switches as the research service:
+ * FILING_CHANGES_ENABLED for everyone; with only FILING_CHANGES_FOUNDER_PREVIEW, readers whose email is in
+ * ADMIN_EMAILS. Both off: nobody. Server-only env (no NEXT_PUBLIC_ mirror); the table itself is service-role only.
+ */
+export function filingChangesVisibleTo(email: string | null | undefined): boolean {
+  if (parseBooleanFlag(process.env.FILING_CHANGES_ENABLED)) return true;
+  return parseBooleanFlag(process.env.FILING_CHANGES_FOUNDER_PREVIEW) && isAdminEmail(email);
+}

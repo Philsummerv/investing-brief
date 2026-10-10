@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { parseBooleanFlag, parsePersonalizationMode, personalizationMode, smsEnabled } from "@/lib/flags";
+import {
+  filingChangesVisibleTo,
+  isAdminEmail,
+  parseBooleanFlag,
+  parsePersonalizationMode,
+  personalizationMode,
+  smsEnabled,
+} from "@/lib/flags";
 
 describe("parsePersonalizationMode", () => {
   it("defaults to format_only", () => {
@@ -41,5 +48,40 @@ describe("env-backed flags", () => {
     process.env.NEXT_PUBLIC_SMS_ENABLED = "true";
     expect(personalizationMode()).toBe("goal_aware");
     expect(smsEnabled()).toBe(true);
+  });
+});
+
+describe("filing changes visibility (Story 8.2, QA S2)", () => {
+  const saved = { ...process.env };
+  afterEach(() => {
+    process.env = { ...saved };
+  });
+
+  it("is off for everyone by default", () => {
+    delete process.env.FILING_CHANGES_ENABLED;
+    delete process.env.FILING_CHANGES_FOUNDER_PREVIEW;
+    process.env.ADMIN_EMAILS = "founder@example.com";
+    expect(filingChangesVisibleTo("founder@example.com")).toBe(false);
+    expect(filingChangesVisibleTo("reader@example.com")).toBe(false);
+  });
+
+  it("with only the founder preview, is on for ADMIN_EMAILS only", () => {
+    delete process.env.FILING_CHANGES_ENABLED;
+    process.env.FILING_CHANGES_FOUNDER_PREVIEW = "true";
+    process.env.ADMIN_EMAILS = " Founder@Example.com , other@x.y";
+    expect(filingChangesVisibleTo("founder@example.com")).toBe(true);
+    expect(filingChangesVisibleTo("reader@example.com")).toBe(false);
+    expect(filingChangesVisibleTo(undefined)).toBe(false);
+  });
+
+  it("is on for everyone once enabled", () => {
+    process.env.FILING_CHANGES_ENABLED = "true";
+    expect(filingChangesVisibleTo("reader@example.com")).toBe(true);
+  });
+
+  it("matches admin emails exactly, ignoring case and spaces", () => {
+    expect(isAdminEmail("a@b.c", "x@y.z, A@B.C")).toBe(true);
+    expect(isAdminEmail("a@b.co", "a@b.c")).toBe(false);
+    expect(isAdminEmail("", "")).toBe(false);
   });
 });

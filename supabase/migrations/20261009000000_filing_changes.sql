@@ -24,29 +24,13 @@ create table if not exists public.filing_changes (
 
 create index if not exists filing_changes_brief_date_idx on public.filing_changes (brief_date, symbol);
 
--- Same scope as ticker digests (20261003000000_digest_read_scope.sql): a signed-in user may read a ready summary only
--- for a symbol in their own holdings or watchlist (the web page /briefs/filings/[id]). API roles can't write, anon
--- gets nothing.
+-- Service role only (QA S2): no API role can read or write it. A policy can't see the research switches, and with only
+-- FILING_CHANGES_FOUNDER_PREVIEW on, other holders must not be able to list preview rows through the REST API. The
+-- web page /briefs/filings/[id] reads one row on the server after checking the switches, ADMIN_EMAILS, and that the
+-- reader holds or watches the stock (docs/CONTRACTS.md#filing-changes).
 alter table public.filing_changes enable row level security;
-
 drop policy if exists "own filing changes read" on public.filing_changes;
-create policy "own filing changes read" on public.filing_changes for select to authenticated using (
-  status = 'ready'
-  and (
-    exists (
-      select 1 from public.holdings h
-       where h.user_id = (select auth.uid()) and h.symbol = filing_changes.symbol
-    )
-    or exists (
-      select 1 from public.watchlist w
-       where w.user_id = (select auth.uid()) and w.symbol = filing_changes.symbol
-    )
-  )
-);
-
-revoke all on table public.filing_changes from anon;
-revoke insert, update, delete, truncate, references, trigger on table public.filing_changes from authenticated;
-grant select on table public.filing_changes to authenticated;
+revoke all on table public.filing_changes from anon, authenticated;
 
 -- ---------------------------------------------------------------------------
 -- Ledgers: the filing-changes step has its own stage name (Story 8.2 AC4, FR17, NFR18)
