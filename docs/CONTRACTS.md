@@ -323,7 +323,10 @@ from the digests (before any composer re-wording), held symbols only (never watc
    port, fragment, trailing slash or `utm_*` parameters; lower-case host; EDGAR's leading zeros dropped) with AMP copies
    folded in (`amp.` host, an `amp` path part). The rest of the query **counts** (Finnhub's `?id=` names the article).
    A link never matches anything when it is a bare site (no path), a section page (no query and no path part with a
-   digit or a hyphen, such as `/markets` or `/world/news`), or an EDGAR company page (`/cgi-bin/browse-edgar`).
+   digit or a hyphen other than a hub name such as `world-markets`, `stock-market`, `market-news`, `latest-news`,
+   `stock-market-news` or `market-activity`; e.g. `/markets`, `/world/news`), a page with a `hub`, `topic`, `live`,
+   `quote` or `tag` path part (QA THM-010), or an EDGAR company page (`/cgi-bin/browse-edgar`). Article slugs under a
+   section (`/tech/apple-earnings`) still count.
 2. A **candidate** is a story URL cited by items on **2 or more different holdings**. URLs tying exactly the same items (one
    shared item with several sources) are merged into one candidate. This covers the same shared sector or macro item
    (FR16, which analysts attach with its source URLs) and the same article on different holdings.
@@ -349,10 +352,11 @@ unchanged, and the composer never sees or writes themes. Added cost is about zer
 the themes code computes for the current digests (text, symbols, refs, sources), every ref is an item in the brief that
 cites one of the theme's sources, and the text passes `theme_problems`. A theme code would compute now but the brief
 lacks (the switches, `ADMIN_EMAILS` or a digest changed after compose) is **not** a violation (QA THM-003). The LLM
-reviewer gets the extra `<theme_rules>` block (only when the brief has themes). A violation is a theme violation when
-its field is `themes...` or `theme...` (any case), or its excerpt is in a theme's text and its field isn't a holding
-item (QA THM-002). A theme can't be re-worded, so a failing theme is
-removed by code: when only themes failed, the brief is re-reviewed without them and no rewrite call is made; with other
+reviewer gets the extra `<theme_rules>` block (only when the brief has themes). A violation touches a theme when its
+field is `themes...` or `theme...` (any case), or its excerpt is in a theme's text and its field isn't a holding item
+(by path or by ref such as `AAPL.company.1.headline`) (QA THM-002, THM-009). A theme can't be re-worded, so a failing theme is
+removed by code: when every violation's field names the themes, the brief is re-reviewed without them and no rewrite call is
+made; a violation that only quotes a theme's words removes the theme but still gets the normal rewrite (THM-009); with other
 violations the rewrite runs as usual without themes; a theme that fails only on the re-review is removed and the brief
 gets one more review (`theme-review`). `review_notes.themes_removed` records it. A theme never holds a brief that is
 otherwise clean.

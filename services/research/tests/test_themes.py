@@ -212,6 +212,16 @@ def test_no_shared_source_means_no_theme() -> None:
         "https://www.cnbc.com/markets/",
         "https://www.reuters.com/world/news",
         "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000320193&type=8-K",
+        # QA THM-010: hyphenated hub pages and hub/topic/live/quote pages.
+        "https://www.cnbc.com/world-markets/",
+        "https://www.marketwatch.com/stock-market-news",
+        "https://www.reuters.com/markets/stock-market/",
+        "https://www.nasdaq.com/market-activity/stocks/aapl",
+        "https://www.investing.com/news/latest-news",
+        "https://www.axios.com/hub/chips-act",
+        "https://www.cnbc.com/topic/semiconductors-2026",
+        "https://www.cnbc.com/live/2026/09/16/stock-market-today",
+        "https://finance.yahoo.com/quote/AAPL/",
     ],
 )
 def test_sites_section_pages_and_edgar_company_pages_never_link_holdings(url: str) -> None:
@@ -220,6 +230,19 @@ def test_sites_section_pages_and_edgar_company_pages_never_link_holdings(url: st
     b = holding("NVDA", ("sector", url, 3))
     assert url_key(url) is None
     assert build_themes([a, b]) == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.cnbc.com/tech/apple-earnings",
+        "https://www.reuters.com/markets/us/apple-nvidia-deal",
+        "https://techcrunch.com/2026/09/16/chip-tariffs/",
+    ],
+)
+def test_article_slugs_under_hub_sections_still_count(url: str) -> None:
+    assert url_key(url) is not None
+    assert len(build_themes([holding("AAPL", ("sector", url, 3)), holding("NVDA", ("sector", url, 3))])) == 1
 
 
 def test_different_finnhub_articles_are_different_stories() -> None:
@@ -514,10 +537,9 @@ async def test_a_theme_still_failing_after_the_rewrite_is_removed_and_the_rest_r
     [
         {"field": "theme[0]", "excerpt": "mentions"},  # QA THM-002: the singular field name
         {"field": "Themes[1].text", "excerpt": "mentions"},
-        {"field": "brief", "excerpt": "AAPL named in a supply deal"},  # only the excerpt points at a theme
     ],
 )
-async def test_theme_violations_are_recognized_by_field_or_excerpt(violation: dict) -> None:
+async def test_a_violation_naming_a_theme_removes_it_without_a_rewrite(violation: dict) -> None:
     settings = make_settings(**preview())
     storage, prof = _stored(settings)
     fail = {
@@ -531,12 +553,45 @@ async def test_theme_violations_are_recognized_by_field_or_excerpt(violation: di
     assert "themes" not in storage.get_brief(USER_ID, RUN_DATE).items
 
 
+def _fail(field: str, excerpt: str) -> dict:
+    v = {"rule": "other", "field": field, "excerpt": excerpt, "explanation": "x"}
+    return {"passed": False, "violations": [v], "summary": "x"}
+
+
+async def test_an_item_problem_quoting_the_theme_headline_gets_its_rewrite_and_keeps_the_theme() -> None:
+    """QA THM-009: the deal theme's headline is AAPL's item headline; a ref-style item field is an item problem."""
+    settings = make_settings(**preview())
+    storage, prof = _stored(settings)
+    rewrite = output(
+        item_rewrites=[{"ref": "AAPL.company.0", "headline": "Apple supply deal", "summary": "A deal."}]
+    ).model_dump(mode="json")
+    llm = FakeLLM(_router([_fail("AAPL.company.0.headline", "AAPL named in a supply deal"), PASS], rewrite))
+    assert await review(storage, llm, settings, RUN_DATE, [prof], use_batch=False) == {USER_ID: "rewritten"}
+    assert [t.split(":")[0] for t in llm.tags()] == ["review", "rewrite", "re-review"]
+    record = storage.get_brief(USER_ID, RUN_DATE)
+    assert len(record.items["themes"]) == 2 and "themes_removed" not in record.review_notes
+
+
+async def test_an_intro_problem_quoting_a_theme_word_removes_the_theme_but_still_rewrites() -> None:
+    """QA THM-009: "tariffs" is in the intro and in a theme; the theme goes, and the intro still gets its rewrite."""
+    settings = make_settings(**preview())
+    storage, prof = _stored(settings)
+    rewrite = output(intro="Chipmakers were in the news.").model_dump(mode="json")
+    llm = FakeLLM(_router([_fail("intro", "tariffs"), PASS], rewrite))
+    assert await review(storage, llm, settings, RUN_DATE, [prof], use_batch=False) == {USER_ID: "rewritten"}
+    assert [t.split(":")[0] for t in llm.tags()] == ["review", "rewrite", "re-review"]
+    record = storage.get_brief(USER_ID, RUN_DATE)
+    assert "themes" not in record.items and record.review_notes["themes_removed"] is True
+    assert record.items["intro"] == "Chipmakers were in the news."
+
+
 def test_an_item_violation_quoting_a_theme_headline_is_not_a_theme_violation() -> None:
     theme = BriefTheme(text="Today's story “X” mentions A and B", symbols=["A", "B"], refs=[], source_urls=[])
     item = Violation(
         rule="other", field="holdings[A].sections.company[0].headline", excerpt="X", explanation="x"
     )
     assert not is_theme_violation(item, [theme])
+    assert not is_theme_violation(item.model_copy(update={"field": "A.company.0.headline"}), [theme])
     assert is_theme_violation(item.model_copy(update={"field": "theme"}), [theme])
 
 

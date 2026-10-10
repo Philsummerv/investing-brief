@@ -274,13 +274,20 @@ def _theme_checks(brief: Brief, ctx: ComposeContext) -> list[Violation]:
 
 
 _THEME_FIELD = re.compile(r"\s*themes?\b", re.I)
-_ITEM_FIELD = re.compile(r"\s*(?:holdings|items)\b", re.I)
+# A holding item, by path ("holdings[AAPL]...", "items[0]...") or by ref ("AAPL.company.1.headline", QA THM-009).
+_ITEM_FIELD = re.compile(r"\s*(?:holdings|items)\b|\s*[\w.\-]+\.(?:company|sector|macro|commentary)\b", re.I)
+
+
+def names_theme(v: Violation) -> bool:
+    """The violation's field names `themes` or `theme` (any case, QA THM-002). Only these can skip the rewrite: an
+    item or intro problem can quote words a theme shares (QA THM-009)."""
+    return bool(_THEME_FIELD.match(v.field))
 
 
 def is_theme_violation(v: Violation, themes: Sequence[BriefTheme]) -> bool:
-    """A violation about a theme line: its field names `themes` or `theme` (QA THM-002), or its excerpt is in a theme's
-    text and the field doesn't point at a holding item (a theme's headline can also be an item's)."""
-    if _THEME_FIELD.match(v.field):
+    """A violation that may be about a theme line, so the theme is removed: its field names the themes, or its excerpt
+    is in a theme's text and the field doesn't point at a holding item (a theme's headline can also be an item's)."""
+    if names_theme(v):
         return True
     excerpt = v.excerpt.strip()
     return bool(excerpt) and not _ITEM_FIELD.match(v.field) and any(excerpt in t.text for t in themes)
@@ -475,7 +482,8 @@ async def review(
             failed[uid] = outcome
 
     # Story 11.1 AC4: a theme is built by code from a fixed template, so a rewrite can't re-word it. A failed theme is
-    # removed by code; when only themes failed, the brief is re-reviewed without them and no rewrite call is made.
+    # removed by code; when every violation names the themes, the brief is re-reviewed without them and no rewrite call
+    # is made. A violation that only quotes a theme's words still gets the normal rewrite (QA THM-009).
     themes_removed: set[str] = set()
     for uid, outcome in failed.items():
         if briefs[uid].themes and any(is_theme_violation(v, briefs[uid].themes) for v in outcome.violations):
@@ -484,7 +492,7 @@ async def review(
     rewritten: dict[str, Brief] = {
         uid: briefs[uid].model_copy(update={"themes": []})
         for uid in themes_removed
-        if all(is_theme_violation(v, briefs[uid].themes) for v in failed[uid].violations)
+        if all(names_theme(v) for v in failed[uid].violations)
     }
     rewrite_reqs = {
         f"rewrite-{uid}": rewrite_request(briefs[uid], outcome.violations, contexts[uid], settings)
@@ -518,7 +526,7 @@ async def review(
         if (
             outcome.passed is False
             and rewritten[uid].themes
-            and all(is_theme_violation(v, rewritten[uid].themes) for v in outcome.violations)
+            and all(names_theme(v) for v in outcome.violations)
         ):
             contexts[uid].themes = []
             retry[uid] = rewritten[uid].model_copy(update={"themes": []})

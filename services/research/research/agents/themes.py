@@ -36,21 +36,31 @@ ALL_HOLDINGS_MIN = 4
 _STORY_PART = re.compile(r"[\d-]")
 # Pages about a company or a section, never one story, even with a query (EDGAR's company browse page).
 _HUB_PATHS = ("/cgi-bin/browse-edgar",)
+# QA THM-010: hub pages with hyphenated (or plain) section names. A path made only of these is a page of many stories.
+_HUB_PARTS = frozenset(
+    {"world-markets", "stock-market", "market-news", "latest-news", "stock-market-news", "market-activity",
+     "markets", "news", "business", "finance", "economy", "technology", "tech", "world", "us", "investing"}
+)  # fmt: skip
+# A path with one of these parts is a hub, topic, live-blog, quote or tag page, never one story.
+_HUB_MARKERS = frozenset(
+    {"hub", "topic", "topics", "live", "quote", "quotes", "tag", "tags", "author", "category"}
+)
 
 
 def url_key(url: str) -> str | None:
     """How two citations are matched (CONTRACTS §themes): `repeats.normalize_url` (no scheme, `www.`/`m.`, `utm_*`,
     fragment or trailing slash; the rest of the query stays, since Finnhub's `?id=` names the story), with AMP copies
     (`amp.` host, `amp` path part) folded into the article. None, so it never links items, for a bare site, a section
-    page (no query and no path part with a digit or hyphen, e.g. /markets or /world/news), and EDGAR company pages."""
+    page (no query and no path part with a digit or hyphen outside _HUB_PARTS, e.g. /markets, /world/news or
+    /stock-market-news), a hub, topic, live, quote or tag page (_HUB_MARKERS), and EDGAR company pages."""
     key = normalize_url(url).removeprefix("amp.")  # normalize_url lower-cases the host only
     host, _, rest = key.partition("/")
     path, _, query = rest.partition("?")
     parts = [p for p in path.split("/") if p and p != "amp"]
     path = "/" + "/".join(parts)
-    if not host or not parts or path.startswith(_HUB_PATHS):
+    if not host or not parts or path.startswith(_HUB_PATHS) or _HUB_MARKERS & {p.lower() for p in parts}:
         return None
-    if not query and not any(_STORY_PART.search(p) for p in parts):
+    if not query and not any(_STORY_PART.search(p) and p.lower() not in _HUB_PARTS for p in parts):
         return None
     return host + path + (f"?{query}" if query else "")
 
