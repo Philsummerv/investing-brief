@@ -49,6 +49,7 @@ Founder decision (PRD F26): **the website is the product; email and SMS are opti
 | 2026-10-02 | 0.3 | §14 Visual design v2 (founder-approved "modern finance app" look): dark-first tokens, Geist type, stock-card separation hierarchy, category colours, price-move colours. Supersedes the web parts of §5.1 and §6 where they conflict. Email (§4.10) is unchanged. | Sally (UX) |
 | 2026-10-05 | 0.3.2 | §11.6: forgot/reset/change password copy (Story 2.1, G8 done); item dates on the brief page and dashboard, and source links on dashboard headlines (Story 4.12). | Dev (James) |
 | 2026-10-05 | 0.3.3 | Brand: "investingbrief.ai" wordmark, titles and copy (PRD F28); §14.3 nav and §14.5 updated. | Dev (James) |
+| 2026-10-09 | 0.3.5 | §4.5.1: what changed in a filing (Story 8.2, off by default): the Company item's "See what changed, section by section →" link and the `/briefs/filings/[id]` page. | Dev (James) |
 | 2026-10-05 | 0.3.4 | §11.6: item date line shows the event date first ("Announced Sep 24", "Q3 2026 results"), then "Published Oct 2" when it differs, and "(older news)" after 7 days (Story 4.13). | Dev (James) |
 
 ---
@@ -438,6 +439,44 @@ States for the "Today's brief" card:
 │ ┌ Disclaimer (long) ───────────────────┐│
 └────────────────────────────────────────┘
 ```
+
+### 4.5.1 What changed in a filing (Story 8.2; off by default, PRD F30)
+On the brief page, a new 10-K or 10-Q shows as the first Company item of that holding, the trading day after it was
+summarized: headline built by code ("New 10-Q: 2 risk factors added, 1 removed"), the 1-2 sentence overview, the
+neutral importance pill, the date line ("Announced Sep 15"), and "Sources: sec.gov ↗ sec.gov ↗" (the new and the
+earlier filing). Under it, a text link "See what changed, section by section →" (44px tall on phones).
+
+`/briefs/filings/[id]` (signed in; 404 unless the switches allow the reader and the reader holds or watches the
+stock). Sections left out because their layout changed get one line: "Not compared because their layout changed too
+much between the two filings: Risk Factors."
+```
+┌────────────────────────────────────────┐
+│ ← All briefs                           │
+│ AAPL · What changed in the 10-Q filed  │
+│ Sep 15, 2026                           │
+│ New 10-Q: 1 risk factor added, 1 removed│
+│ Educational information only — not …   │
+│ ┌──────────────────────────────────────┐│
+│ │ Overview (1-2 sentences)             ││
+│ │ [Importance 3/5]                     ││
+│ │ New filing     the 10-Q filed Sep 15 ↗│
+│ │ Compared with  the 10-Q filed Aug 1 ↗ ││
+│ │ Describes what changed; not whether  ││
+│ │ it is good or bad.                   ││
+│ └──────────────────────────────────────┘│
+│ ── Risk Factors ──                     │
+│ ADDED                                  │
+│ Added a risk factor about export …     │
+│ In the new filing: Item 1A. Risk F… ↗  │
+│ In the earlier filing: Item 1A. … ↗    │
+│ ── Legal Proceedings ── …              │
+│ Sections compared: Risk Factors, …     │
+│ 2 paragraphs changed only their figures│
+│ ┌ Disclaimer (long) ───────────────────┐│
+└────────────────────────────────────────┘
+```
+Labels are neutral verbs ("Added", "Removed", "Reworded"); no colours, icons or words that say a change is good or
+bad. Email and SMS are unchanged.
 
 ### 4.6 Chat
 ```

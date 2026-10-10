@@ -26,9 +26,11 @@ from research.agents.claude_client import (
     output_schema,
 )
 from research.agents.digest_utils import dumps, is_limited, is_unavailable
+from research.agents.filing_changes import brief_items
+from research.agents.filing_changes import evidence as filing_evidence
 from research.calendar_utils import brief_title
 from research.config import PersonalizationMode, Settings
-from research.db import Storage, StoredDigest
+from research.db import Storage, StoredDigest, StoredFilingChange
 from research.models import (
     EMAIL_TEASER_MAX,
     SECTION_KEYS,
@@ -192,6 +194,8 @@ class ComposeContext:
     # Every digest behind the brief (all holdings plus featured watchlist names), commentary removed while switched
     # off: the reviewer's and rewriter's evidence (QA S2).
     evidence_digests: dict[str, TickerDigest] = field(default_factory=dict)
+    # Story 8.2: the stored filing-change summaries behind this reader's filing items (reviewer and rewriter evidence).
+    evidence_filing_changes: list[dict[str, Any]] = field(default_factory=list)
 
 
 def learning_note_enabled(profile: Profile) -> bool:
@@ -326,14 +330,51 @@ def _sorted_items(items: Sequence[SectionItem]) -> list[SectionItem]:
 
 
 def brief_holding(
-    symbol: str, stored: StoredDigest | None, *, commentary_visible: bool, max_items: int
+    symbol: str,
+    stored: StoredDigest | None,
+    *,
+    commentary_visible: bool,
+    max_items: int,
+    filing_items: Sequence[BriefSectionItem] = (),
 ) -> BriefHolding:
     """One holding's four sections for this reader (docs/CONTRACTS.md#brief, #four-sections, #degraded-digests).
 
     Code copies every item from the digest. All four keys are always present; while commentary is switched off
-    (COMMENTARY_SECTION_ENABLED=false) its list stays empty for every reader (founder decision 2026-10-01)."""
+    (COMMENTARY_SECTION_ENABLED=false) its list stays empty for every reader (founder decision 2026-10-01).
+
+    `filing_items` (Story 8.2, only for readers the FILING_CHANGES_* switches allow) go first in Company, ahead of the
+    digest's items, and count toward its item limit."""
     keys = [k for k in SECTION_KEYS if k != "commentary" or commentary_visible]
     empty: dict[str, list[BriefSectionItem]] = {k: [] for k in SECTION_KEYS}
+    if filing_items:
+        holding = _brief_holding(symbol, stored, keys, empty, max_items)
+        company = [*filing_items, *holding.sections["company"]][:max_items]
+        visible = [
+            item for key, items in holding.sections.items() if key != "company" for item in items
+        ] + company
+        coverage = holding.coverage if holding.coverage in ("limited", "full") else "full"
+        materiality = (
+            max(holding.materiality, *(i.importance or 0 for i in filing_items))
+            if coverage == "limited"
+            else max((i.importance or 0 for i in visible), default=0)
+        )
+        return holding.model_copy(
+            update={
+                "sections": holding.sections | {"company": company},
+                "coverage": coverage,
+                "materiality": materiality,
+            }
+        )
+    return _brief_holding(symbol, stored, keys, empty, max_items)
+
+
+def _brief_holding(
+    symbol: str,
+    stored: StoredDigest | None,
+    keys: Sequence[str],
+    empty: dict[str, list[BriefSectionItem]],
+    max_items: int,
+) -> BriefHolding:
     if stored is None or is_unavailable(stored.model):
         d0 = stored.digest if stored else None
         return BriefHolding(
@@ -404,7 +445,10 @@ def build_context(
     *,
     mode: PersonalizationMode,
     commentary_visible: bool = False,
+    filing_changes: dict[str, list[StoredFilingChange]] | None = None,
 ) -> ComposeContext | None:
+    """`filing_changes` (Story 8.2): ready summaries for this brief's date, by symbol; only passed for readers the
+    FILING_CHANGES_* switches allow. Held symbols only, never watchlist names."""
     holdings = storage.list_holdings([profile.user_id])
     if not holdings:
         return None
@@ -414,15 +458,26 @@ def build_context(
     prices = {s: (r.quote.price if r.quote else None) for s, r in raw.items()}
     stored = storage.get_ticker_digests(run_date, symbols)
     max_items = MAX_SECTION_ITEMS.get(profile.questionnaire.brief_length, MAX_SECTION_ITEMS["standard"])
+    held = {h.symbol.upper() for h in holdings}
+    changes = {s: rows for s, rows in (filing_changes or {}).items() if s in held}
+    filing_items = {s: brief_items(rows, run_date) for s, rows in changes.items()}
     views = {
-        s: brief_holding(s, stored.get(s), commentary_visible=commentary_visible, max_items=max_items)
+        s: brief_holding(
+            s,
+            stored.get(s),
+            commentary_visible=commentary_visible,
+            max_items=max_items,
+            filing_items=filing_items.get(s, ()),
+        )
         for s in symbols
     }
     # Decisions use the model tag only, never headlines. Ranking uses what this reader can see (FR18, D20).
     unavailable = {s for s, v in views.items() if v.coverage == "unavailable"}
     limited = {s for s, v in views.items() if v.coverage == "limited"}
     digests = {
-        s: d.digest.model_copy(update={"materiality": views[s].materiality})
+        s: d.digest.model_copy(
+            update={"materiality": views[s].materiality} | _filing_headline(d.digest, filing_items)
+        )
         for s, d in stored.items()
         if s not in unavailable
     }
@@ -472,19 +527,35 @@ def build_context(
             for s in [h.symbol for h in held_views] + [c.symbol for c in featured if c.is_watchlist]
             if (d := digests.get(s)) is not None
         },
+        evidence_filing_changes=[e for rows in changes.values() for e in filing_evidence(rows)],
     )
+
+
+def _filing_headline(digest: TickerDigest, filing_items: dict[str, list[BriefSectionItem]]) -> dict[str, str]:
+    """A quiet digest's "No notable news" headline would contradict a filing item; the composer sees the item's
+    headline instead (Story 8.2)."""
+    items = filing_items.get(digest.symbol)
+    if items and digest.materiality == 0:
+        return {"headline": items[0].headline}
+    return {}
 
 
 def context_for(
     storage: Storage, profile: Profile, run_date: date, settings: Settings
 ) -> ComposeContext | None:
-    """`build_context` with the mode and the commentary switch (FR44: the same for every reader) from settings."""
+    """`build_context` with the mode and the commentary switch (FR44: the same for every reader) from settings, and
+    the filing-change summaries when the FILING_CHANGES_* switches allow this reader (Story 8.2, F30)."""
+    filing_changes = None
+    if settings.feature_visible_to("filing_changes", profile.email):
+        symbols = [h.symbol.upper() for h in storage.list_holdings([profile.user_id])]
+        filing_changes = storage.get_filing_changes(run_date, symbols) if symbols else {}
     return build_context(
         storage,
         profile,
         run_date,
         mode=settings.personalization_mode,
         commentary_visible=settings.commentary_section_enabled,
+        filing_changes=filing_changes,
     )
 
 

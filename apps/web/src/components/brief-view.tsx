@@ -1,7 +1,9 @@
 import type { BriefContent, BriefHolding, BriefSectionItem, SectionKey } from "@/lib/brief";
+import Link from "next/link";
 import {
   COMMENTARY_COMING_SOON,
   SECTION_TITLES,
+  filingChangePath,
   hasNews,
   importanceLabel,
   orderedSections,
@@ -145,6 +147,7 @@ const SECTION_STYLE: Record<SectionKey, { rule: string; square: string; label: s
 const emptyNote = "text-[15px] text-fg-4";
 
 function SectionItemView({ item, section, asOf }: { item: BriefSectionItem; section: SectionKey; asOf?: string }) {
+  const changesPath = filingChangePath(item.filing_change_id);
   return (
     <li className="flex flex-col gap-1.5 border-t border-dotted border-line-dot pt-4 first:border-t-0 first:pt-0">
       <p className="text-base font-semibold text-fg">{item.headline}</p>
@@ -168,6 +171,12 @@ function SectionItemView({ item, section, asOf }: { item: BriefSectionItem; sect
         <ItemDate eventDate={item.event_date} publishedAt={item.published_at} asOf={asOf} />
         <SourceLinks urls={item.source_urls} />
       </div>
+      {/* Story 8.2: the full, cited change summary; the sources above are the new and the earlier filing. */}
+      {changesPath ? (
+        <Link href={changesPath} className="inline-flex min-h-11 items-center text-sm text-link hover:text-link-hover hover:underline sm:min-h-0">
+          See what changed, section by section →
+        </Link>
+      ) : null}
     </li>
   );
 }

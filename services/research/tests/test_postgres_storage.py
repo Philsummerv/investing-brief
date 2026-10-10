@@ -17,10 +17,12 @@ from typing import Any
 
 import pytest
 
-from research.db import InMemoryStorage, PostgresStorage
+from research.db import InMemoryStorage, PostgresStorage, StoredFilingChange
 from research.models import (
     BriefRecord,
     DeliveryRecord,
+    FilingChangeSummary,
+    FilingRef,
     Quote,
     RawTickerData,
     SectorDigest,
@@ -180,6 +182,7 @@ def env() -> Iterator[dict[str, Any]]:
                               ("pipeline_runs", "run_date"), ("llm_usage", "usage_date"),
                               ("ops_alerts", "alert_date")):  # fmt: skip
             _sql(conn, f"delete from public.{table} where {column} in (%s, %s)", (DAY, DAY2))
+        _sql(conn, "delete from public.filing_changes where symbol = any(%s)", (list(SYMBOLS),))
         _sql(conn, "delete from public.consents where channel_address = %s", (opted_out_number,))
         _sql(conn, "delete from auth.users where id in (%s, %s)", (onboarded, pending))
         _sql(conn, "delete from public.securities where symbol = any(%s)", (list(SYMBOLS),))
@@ -550,3 +553,76 @@ async def test_budget_gate_reads_postgres_spend(env) -> None:
         env["conn"], "select kind from public.ops_alerts where alert_date = %s order by kind", (DAY2,)
     )
     assert [k[0] for k in kinds] == ["budget_100", "budget_80"]
+
+
+def _filing_summary(symbol: str) -> FilingChangeSummary:
+    filing = FilingRef(form="10-Q", accession="0000000001-31-000002", filed_at="2031-01-03",
+                       url="https://www.sec.gov/Archives/edgar/data/1/000000000131000002/a.htm")  # fmt: skip
+    prior = filing.model_copy(update={"accession": "0000000001-30-000001", "filed_at": "2030-01-04"})
+    return FilingChangeSummary(
+        symbol=symbol, form="10-Q", filing=filing, prior=prior, headline="New 10-Q: 1 risk factor added",
+        overview="Added a risk factor about tariffs.", importance=3, changes=[], sections_compared=["risk_factors"],
+    )  # fmt: skip
+
+
+def test_filing_changes_upsert_keys_and_get(env) -> None:
+    """Story 8.2 (migration 20261009000000_filing_changes.sql): one row per (symbol, accession); only "ready" rows for
+    the brief date come back."""
+    pg, mem = both(env)
+    ready = StoredFilingChange(
+        "ZTESTA", "10-Q", "0000000001-31-000002", date(2031, 1, 3), "failed", prior_accession="0000000001-30-000001",
+        brief_date=DAY, error="first try failed",
+    )  # fmt: skip
+    other = StoredFilingChange(
+        "ZTESTB", "10-K", "0000000002-31-000001", date(2031, 1, 3), "no_prior", brief_date=DAY
+    )
+    for store in (pg, mem):
+        first_id = store.upsert_filing_change(ready)
+        # A rerun replaces the row (same id): now ready, with its summary and tokens.
+        again = StoredFilingChange(
+            **{**vars(ready), "status": "ready", "summary": _filing_summary("ZTESTA"), "error": None,
+               "model": "claude-sonnet-5", "input_tokens": 1200, "output_tokens": 300}
+        )  # fmt: skip
+        assert store.upsert_filing_change(again) == first_id
+        store.upsert_filing_change(other)
+        assert store.filing_change_keys(["ZTESTA", "ZTESTB", "ZTESTC"]) == {
+            ("ZTESTA", "0000000001-31-000002"),
+            ("ZTESTB", "0000000002-31-000001"),
+        }
+
+    def view(store) -> dict[str, list[dict[str, Any]]]:
+        return {
+            s: [
+                {**vars(r), "id": None, "summary": r.summary.model_dump() if r.summary else None}
+                for r in rows
+            ]
+            for s, rows in store.get_filing_changes(DAY, ["ZTESTA", "ZTESTB"]).items()
+        }
+
+    assert view(pg) == view(mem)
+    assert list(view(pg)) == ["ZTESTA"]  # "no_prior" rows never reach a brief
+    assert pg.get_filing_changes(DAY2, ["ZTESTA"]) == {}
+
+
+def test_ledgers_accept_the_filings_stage(env) -> None:
+    day = DAY + timedelta(days=4)
+    try:
+        env["pg"].insert_llm_usage(
+            UsageRow(
+                usage_date=day,
+                stage="filings",
+                model="claude-sonnet-5",
+                cost_usd=Decimal("0.05"),
+                symbol="ZTESTA",
+            )
+        )
+        run_id = env["pg"].start_pipeline_run(
+            run_date=day, stage="filings", trigger="manual", execution_id=None, deadline_at=None,
+            started_at=datetime(2031, 1, 10, 9, 0, tzinfo=UTC),
+        )  # fmt: skip
+        assert run_id
+        sql = "select count(*) from public.llm_usage where usage_date = %s and stage = 'filings'"
+        assert _sql(env["conn"], sql, (day,))[0][0] == 1
+    finally:
+        _sql(env["conn"], "delete from public.llm_usage where usage_date = %s", (day,))
+        _sql(env["conn"], "delete from public.pipeline_runs where run_date = %s", (day,))
