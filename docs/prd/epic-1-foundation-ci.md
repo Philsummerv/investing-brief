@@ -1,7 +1,7 @@
 # Epic 1: Foundation & CI
 
 > Re-sharded by the PO ("Sarah") on 2026-10-05 from `docs/prd.md` v0.7.4 (first sharded 2026-09-16 from v0.3). **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
-> Precedence: product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F29) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > architecture > plan.
+> Precedence: product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F30) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > architecture > plan.
 
 ## Sharding notes (PO)
 - **Covers:** NFR9, NFR10, NFR25. Story 1.4 also hosts the NFR4 eval gate, which Story 5.7 builds.

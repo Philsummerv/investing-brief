@@ -4,17 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Collection
-from datetime import datetime
+import re
+from collections.abc import Collection, Sequence
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
 import httpx
 
 from research.calendar_utils import MARKET_TZ
-from research.collect.http import CollectorError, RateLimiter, get_json
+from research.collect.http import CollectorError, RateLimiter, get_json, get_text
 from research.config import MATERIAL_FORMS, Settings
-from research.models import Filing, Industry
+from research.models import Filing, FilingRef, Industry
+
+# Story 8.2: a filing's main document is read whole; 10-Ks with inline XBRL are often 2-10 MB.
+MAX_DOCUMENT_BYTES = 25_000_000
 
 COMPANY_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik}.json"
@@ -125,6 +129,70 @@ def filter_filings(
     return [f for _, f in out[:limit]]
 
 
+def accession_from_url(url: str) -> str | None:
+    """ "0000320193-26-000077" from an archive URL like .../edgar/data/320193/000032019326000077/aapl-20260627.htm."""
+    match = re.search(r"/Archives/edgar/data/\d+/(\d{18})/", url)
+    if not match:
+        return None
+    digits = match.group(1)
+    return f"{digits[:10]}-{digits[10:12]}-{digits[12:]}"
+
+
+def filing_index(submissions: dict[str, Any], forms: Collection[str]) -> list[FilingRef]:
+    """Every filing of `forms` in the submissions' recent list (about the last 1,000 filings), newest first. Story 8.2
+    uses it to find a new 10-K or 10-Q and the earlier filing it is compared with."""
+    recent = submissions.get("filings", {}).get("recent", {})
+    cik = int(normalize_cik(submissions.get("cik", 0)))
+    n = len(recent.get("accessionNumber", []))
+
+    def col(name: str, i: int) -> str:
+        values = recent.get(name) or []
+        return str(values[i]) if i < len(values) and values[i] is not None else ""
+
+    out = []
+    for i in range(n):
+        form, accession, document = col("form", i), col("accessionNumber", i), col("primaryDocument", i)
+        if form not in forms or not accession or not document:
+            continue
+        out.append(
+            FilingRef(
+                form=form,
+                accession=accession,
+                filed_at=col("filingDate", i),
+                report_date=col("reportDate", i),
+                url=ARCHIVE_URL.format(cik=cik, accession=accession.replace("-", ""), document=document),
+            )
+        )
+    return sorted(out, key=lambda f: (f.filed_at, f.accession), reverse=True)
+
+
+def _day(value: str) -> date | None:
+    try:
+        return date.fromisoformat(value[:10])
+    except ValueError:
+        return None
+
+
+def prior_filing(index: Sequence[FilingRef], current: FilingRef) -> FilingRef | None:
+    """docs/CONTRACTS.md#filing-changes: a 10-K is compared with the previous 10-K; a 10-Q with the 10-Q for the same
+    quarter a year earlier (period end 330-400 days before), or the previous 10-Q when that one is missing. Amendments
+    (/A) are never used. None when EDGAR lists no earlier filing of the form."""
+    earlier = [
+        f for f in index
+        if f.form == current.form and f.accession != current.accession
+        and (f.filed_at, f.accession) < (current.filed_at, current.accession)
+    ]  # fmt: skip
+    if not earlier:
+        return None
+    if current.form == "10-Q":
+        period = _day(current.report_date)
+        for f in earlier:
+            prior_period = _day(f.report_date)
+            if period and prior_period and 330 <= (period - prior_period).days <= 400:
+                return f
+    return earlier[0]  # newest first
+
+
 def industry_from_submissions(submissions: dict[str, Any]) -> Industry | None:
     """SEC SIC code and description (free; never licensed GICS). None when EDGAR has no SIC (most ETFs, funds)."""
     code = str(submissions.get("sic") or "").strip()
@@ -217,3 +285,16 @@ class EdgarClient:
 
     async def industry(self, cik: str) -> Industry | None:
         return industry_from_submissions(await self.submissions(cik))
+
+    async def document(self, url: str) -> str:
+        """A filing's main document (HTML or text), through the same User-Agent and rate limit (Story 8.2). The
+        fixtures seam reads the file named like the URL's last segment."""
+        if self._fixtures_dir is not None:
+            path = self._fixtures_dir / url.rsplit("/", 1)[-1]
+            if not path.is_file():
+                raise CollectorError(f"SEC fixture {path.name} not found in {self._fixtures_dir}")
+            return path.read_text(encoding="utf-8")
+        return await get_text(
+            self._http, url, max_bytes=MAX_DOCUMENT_BYTES, headers=self._headers, attempts=self._attempts,
+            limiter=self._limiter,
+        )  # fmt: skip

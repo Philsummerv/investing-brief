@@ -303,11 +303,15 @@ action or a review of the reader's holdings or exposure (other, for example "wor
 
 
 def _evidence(ctx: ComposeContext) -> dict[str, Any]:
-    return {
+    evidence: dict[str, Any] = {
         # Every symbol in the brief (all holdings, not just featured ones), so no item lacks its evidence (QA S2).
         "digests": [d.model_dump(mode="json") for d in ctx.evidence_digests.values()],
         "market_digest": ctx.market.model_dump(mode="json") if ctx.market else None,
     }
+    if ctx.evidence_filing_changes:
+        # Story 8.2: the stored summaries behind Company items with category "filing" (absent while it's off, QA L1).
+        evidence["filing_changes"] = ctx.evidence_filing_changes
+    return evidence
 
 
 def review_request(brief: Brief, ctx: ComposeContext, settings: Settings) -> LLMRequest:

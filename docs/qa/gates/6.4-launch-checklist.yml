@@ -1,0 +1,152 @@
+schema: 1
+story: '6.4'
+story_title: Counsel review packet & launch checklist (engineering half)
+gate: PASS
+status_reason: >-
+  Re-review of e842437..a635dcb: every finding from the first review (PRIV-001 to 004, CORR-001 to 003, SAFE-001,
+  COST-001, DOC-001) is fixed and was re-checked with the same reproductions plus new attempts to break the
+  redaction. The issues left are low-severity edge cases. Two one-line hardening fixes are recommended before
+  the first real packet goes out (PRIV-005, PRIV-006). The founder reads every file before sending.
+reviewer: Quinn (Test Architect)
+updated: '2026-10-09'
+top_issues:
+- id: PRIV-005
+  severity: low
+  finding: >-
+    render_review prints reviewer notes with json.dumps(ensure_ascii=True), so a non-ASCII name becomes \u escapes
+    and is not matched: notes quoting "Dear José Núñez" come out as "Dear Jos\u00e9 N\u00fa\u00f1ez". ASCII names
+    are redacted.
+  suggested_action: json.dumps(..., ensure_ascii=False) in render_review (and the compliance-corpus dump).
+  refs:
+  - services/research/research/ops/counsel_packet.py:432
+  owner: research-service
+- id: PRIV-006
+  severity: low
+  finding: >-
+    A bare 10-digit phone number followed by "." or "," is not redacted ("text me at 6505551234." stays as is),
+    because _BARE_PHONE's lookahead excludes those characters. Separated formats ((650) 555-1234, +1 650.555.1234,
+    +1-650-555-1234) and E.164 are redacted.
+  suggested_action: >-
+    Allow a trailing "." or "," when no digit follows, e.g. (?![\w]|[.,]\d).
+  refs:
+  - services/research/research/ops/counsel_packet.py:239
+  owner: research-service
+- id: PRIV-007
+  severity: low
+  finding: >-
+    Inherent limits of name matching: nicknames and variants ("Philip" for "Phil"), names under 3 letters ("Al",
+    "Ng"), and an apostrophe name HTML-escaped in email.html ("O&#x27;Brien" keeps "Brien"; the greeting uses
+    only the first word, so this needs an apostrophe in the first name). Free text in chats can name other people.
+  suggested_action: >-
+    Founder read-through (launch-checklist.md, "read every file before sending"); optionally html.unescape before
+    redacting HTML.
+  refs:
+  - services/research/research/ops/counsel_packet.py:295
+  owner: founder
+- id: RED-001
+  severity: low
+  finding: >-
+    Over-redaction (safe direction): an unformatted 10-digit figure starting 2-9 becomes [phone] ("market cap
+    3456789012"). A surname that is also a finance word redacts that word everywhere, e.g. "Bond" turns "bond yields" into
+    "Reader A yields", and "Long" or "Banks" behave the same way. Even listed common words are replaced when capitalized ("Price
+    was fine"). CIKs, accession numbers, dates, comma-grouped figures and decimals are left alone (checked).
+  suggested_action: >-
+    None needed unless an included reader's name is a finance word; the founder will see it when reading.
+  refs:
+  - services/research/research/ops/counsel_packet.py:244
+  owner: research-service
+- id: CI-001
+  severity: low
+  finding: >-
+    GitGuardian check on PR #40 was red at the first review (fake test token in b6c7802's history). Not re-checked
+    here.
+  suggested_action: Founder marks it as a false positive in the GitGuardian dashboard, or squash-merge.
+  refs:
+  - services/research/tests/test_counsel_packet.py
+  owner: founder
+- id: COST-002
+  severity: low
+  finding: >-
+    When the --max-calls ceiling is hit, the transcripts README says so, but the counsel packet's index row for the
+    transcripts only reports "FAKE MODEL", not "ceiling reached".
+  suggested_action: Read summary.json usage.cap_reached in build_packet and add it to the row.
+  refs:
+  - services/research/research/ops/counsel_packet.py:960
+  owner: research-service
+closed_issues:
+- id: PRIV-001
+  severity: high
+  closed: '2026-10-09'
+  evidence: >-
+    consent_wording collapses SMS keyword rows to 'Texted "<their message>" from [phone] to [our number]: ...' and
+    redacts every row with an always-on Redactor (also under --no-redact). Re-ran: STOP/START rows with E.164 and
+    (650) 555-1234 numbers, a raw text naming "Jane Doe", and a multi-line text; no number or name reaches
+    disclaimers.md. A crafted text containing '" from a to b: ' leaves some trailing text, but its phone is still redacted.
+- id: PRIV-002
+  severity: high
+  closed: '2026-10-09'
+  evidence: >-
+    Each name word (3+ letters, titles skipped) is redacted case-insensitively. "Good morning, Phil.", "PHIL",
+    "phil's", names in chat messages and in reviewer notes (ASCII) all become "Reader A".
+- id: PRIV-003
+  severity: low
+  closed: '2026-10-09'
+  evidence: >-
+    Kept domains match exactly or as a subdomain (x@notexample.com is redacted); %40 is decoded first; bare
+    NANP 10-digit numbers are redacted (see PRIV-006 for the punctuation case).
+- id: PRIV-004
+  severity: low
+  closed: '2026-10-09'
+  evidence: main refuses --no-redact unless one --user-email; build_packet raises with redact=False and 2+ accounts.
+- id: CORR-001
+  severity: medium
+  closed: '2026-10-09'
+  evidence: >-
+    "Identical" now needs headline, summary, link_to_company and attribution to match; the finding text and
+    checklist item 1 name the link and credit wording.
+- id: CORR-002
+  severity: medium
+  closed: '2026-10-09'
+  evidence: >-
+    Shared items are listed per key (category, rating, sources, published_at, event_date); an exact wording match
+    wins, several candidates are counted "ambiguous, not compared", and across-reader groups with look-alikes are
+    left out.
+- id: CORR-003
+  severity: low
+  closed: '2026-10-09'
+  evidence: The not-matched line now says "for example, the research row was rewritten later".
+- id: SAFE-001
+  severity: medium
+  closed: '2026-10-09'
+  evidence: >-
+    Both tools require the resolved --out to be under <repo>/.local/. Re-ran: .local/x allowed; .local/../docs,
+    .localx, C:\Users\Public\x and ../../docs/x (transcripts) refused.
+- id: COST-001
+  severity: low
+  closed: '2026-10-09'
+  evidence: >-
+    CountingClient wraps the only client call the Assistant makes (beta.messages.create), stops at --max-calls
+    (default 150), and records calls and tokens in summary.json, the README and stdout. Ran with --max-calls 5: the
+    ceiling stopped further calls and was reported.
+- id: DOC-001
+  severity: low
+  closed: '2026-10-09'
+  evidence: Dev Notes record the real-founder-briefs change for the PO to accept or reject.
+verified:
+- 'Read-only session unchanged (conn.read_only=True; CI postgres test).'
+- 'Redaction on by default; consent wording redacted even with --no-redact.'
+- 'Full suites: research 458 passed, 16 skipped; chat 225 passed, 6 skipped; ruff check and format clean in both services. No network; fake model by default.'
+- 'Checklist item 9 asks the vendor about AI-written text from their data; PR #28 still open.'
+nfr_validation:
+  security:
+    status: PASS
+    notes: Both leaks are fixed. What's left is low-severity edge cases (PRIV-005 to 007), with the founder's read-through as the backstop.
+  performance:
+    status: PASS
+    notes: One read-only session with a 60s statement timeout.
+  reliability:
+    status: PASS
+    notes: Missing data shows as "not available"; the transcripts call ceiling ends the run cleanly.
+  maintainability:
+    status: PASS
+    notes: The same-analysis comparison now refuses ambiguous pairs instead of guessing.

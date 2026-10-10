@@ -288,9 +288,11 @@ reason.
                                       // the digest's date is the collected date (news/commentary time or filing date)
                                       // of the first of the item's sources the collectors saw; null otherwise, and
                                       // always null on shared sector/macro items. Null (or absent) shows no date
-  "event_date": EventDate | null }    // Story 4.13: copied from the digest's SectionItem by code; the composer and the
+  "event_date": EventDate | null,     // Story 4.13: copied from the digest's SectionItem by code; the composer and the
                                       // reviewer's rewrites can't change it. Null (or absent in older briefs) falls back
                                       // to published_at
+  "filing_change_id": "uuid" | null } // Story 8.2: set by code only on a filing-change item (#filing-changes); the web
+                                      // item links /briefs/filings/<id>. Null (or absent) everywhere else
 ```
 
 Item date line (web, Story 4.13): the event date with as much detail as there is ("Announced Sep 24", "Happened Sep
@@ -606,6 +608,110 @@ Rendering (composer, archive, email; front-end-spec §11.4):
 - Coverage unavailable, or no digest row: listed with quiet holdings as
   `"{SYMBOL} (coverage unavailable today; we'll try again next trading day)"`.
 
+## Filing changes {#filing-changes}
+
+PRD Story 8.2 (F24, F30). Architect, 2026-10-09. One shared, cited summary of what a company changed in a new 10-K or
+10-Q, compared with an earlier filing of the same form. Summarize and link only: descriptive, no judgment of whether a
+change is good or bad, no prediction, no advice (FR20, NFR1, NFR4).
+
+**Switches (F30: built before go-live, off by default).** Research service env:
+
+| Variable | Default | Effect |
+|---|---|---|
+| `FILING_CHANGES_ENABLED` | `false` | On for every reader. Turn on only after go-live (Story 6.7), the counsel review (Story 6.4) and the measured cost per filing (AC4, D23). |
+| `FILING_CHANGES_FOUNDER_PREVIEW` | `false` | On only for readers whose profile email is in `ADMIN_EMAILS` (comma-separated, any case): only their **held** stocks are covered, and only their briefs get the item. |
+| `MODEL_FILING_CHANGES` | `claude-sonnet-5` | The summary call's model (`DEFAULT_MODEL`). |
+| `FILING_CHANGES_LOOKBACK_DAYS` | `5` | 1-14. New filings collected in the last this-many calendar days are picked up if a run missed them. A filing that leaves the window without a row is logged as a WARNING and counted as `expired` (QA L2). |
+
+The web app reads `FILING_CHANGES_ENABLED`, `FILING_CHANGES_FOUNDER_PREVIEW` and `ADMIN_EMAILS` too (server-only, set
+the same values in Vercel): the page `/briefs/filings/[id]` shows a summary only to readers the switches allow.
+
+With both switches off, nothing runs: no `filings` pipeline_runs row, no EDGAR request, no model call, no brief
+change, and the web page has nothing to show. This is the pattern for every E8–E11 feature (`Settings.feature_active`,
+`Settings.feature_visible_to`): `<FEATURE>_ENABLED` for everyone, `<FEATURE>_FOUNDER_PREVIEW` for `ADMIN_EMAILS`.
+
+**What is covered.** New `10-K` and `10-Q` filings (amendments `/A` are left out) among the collected
+`raw_ticker_data` filings of held symbols (never watchlist-only names); ETFs and mutual funds are skipped. One summary
+per filing, shared by every holder: cost is per filing, not per user.
+
+**Which filing it is compared with** (`collect/edgar.py prior_filing`, from the EDGAR submissions list): a 10-K with
+the previous 10-K; a 10-Q with the 10-Q whose period ended 330-400 days earlier (the same quarter a year before), or
+the previous 10-Q when there is none. No earlier filing: status `no_prior`, nothing shown.
+
+**Section parsing and changed passages, by code** (`collect/filing_sections.py`): both main documents are fetched from
+sec.gov with `SEC_USER_AGENT` and the shared ≤ 10 req/s limiter (bodies over 25 MB refused). HTML becomes text lines
+(inline XBRL's hidden `ix:header`, scripts and styles dropped). A section starts at an "Item N." heading whose title
+names **Risk Factors**, **Legal Proceedings**, or **Management's Discussion and Analysis**, and ends at the next Item or
+Part heading; when a heading appears more than once (the table of contents), the one with the most text wins. Only
+sections found in both filings are compared. *(QA S4)* A section is also left out (`sections_restructured`) when one
+filing points to another document ("no material changes since our 10-K", "incorporated by reference") while the other
+lists everything, when it changed size more than 3x (larger side ≥ 3,000 characters), or when more than 70% of its
+paragraphs (≥ 8 in all) match nothing. No section left: status `unparsed`, nothing shown. Paragraphs (≥ 8 words) only in the new
+filing are `added`, only in the earlier one `removed`, and pairs at least 60% similar are `changed` (compared on their first 600 characters, at
+most 1,500 comparisons and 2 seconds per section, so the diff always stops by itself; QA S3). Paragraphs that
+differ only in figures or dates are counted (`figures_only_updates`), never sent. Each passage is cut at 1,500
+characters and each section at 20,000 characters of passages (`truncated`), so one call stays under about 20k input
+tokens. No changed passage: status `no_changes`, no model call.
+
+**The model call** (one per filing, synchronous, tag `filings:<SYMBOL>:<accession>`, `llm_usage.stage = 'filings'`):
+structured output `FilingChangeOutput` = `{ overview, importance, changes: [{ section, kind, summary, passage_ids }] }`.
+Code checks it: importance an integer 1-5 (FR43 rubric), overview ≤ 300 and each summary ≤ 400 characters, at most 12
+changes, every passage id real and in the change's section, and no advice phrase (`policy.DIRECTIVE_PATTERNS`) or
+judgment wording (`policy.JUDGMENT_WORDS`: "good/bad news", "red flag", "positive for the stock", "worrying",
+hedged predictions such as "could weigh on the shares" or "suggests the stock may fall", "a clear positive", "cause for
+concern", "consider reviewing your position", ...). *(QA S1)* A draft that passes code then goes to the **reviewer**
+(`MODEL_REVIEWER`, tag `filings:<SYMBOL>:<accession>:review<n>`, a `ReviewResult`), which checks the overview and every
+change against the changed passages: no prediction (hedged or not), no good/bad verdict, nothing telling the reader to
+act, nothing the passages don't support. Only a passing summary is stored. Any rejection (code or reviewer) gets one
+rewrite with the problems listed, then status `failed`. An unreadable verdict stores nothing (tried again next run).
+
+**Store: `filing_changes`** (migration `20261009000000_filing_changes.sql`), one row per `(symbol, accession)`:
+`id` uuid, `symbol`, `form` (`10-K|10-Q`), `accession`, `prior_accession`, `filed_at`, `brief_date` (the next trading
+day after the run that made it), `status` (`ready|no_changes|no_prior|unparsed|failed`), `summary` jsonb, `model`,
+`input_tokens`, `output_tokens` (all calls for the filing, reviews included), `error`, `created_at`. Only `ready`
+rows are shown; the other statuses record why a
+filing has none, so it isn't tried again. A network failure writes no row, so the next run retries (within the
+lookback). RLS: see [#digest-access](#digest-access).
+
+```jsonc
+// filing_changes.summary (FilingChangeSummary), status = 'ready'
+{
+  "symbol": "AAPL", "form": "10-Q",
+  "filing": { "form": "10-Q", "accession": "0000320193-26-000110", "filed_at": "2026-09-15", "report_date": "2026-06-27", "url": "https://www.sec.gov/Archives/..." },
+  "prior":  { "form": "10-Q", "accession": "0000320193-25-000077", "filed_at": "2025-08-01", "report_date": "2025-06-28", "url": "https://www.sec.gov/Archives/..." },
+  "headline": "New 10-Q: 1 risk factor added, 1 removed; Legal Proceedings changed",   // built by code from the counts
+  "overview": "1-2 descriptive sentences, <= 300 chars",                              // model
+  "importance": 1-5,                                                                   // model, FR43 rubric
+  "changes": [ { "section": "risk_factors|legal_proceedings|mdna", "kind": "added|removed|changed",
+                 "summary": "<= 400 chars, descriptive",
+                 "cites": [ { "filing": "new",   "section_title": "Item 1A. Risk Factors", "url": "<new filing>" },
+                            { "filing": "prior", "section_title": "Item 1A. Risk Factors", "url": "<earlier filing>" } ] } ],
+  "sections_compared": ["risk_factors", "legal_proceedings", "mdna"],
+  "sections_restructured": [],  // found in both filings but left out by the QA S4 sanity checks
+  "figures_only_updates": 0,   // paragraphs where only figures or dates changed (not summarized)
+  "truncated": false
+}
+```
+
+**Where it shows (AC5).** On `brief_date`, for readers the switches allow, the composer adds one Company item per
+ready summary, built by code (`agents/filing_changes.brief_items`): `headline` = the summary's headline, `summary` =
+its overview, `importance`, `category` `"filing"`, `source_urls` = [new filing, earlier filing], `published_at` and
+an `announced` `event_date` = the filing date, and `filing_change_id`. It goes first in Company and counts toward the
+item limit; a quiet holding with one is no longer quiet. The composer may re-word only the headline and summary; the
+reviewer checks it like any other item (pre-check plus the LLM review, with the stored summaries in its evidence as
+`filing_changes`, a key left out while there are none; the FR39 adjudicator too once it exists). `filing_change_id` is
+left out of the JSON when null (QA L1), so briefs and prompts are unchanged while the feature is off. The web page `/briefs/filings/[id]` shows the full summary
+grouped by section with both filings linked on every change, neutral labels ("Added", "Removed", "Reworded"), and the
+disclaimer. Email and SMS are unchanged.
+
+**Cost (AC3, AC4, NFR18).** Per filing on Sonnet 5: the summary call (about 5k-15k input and 1k-2k output tokens, up
+to about $0.09) plus the review call (about the same input, a short verdict, up to about $0.05). Typical $0.05-$0.10 per
+filing, at most about $0.28 when both get a rewrite. A holder of 20 stocks sees about 80 filings a year (about $5-$8 a
+year);
+`llm_usage` rows with `stage = 'filings'` give the real figure per filing and per month before it is turned on for
+everyone. The `filings` step checks the daily budget gate before each filing.
+
+
 ## Pipeline schedule and stage deadlines {#pipeline-schedule}
 
 PRD D7 and NFR15. All times are America/New_York, on NYSE trading days only (weekends and holidays exit 0
@@ -621,6 +727,7 @@ batches get 40+ minutes each; the collection window starts at `COLLECT_START_ET`
 | macro (alongside the sector step) | 03:45 Mon–Fri (`ANALYZE_START_ET`) | `research-analyze` | soft 04:35 (`DEADLINE_MACRO_ET`) | Always synchronous. One attempt is cut off after `MACRO_ATTEMPT_TIMEOUT_MINUTES` (15) and retried once if at least `MACRO_MIN_RETRY_MINUTES` (6) remain. No new call after 04:35; an in-flight call is cancelled then and the index-quote fallback digest is written (no `macro_items`). The analysts start only after macro and the sector step have both finished. |
 | sector step (inside analyze, before the analysts) | 03:45, alongside macro | `research-analyze` | soft 04:35 (`DEADLINE_SECTOR_ET`) | Batch first: research batches are waited for until `BATCH_CUTOFF_SECTOR_ET` (04:25), structuring batches until 04:25; then sync. No new industry call after 04:35; in-flight calls are cancelled and get an empty `fallback` [sector digest](#sector-digest). Analysts then use only what they find. |
 | analyze | after the sector step and macro | `research-analyze` | 05:45 | Batch first: research batches are waited for until `BATCH_CUTOFF_ANALYZE_ET` (05:15), structuring batches until 05:35; then sync. No new analyst calls after deadline − 10 min; in-flight calls are cancelled at the deadline. Unfinished tickers get a [degraded digest](#degraded-digests) (cause `deadline`). |
+| filings *(Story 8.2; only while a `FILING_CHANGES_*` switch is on)* | after the analysts | `research-analyze` | 05:45 (the analyze deadline) | One new 10-K/10-Q at a time, synchronous. No new filing after deadline − 10 min, a running one is cancelled at the deadline; skipped filings are tried again on the next run (#filing-changes). |
 | compose | 05:45 Mon–Fri (`COMPOSE_START_ET`) | `research-compose` (runs compose, then review) | 06:15 | Batch cancelled at deadline − 10 min; the rest run synchronously. Users still without a brief at 06:15 get none today (archive shows unavailable) and the founder is alerted. |
 | review | immediately after compose | same job | 06:50 | Batch cancelled at deadline − 10 min; the rest run synchronously. Briefs not reviewed by 06:50 stay `pending`, are never sent, and trigger an alert. |
 | deliver | every 15 min, every day | `research-deliver` | none | Sends due briefs. Also runs the watchdog: alerts on missing or late stages and on briefs still undelivered 10 min after their time. |
@@ -663,8 +770,12 @@ and `succeeded` | `partial` | `failed` | `skipped` at the end, plus `deadline_at
   "limited": 0, "unavailable": 0,                                                          // analyze: split of degraded
   "users": 0, "composed": 0, "passed": 0, "rewritten": 0, "flagged": 0, "unreviewed": 0, // compose/review
   "sent": 0, "skipped": 0, "delivery_failed": 0,                                          // deliver
-  "delay_notices_sent": 0, "delay_notices_failed": 0 }                                     // deliver: O1 notices, counted per channel
+  "delay_notices_sent": 0, "delay_notices_failed": 0,                                      // deliver: O1 notices, counted per channel
+  "filings": 0, "ready": 0, "no_changes": 0, "no_prior": 0, "unparsed": 0, "errors": 0, "deferred": 0, "expired": 0 }
+                                                                                           // filings (Story 8.2; also "symbols", "failed")
 ```
+Stage names: `collect`, `analyze`, `macro`, `filings` (Story 8.2, migration `20261009000000`), `compose`, `review`,
+`deliver`, `summary`. While both `FILING_CHANGES_*` switches are off, the `filings` stage writes no row at all.
 
 Keys irrelevant to a stage are omitted. `ops_alerts` dedupes founder alerts: insert
 `(kind, dedupe_key)` with `on conflict do nothing` and send the email only if a row was inserted.
@@ -675,7 +786,7 @@ that can't send email are also caught by the Cloud Monitoring log-based alert.
 ## LLM usage and daily budget {#llm-usage}
 
 Every Claude call (research stages and chat) writes one `llm_usage` row: `usage_date` (ET date),
-`stage` (`analyze|macro|compose|review|rewrite|chat|eval|other`; v0.5 proposes `sector` for shared per-industry sector collection, PRD FR16, Architect to confirm), `model`, `symbol` or `user_id`, `batch`,
+`stage` (`analyze|macro|sector|filings|compose|review|rewrite|chat|eval|other`; `sector` for the shared per-industry step, FR16; `filings` for Story 8.2's filing-change summaries, migration `20261009000000`), `model`, `symbol` or `user_id`, `batch`,
 token counts (input, output, cache read, cache write), `web_search_requests`, `cost_usd`, `outcome`.
 
 `cost_usd` comes from a price table in code (per model, USD per million tokens), halved for batch
@@ -691,6 +802,8 @@ Budget rule (D4, D5): before each analyst call, `spent = sum(cost_usd) where usa
   Priority affects only analysis depth, never how a user's brief is ordered.
 - Concurrency can overshoot the cap by up to `ANALYST_CONCURRENCY` in-flight calls. That is accepted.
 - Macro, compose, review, and chat are never blocked by the budget. They are counted toward it.
+- Story 8.2: the `filings` step checks the gate before each filing; once `spent ≥ LLM_DAILY_BUDGET_USD` the remaining
+  filings wait for the next run (no degraded output; nothing is shown until a summary exists).
 
 ## Beta access: invites, admin, and gates {#beta-access}
 
@@ -772,9 +885,10 @@ QA L1, migration `20261003000000_digest_read_scope.sql`. Who can read the shared
 | `ticker_digests` | none | select only for symbols in the caller's own `holdings` or `watchlist` (policy `"own ticker digests read"`) | A digest shows that someone holds the symbol, and it carries licensed Finnhub `fundamentals`. Kept readable for the caller's own symbols for the planned research-history page (Epic 8). |
 | `market_digests` | none | select | One shared row per day with no per-user data; it is the same market overview every brief shows. |
 | `sector_digests` | none | none | Service role only (`20261001010000`); inputs for the analysts, never shown directly. |
+| `filing_changes` | none | none | Story 8.2, QA S2: service role only (`20261009000000`), because a policy can't see the switches and preview rows must not be listable by other holders. The page `/briefs/filings/[id]` reads one row on the server after checking the switches, `ADMIN_EMAILS`, and that the reader holds or watches the stock. |
 
-No API role can write any of them. Nothing in `apps/web` reads these tables today; the brief carries what the
-user sees. Covered by `supabase/tests/rls.sql`.
+No API role can write any of them. Nothing in `apps/web` reads these tables through the user's session; the brief
+carries what the user sees, and `filing_changes` is read on the server with the service role (Story 8.2). Covered by `supabase/tests/rls.sql`.
 
 ## Flagged brief release {#brief-release}
 
@@ -919,6 +1033,10 @@ Batching (research service; §pipeline-schedule):
 | `LLM_SYNC_CONCURRENCY` | `8` | Synchronous calls in flight at once (also the batch fallback). On a low Anthropic rate-limit tier this can hit 429s (the SDK retries); check the limits in the Claude Console and lower it if needed. |
 | `BATCH_MIN_WAIT_MINUTES`, `BATCH_CANCEL_DRAIN_SECONDS` | `8`, `45` | No batch with less wait than this; at most this long draining a cancelled batch. |
 
+Gated features (research service; PRD F30): `FILING_CHANGES_ENABLED`, `FILING_CHANGES_FOUNDER_PREVIEW` (both
+`false`), `MODEL_FILING_CHANGES`, `FILING_CHANGES_LOOKBACK_DAYS`, `THEMES_ENABLED`, `THEMES_FOUNDER_PREVIEW` (both
+`false`), and `ADMIN_EMAILS` for the founder previews; see [#filing-changes](#filing-changes) and [#themes](#themes).
+
 Research cost (research service; Story 3.12, founder request 2026-10-08; every one reversible by env, see
 `docs/runbooks/pause-resume-shutdown.md` "Switch back to full quality"):
 
@@ -1004,3 +1122,6 @@ Don't point the web-search agents at Haiku 4.5: it lacks the `web_search_2026020
 | 2026-10-05 | PRD F28: brand investingbrief.ai; §brief-email sender is `investingbrief.ai <brief@investingbrief.ai>` (still no Reply-To, mailbox not monitored). Consent and disclaimer constants still say "Investing Brief" (counsel item). | Dev (James) |
 | 2026-10-05 | Security review: §beta-access cap also enforced in the database (`public.beta_settings.max_users`, checked by the `require_invite` trigger, migration 20261005000000). Web: `PASSWORD_RECOVERY_SECRET` (web only, optional; falls back to `UNSUBSCRIBE_SIGNING_SECRET`) signs the password-reset cookie; security headers on every route. | Dev (James) |
 | 2026-10-08 | Story 3.12 (founder cost request): §pipeline-schedule moves an hour earlier (collect 03:30, analyze + macro 03:45, macro/sector soft deadline 04:35, research batch cutoffs 04:25 and 05:15; compose, review and delivery unchanged) with `COLLECT_START_ET` / `ANALYZE_START_ET` / `COMPOSE_START_ET`; new §repeat-filter (`REPEAT_FILTER_ENABLED`, `REPEAT_LOOKBACK_DAYS`) and its quiet-rule clause; `RESEARCH_COST_MODE` (lean default) and the per-agent `*_WEB_SEARCH_MAX_USES` overrides. | Dev (James) |
+| 2026-10-09 | Story 8.2 (PRD F24, F30): new §filing-changes (switches `FILING_CHANGES_ENABLED` / `FILING_CHANGES_FOUNDER_PREVIEW`, both off by default, founder preview via `ADMIN_EMAILS`; prior-filing rule; code-side section parsing and changed passages; the checked model output; the `filing_changes` table and its `summary` shape; the brief item and web page; cost). §brief `BriefSectionItem.filing_change_id`. §pipeline-schedule `filings` stage (analyze job, after the analysts). §pipeline-runs stage names and `filings` counts. §llm-usage `filings` stage and budget rule. §digest-access `filing_changes` row. Migration `20261009000000_filing_changes.sql`. | Architect (Winston), via Dev (James) |
+| 2026-10-09 | Story 8.2 QA (gate CONCERNS S1-S4, L1-L3): every summary passes the reviewer against the changed passages before it is stored, and `JUDGMENT_WORDS` covers hedged predictions and verdicts (S1); `filing_changes` is service role only and the page checks the switches, `ADMIN_EMAILS` and holding/watching on the server (S2); bounded paragraph pairing (S3); restructured sections left out, `sections_restructured` (S4); `filing_change_id` and the empty evidence key left out when unused (L1); `expired` count and WARNING (L2); streamed download with the cap (L3); cost estimate corrected. | Dev (James) |
+| 2026-10-09 | Story 11.1 (PRD F24, F30): new §themes (connect-the-dots lines built by code from a fixed template, `Today's story “…” mentions …`; story-URL matching with the query kept and hub, section and company pages excluded; market-wide and whole-portfolio stories skipped; at most 2; theme word check; review removes a failing theme, never rewrites it); §brief `themes` field (left out when empty); switches `THEMES_ENABLED` / `THEMES_FOUNDER_PREVIEW`, both off by default. QA THM-001 to THM-010 applied. | Architect (Winston) / Dev (James) |

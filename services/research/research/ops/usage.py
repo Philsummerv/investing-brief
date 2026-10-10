@@ -24,7 +24,10 @@ log = logging.getLogger(__name__)
 
 PRICES = MODEL_PRICES  # the table itself stays in config; this is a convenience alias
 
-Stage = Literal["analyze", "macro", "sector", "compose", "review", "rewrite", "chat", "eval", "other"]
+# "filings": Story 8.2's filing-change summaries (migration 20261009000000_filing_changes.sql adds it to the check).
+Stage = Literal[
+    "analyze", "macro", "sector", "filings", "compose", "review", "rewrite", "chat", "eval", "other"
+]
 # Matches the llm_usage.outcome check constraint (20260916010000_beta_ops.sql).
 Outcome = Literal["ok", "refused", "truncated", "error"]
 
@@ -32,12 +35,14 @@ _MTOK = Decimal(1_000_000)
 _MICRO = Decimal("0.000001")  # llm_usage.cost_usd is numeric(12, 6)
 
 # First tag segment -> stage. Tags come from the agents: "analyst:AAPL:research", "macro:structure",
-# "compose:<cid>", "review:<cid>", "re-review:<cid>", "rewrite:<cid>", plus ":sync" for batch fallbacks.
+# "compose:<cid>", "review:<cid>", "re-review:<cid>", "rewrite:<cid>", "filings:AAPL:<accession>", plus ":sync" for
+# batch fallbacks.
 _STAGE_BY_TAG: dict[str, Stage] = {
     "analyst": "analyze",
     "analyze": "analyze",
     "macro": "macro",
     "sector": "sector",
+    "filings": "filings",
     "compose": "compose",
     "review": "review",
     "re-review": "review",

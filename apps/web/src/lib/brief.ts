@@ -5,6 +5,12 @@ import type { PersonalizationMode } from "@/lib/flags";
 // service; a malformed field degrades to a default instead of breaking the page.
 
 const str = z.string().catch("");
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Story 8.2: the full change summary for one new 10-K or 10-Q. Null unless `id` is a UUID. */
+export function filingChangePath(id: string | null | undefined): string | null {
+  return id && UUID.test(id) ? `/briefs/filings/${id.toLowerCase()}` : null;
+}
 const strArray = z.array(z.string()).catch([]);
 const num = z.number().nullable().catch(null);
 
@@ -46,6 +52,8 @@ const sectionItemSchema = z.object({
   // Story 4.12: copied from the digest by code; null (or absent in older briefs) renders no date.
   published_at: z.string().nullable().catch(null),
   event_date: eventDateSchema,
+  // Story 8.2: set by research on a "what changed in this filing" item; the item links to filingChangePath(id).
+  filing_change_id: z.string().regex(UUID).nullable().catch(null),
 });
 
 const fundamentalsSchema = z

@@ -1,20 +1,20 @@
 # Epic 11: Differentiators & growth (post-MVP)
 
-> Sharded by the PO ("Sarah") on 2026-10-03 from `docs/prd.md` v0.7; re-sharded on 2026-10-04 from v0.7.3 and on 2026-10-05 from v0.7.4. **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
-> Precedence: product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F29) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > architecture > plan.
+> Sharded by the PO ("Sarah") on 2026-10-03 from `docs/prd.md` v0.7; re-sharded on 2026-10-04 from v0.7.3, on 2026-10-05 from v0.7.4, and on 2026-10-09 from v0.7.5. **`docs/prd.md` stays the source of truth:** edit it, then re-shard. The story text and acceptance criteria below are copied verbatim; only the "Sharding notes" block is PO-added context for the Scrum Master.
+> Precedence: product-owner and founder decisions (PRD §1.3, §1.3.2 F1–F30) > adopted overrides O1–O6 (PRD §1.3.1, O1 amended by F1, O4 superseded by F8) > `docs/CONTRACTS.md` > PRD > architecture > plan.
 
 ## Sharding notes (PO)
-- **Post-MVP.** Added by the founder's decisions of 2026-10-03 (F23, F24). Don't create story files until the current milestone is done: the first real founder brief and beta readiness through Story 6.7.
-- **Build order (D22, founder to confirm):** 11.1 → 11.2 → Story 8.2 (in E8; 11.3 is only a pointer to it) → 11.4. Then 11.5 when the beta grows past hand-picked invites, and 11.6 only after the data license and counsel allow public display.
+- **Post-MVP.** Added by the founder's decisions of 2026-10-03 (F23, F24). *(v0.7.5, F30)* Built before go-live, each story behind its own switch that is off by default (`<FEATURE>_ENABLED`, plus `<FEATURE>_FOUNDER_PREVIEW` for the founder account); on for others only after go-live (Story 6.7) and the counsel items it names. Write story files in the F30 order.
+- **Build order (F30, replaces D22):** Story 8.2 (in E8; 11.3 is only a pointer to it) → 11.1 → 11.2 → 11.4. Then 11.5 when the beta grows past hand-picked invites, and 11.6 only after the data license and counsel allow public display.
 - **Compliance:** publisher exclusion (impersonal, general and regular circulation); nothing timed to market activity without counsel; themes and glossary explain, never predict or advise (NFR1, FR20). 11.4 adds telecom rules (TCPA, CTIA, 10DLC). 11.6 needs a signed counsel item and the license's written display terms.
 - **Depends on:** 11.1 on E4 (composer, reviewer, web brief page); 11.2 on the chat knowledge base (Story 5.3) and the questionnaire (Story 2.4); 11.4 on Stories 5.6 and 6.5 plus 10DLC approval and a chosen brand (F14); 11.5 on invites (Stories 2.1, 4.7) and the D3 gate; 11.6 on Stories 6.3 and 6.4.
 - **External or founder work:** 10DLC registration and the business-identity choice (sole proprietor or LLC), started early (PRD §8.6); sample tickers for 11.6.
 - **Proposed env names (Architect to confirm):** `SMS_DAILY_BUDGET_USD`, `INVITES_PER_USER`, `PUBLIC_SAMPLES_ENABLED`.
 
-### E11: Differentiators & growth *(post-MVP; v0.7, F23–F24; after the current milestone)*
+### E11: Differentiators & growth *(post-MVP; v0.7, F23–F24; v0.7.5, F30: built before go-live behind off-by-default switches)*
 **Goal:** give people a reason to open the brief every day that no competitor offers (a line that connects their holdings, plain explanations of every finance term, and the brief by text with answers by text), and give the beta organic ways to grow (referral invites and public sample briefs). Together with Story 8.2 (what changed in filings), these are the four F24 differentiators.
 
-**When:** after the current milestone: the first real founder brief delivered, and beta readiness through Story 6.7. Build order (D22): **11.1 → 11.2 → 8.2 → 11.4**. Story 11.5 when the beta grows past hand-picked invites; Story 11.6 only after the data license and counsel allow public display. The founder starts 10DLC registration early so 11.4 isn't left waiting (§8.6).
+**When:** after the current milestone: the first real founder brief delivered, and beta readiness through Story 6.7. Build order (D22): **11.1 → 11.2 → 8.2 → 11.4**. Story 11.5 when the beta grows past hand-picked invites; Story 11.6 only after the data license and counsel allow public display. The founder starts 10DLC registration early so 11.4 isn't left waiting (§8.6). *(v0.7.5, F30: replaced. The stories are built now, before go-live, each behind its own switch that is off by default; the founder account may use a feature while testing, and it is turned on for anyone else only after go-live (Story 6.7) and the counsel items it names. Build order: Story 8.2 first (free SEC EDGAR data, no data license needed), then **11.1**, then 11.2 and 11.4. Stories 11.5 and 11.6 keep the gates above.)*
 
 **Compliance check:** every story stays inside the publisher exclusion: impersonal (the same rules for every user; selection by holdings only, never by goals, risk, or weights, `format_only`), general and regular circulation (the fixed daily schedule, the same brief format every day), and educational, cited content. **No feature may be timed to market activity** (no intraday alerts, no "big move" texts) without counsel (E7 items 4 and 14). Themes and glossary entries explain; they never predict, judge a stock as good or bad, or suggest an action (NFR1, FR20). SMS adds telecom rules (TCPA consent, CTIA, 10DLC; FR37, O6). Referral and sample-brief copy is marketing and follows NFR1 and F14.
 
@@ -38,7 +38,7 @@ As a newer investor, I want to tap a finance term in my brief and see a plain ex
 5. **Accessible:** keyboard reachable, closes with Esc, labeled for screen readers, works at 375px, no layout shift, and a marked term never hides an existing link (NFR23, NFR24). The email teaser is unchanged.
 6. *(v0.7.3, F27)* **First slice shipped with Story 3.11:** the stock card's figures (P/E, EPS, beta, RSI, and the rest) already open a one-line plain explanation from a static map in the web app (`apps/web/src/lib/glossary.ts`). When 11.2 is built, move those entries into the curated glossary with experience levels and sources.
 
-**Story 11.3: What changed in filings** — *a pointer, not a separate story.* This differentiator is **Story 8.2** in E8, promoted by F24 (with AC4–AC5 added in v0.7). It is built third in the D22 order. The number 11.3 is kept so the four F24 features stay easy to find.
+**Story 11.3: What changed in filings** — *a pointer, not a separate story.* This differentiator is **Story 8.2** in E8, promoted by F24 (with AC4–AC5 added in v0.7). It is built third in the D22 order *(v0.7.5, F30: built first, before go-live, behind its switches)*. The number 11.3 is kept so the four F24 features stay easy to find.
 
 **Story 11.4: Text-message brief and replies**
 As a user who prefers text, I want my brief by SMS and answers to my questions by text, with sources, so that I don't need to open email or the web.
