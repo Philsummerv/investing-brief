@@ -18,8 +18,11 @@ import { GlossaryTerm } from "@/components/glossary-term";
 import { ItemDate, SourceLinks } from "@/components/source-links";
 import { ImportancePill, PriceChange, cn } from "@/components/ui";
 
-/** Story 11.2: set only for readers the glossary switches allow who keep term explanations on. */
-export type BriefGlossary = { level: GlossaryLevel };
+/**
+ * Story 11.2: set only for readers the glossary switches allow who keep term explanations on. `names`: company names by
+ * symbol (securities.name), so a term inside a card's own company name is left plain (QA M4).
+ */
+export type BriefGlossary = { level: GlossaryLevel; names?: Record<string, string> };
 
 type Explain = (id: FigureId) => string;
 
@@ -231,7 +234,10 @@ function HoldingView({
   const sections = orderedSections(holding);
   // Story 11.2: the card's marked terms, in reading order; commentary counts only when its section is shown.
   const terms = glossary
-    ? markCardTerms(sections.map((s) => (s.key === "commentary" && !commentaryEnabled ? { ...s, items: [] } : s)))
+    ? markCardTerms(
+        sections.map((s) => (s.key === "commentary" && !commentaryEnabled ? { ...s, items: [] } : s)),
+        glossary.names?.[holding.symbol] ? [glossary.names[holding.symbol]] : [],
+      )
     : null;
   const level = glossary?.level;
   const explain: Explain | undefined = level ? (figureId) => figureExplanation(figureId, level) : undefined;

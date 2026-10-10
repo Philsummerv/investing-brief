@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { BriefDayNotice } from "@/components/brief-status";
-import { BriefView } from "@/components/brief-view";
+import { type BriefGlossary, BriefView } from "@/components/brief-view";
 import { DisclaimerBanner, DisclaimerLong } from "@/components/disclaimer";
 import { Badge, Card, buttonClass } from "@/components/ui";
 import { parseBriefContent } from "@/lib/brief";
@@ -12,6 +12,7 @@ import { formatLongDate, isIsoDate, localDate, localTime, timezoneLabel } from "
 import { formatTime12h, toHHMM } from "@/lib/delivery";
 import { commentaryEnabled, glossaryVisibleTo, personalizationMode } from "@/lib/flags";
 import { glossaryLevel, termExplanationsOn } from "@/lib/glossary";
+import { GLOSSARY_APPROVED } from "@/lib/glossary-data";
 import { requireUser } from "@/lib/supabase/server";
 
 export async function generateMetadata({ params }: PageProps<"/briefs/[date]">): Promise<Metadata> {
@@ -54,11 +55,18 @@ export default async function BriefPage({ params }: PageProps<"/briefs/[date]">)
       markdown = data.markdown;
     }
   }
-  // Story 11.2: term explanations for readers the switches allow, unless they turned them off in Settings.
-  const glossary =
-    glossaryVisibleTo(user.email) && termExplanationsOn(profile?.questionnaire)
-      ? { level: glossaryLevel(profile?.questionnaire) }
-      : null;
+  // Story 11.2: term explanations for readers the switches allow, unless they turned them off in Settings. Company
+  // names (QA M4) keep a name like "Beta Technologies" from being marked as a term.
+  let glossary: BriefGlossary | null = null;
+  if (content && glossaryVisibleTo(user.email, GLOSSARY_APPROVED) && termExplanationsOn(profile?.questionnaire)) {
+    const symbols = content.holdings.map((h) => h.symbol);
+    const names: Record<string, string> = {};
+    if (symbols.length > 0) {
+      const { data } = await supabase.from("securities").select("symbol,name").in("symbol", symbols);
+      for (const s of data ?? []) names[s.symbol] = s.name;
+    }
+    glossary = { level: glossaryLevel(profile?.questionnaire), names };
+  }
   // Released after a quality-check hold (spec §11.4 "Released late").
   const releasedLate = state.kind === "available" && day?.review_status === "flagged" && day.release_action === "release";
 

@@ -1,6 +1,6 @@
 ---
 title: Learn-as-you-read glossary
-glossary_version: 2026-10-09
+glossary_version: 2026-10-10
 founder_approved: pending
 ---
 <!--
@@ -18,11 +18,13 @@ Format: one "## Term" heading per entry, then "- key: value" lines.
   figures     (optional) stock-card figure ids this entry explains (apps/web/src/lib/figures.ts)
   kb          (optional) the matching knowledge-base note in corpus/ (file name without .md)
   source      one or more URLs from the FR35 sources (Investor.gov, FINRA, SEC, the Fed, BLS), comma-separated
+  ask         (optional) the question "Ask in chat" types into the chat box; default "What does <term> mean?"
   beginner, intermediate, advanced: the explanations, at most 60 words each
 
 After editing: bump glossary_version, run `python -m chat.kb.glossary --write` (from services/chat) to regenerate
 apps/web/src/lib/glossary-data.json, and run the tests (they check every entry against the advice-policy word lists).
-The founder approves each version before GLOSSARY_ENABLED is turned on for everyone (founder_approved: yes).
+The founder approves each version (founder_approved: yes); until then GLOSSARY_ENABLED shows nothing, and only the
+founder preview (GLOSSARY_FOUNDER_PREVIEW) shows the pending text. Any wording change resets it to pending.
 -->
 
 ## P/E ratio
@@ -63,11 +65,11 @@ The founder approves each version before GLOSSARY_ENABLED is turned on for every
 - source: https://www.investor.gov/introduction-investing/investing-basics/glossary
 - beginner: The total money a company takes in from selling its products or services, before any costs are taken out.
 - intermediate: Total income from a company's main business over a period, before expenses. Often called the "top line" because it is the first line of the income statement. Net sales is revenue after returns and discounts.
-- advanced: Recognized under ASC 606 when control of goods or services passes to the customer, which can differ from when cash is received. Watch the period (quarter, year, trailing twelve months), segment splits, and whether growth is organic or comes from acquisitions or currency changes.
+- advanced: Recognized under ASC 606 when control of goods or services passes to the customer, which can differ from when cash is received. Figures depend on the period (quarter, year, trailing twelve months), and growth can be organic or come from acquisitions or currency changes.
 
 ## Market cap
 - id: market_cap
-- aliases: market cap, market capitalization, market value
+- aliases: market cap, market capitalization
 - figures: market_cap
 - source: https://www.investor.gov/introduction-investing/investing-basics/glossary
 - beginner: Market capitalization: the total value of all of a company's shares. It is the share price times the number of shares.
@@ -128,7 +130,7 @@ The founder approves each version before GLOSSARY_ENABLED is turned on for every
 - source: https://www.investor.gov/introduction-investing/investing-basics/glossary
 - beginner: Compares how much a company has borrowed with how much of the company belongs to its shareholders. A ratio of 1 means equal amounts of each.
 - intermediate: Total debt divided by shareholders' equity, from the latest balance sheet. It is one measure of leverage: how much of the business is financed by borrowing rather than by owners.
-- advanced: Definitions vary: some include leases or all liabilities. Buybacks and accumulated losses shrink book equity and can make the ratio very large or negative. Typical levels differ by industry; utilities and banks carry structurally more debt than software companies.
+- advanced: Definitions vary: some include leases or all liabilities. Buybacks and accumulated losses shrink book equity and can make the ratio very large or negative. Typical levels differ by industry and business model.
 
 ## Trading volume
 - id: volume
@@ -159,6 +161,7 @@ The founder approves each version before GLOSSARY_ENABLED is turned on for every
 
 ## 52-week high and low
 - id: range_52w
+- ask: What is a 52-week high and low?
 - aliases: 52-week high, 52-week low, 52-week range
 - figures: range_52w
 - source: https://www.investor.gov/introduction-investing/investing-basics/glossary
@@ -272,6 +275,7 @@ The founder approves each version before GLOSSARY_ENABLED is turned on for every
 
 ## GAAP and non-GAAP
 - id: gaap
+- ask: What do GAAP and non-GAAP mean?
 - aliases: GAAP, non-GAAP, adjusted earnings
 - source: https://www.investor.gov/introduction-investing/investing-basics/glossary
 - beginner: GAAP is the standard set of accounting rules US public companies follow. "Non-GAAP" or "adjusted" numbers are versions the company calculates its own way, usually leaving some costs out.
@@ -280,7 +284,7 @@ The founder approves each version before GLOSSARY_ENABLED is turned on for every
 
 ## Share buyback
 - id: buyback
-- aliases: buyback, share buyback, stock buyback, share repurchase, repurchase program, repurchase
+- aliases: buyback, share buyback, stock buyback, share repurchase, repurchase program
 - source: https://www.investor.gov/introduction-investing/investing-basics/glossary
 - beginner: When a company uses its own money to purchase its shares back from the market, so fewer shares are left in public hands.
 - intermediate: A company repurchasing its own stock, usually under a board-approved program with a dollar limit. It reduces shares outstanding, which raises EPS for the same net income. An authorization doesn't oblige the company to repurchase anything.
@@ -304,6 +308,7 @@ The founder approves each version before GLOSSARY_ENABLED is turned on for every
 
 ## Merger and acquisition
 - id: merger
+- ask: What is a merger or an acquisition?
 - aliases: merger, acquisition, M&A, takeover
 - source: https://www.investor.gov/introduction-investing/investing-basics/glossary
 - beginner: When one company takes over another (an acquisition) or two companies combine into one (a merger).
@@ -312,6 +317,7 @@ The founder approves each version before GLOSSARY_ENABLED is turned on for every
 
 ## Shares outstanding
 - id: shares_outstanding
+- ask: What are shares outstanding?
 - aliases: shares outstanding, share count, outstanding shares
 - source: https://www.investor.gov/introduction-investing/investing-basics/glossary
 - beginner: The total number of a company's shares that are owned by investors, including company insiders.
@@ -401,6 +407,7 @@ The founder approves each version before GLOSSARY_ENABLED is turned on for every
 
 ## Risk factors
 - id: risk_factors
+- ask: What are risk factors in a company filing?
 - aliases: risk factors, risk factor
 - source: https://www.sec.gov/edgar/search/
 - beginner: The part of a company's yearly and quarterly reports that describes the main risks the company sees to its business.
@@ -426,6 +433,7 @@ The founder approves each version before GLOSSARY_ENABLED is turned on for every
 
 ## S&P 500
 - id: sp500
+- ask: What is the S&P 500?
 - aliases: S&P 500
 - kb: index-funds-vs-etfs
 - source: https://www.investor.gov/introduction-investing/investing-basics/glossary
@@ -443,6 +451,7 @@ The founder approves each version before GLOSSARY_ENABLED is turned on for every
 
 ## Dow Jones Industrial Average
 - id: dow
+- ask: What is the Dow Jones Industrial Average?
 - aliases: Dow Jones Industrial Average, Dow Jones, Dow industrials
 - source: https://www.investor.gov/introduction-investing/investing-basics/glossary
 - beginner: A stock index of 30 large, well-known US companies, one of the oldest measures of the stock market.
@@ -456,7 +465,7 @@ The founder approves each version before GLOSSARY_ENABLED is turned on for every
 - source: https://www.investor.gov/introduction-investing/investing-basics/glossary
 - beginner: An exchange-traded fund: a basket of investments, such as many stocks or bonds, that trades on an exchange like a single stock.
 - intermediate: A fund holding a portfolio of securities whose shares trade on an exchange throughout the day at market prices. Many track an index; others are actively managed. Costs are shown as an expense ratio.
-- advanced: Large institutions called authorized participants create and redeem shares in kind, which keeps the market price close to net asset value and can make ETFs more tax-efficient than mutual funds. Leveraged and inverse ETFs reset daily, so their returns over longer periods differ from the multiple implied.
+- advanced: Large institutions called authorized participants create and redeem shares in kind, a process meant to keep the market price close to net asset value, though the two can differ. Leveraged and inverse ETFs reset daily, so their returns over longer periods differ from the multiple implied.
 
 ## Index fund
 - id: index_fund
@@ -464,7 +473,7 @@ The founder approves each version before GLOSSARY_ENABLED is turned on for every
 - kb: index-funds-vs-etfs
 - source: https://www.investor.gov/introduction-investing/investing-basics/glossary
 - beginner: A fund that holds the stocks or bonds in an index, such as the S&P 500, so its results follow that index.
-- intermediate: A mutual fund or ETF whose strategy is to replicate an index's holdings and return, rather than having managers pick investments. Index funds usually have lower expense ratios than actively managed funds.
+- intermediate: A mutual fund or ETF whose strategy is to replicate an index's holdings and return, rather than having managers pick investments. Like any fund, an index fund has costs, shown as its expense ratio.
 - advanced: Replication can be full or by sampling; the gap from the index's return is tracking difference, and its variability is tracking error. Costs, cash drag and securities lending income all contribute to that gap.
 
 ## Mutual fund
@@ -539,6 +548,7 @@ The founder approves each version before GLOSSARY_ENABLED is turned on for every
 
 ## Pre-market and after-hours trading
 - id: extended_hours
+- ask: What is pre-market and after-hours trading?
 - aliases: pre-market, premarket, after-hours, extended-hours, extended hours
 - source: https://www.investor.gov/introduction-investing/investing-basics/how-stock-markets-work
 - beginner: Trading that happens before the regular market opens at 9:30 a.m. or after it closes at 4 p.m. Eastern.
@@ -547,6 +557,7 @@ The founder approves each version before GLOSSARY_ENABLED is turned on for every
 
 ## Federal funds rate
 - id: fed_funds
+- ask: What is the federal funds rate?
 - aliases: federal funds rate, fed funds rate, Fed funds rate, federal funds target range, policy rate
 - kb: bond-yields-and-interest-rates
 - source: https://www.federalreserve.gov/monetarypolicy/openmarket.htm
@@ -565,6 +576,7 @@ The founder approves each version before GLOSSARY_ENABLED is turned on for every
 
 ## Federal Reserve
 - id: fed
+- ask: What is the Federal Reserve?
 - aliases: Federal Reserve, Fed
 - kb: bond-yields-and-interest-rates
 - source: https://www.federalreserve.gov/monetarypolicy.htm
@@ -582,6 +594,7 @@ The founder approves each version before GLOSSARY_ENABLED is turned on for every
 
 ## Rate cut and rate hike
 - id: rate_change
+- ask: What are rate cuts and rate hikes?
 - aliases: rate cut, rate hike, rate increase, rate decrease
 - kb: bond-yields-and-interest-rates
 - source: https://www.federalreserve.gov/monetarypolicy/openmarket.htm
@@ -652,7 +665,7 @@ The founder approves each version before GLOSSARY_ENABLED is turned on for every
 
 ## Jobs report
 - id: jobs_report
-- aliases: jobs report, employment report, nonfarm payrolls, payrolls
+- aliases: jobs report, employment report, nonfarm payrolls
 - source: https://www.bls.gov/ces/
 - beginner: A monthly government report on how many jobs the US economy added or lost, and on the unemployment rate.
 - intermediate: The Bureau of Labor Statistics' Employment Situation report, usually released on the first Friday of the month. It includes nonfarm payrolls (jobs added, from a survey of employers), the unemployment rate and average hourly earnings.
@@ -682,10 +695,11 @@ The founder approves each version before GLOSSARY_ENABLED is turned on for every
 - source: https://www.investor.gov/introduction-investing/investing-basics/glossary
 - beginner: The income an investment pays, shown as a percentage of its price. For a bond, it is the return earned based on the price paid for it today.
 - intermediate: For bonds, usually the yield to maturity: the annual return if the bond is held to maturity and all payments are made. For stocks, the dividend yield. Yields go up when prices go down, and the reverse.
-- advanced: Yield measures include current yield, yield to maturity, yield to worst and, for funds, the SEC 30-day yield. Each makes different assumptions about reinvestment, calls and fees, so compare yields measured the same way.
+- advanced: Yield measures include current yield, yield to maturity, yield to worst and, for funds, the SEC 30-day yield. Each makes different assumptions about reinvestment, calls and fees, so yields are comparable only when measured the same way.
 
 ## Treasury yield
 - id: treasury_yield
+- ask: What is a Treasury yield?
 - aliases: Treasury yield, Treasury yields, 10-year Treasury, 10-year yield, Treasuries
 - kb: bond-yields-and-interest-rates
 - source: https://www.federalreserve.gov/monetarypolicy.htm
@@ -712,11 +726,11 @@ The founder approves each version before GLOSSARY_ENABLED is turned on for every
 
 ## Diversification
 - id: diversification
-- aliases: diversification, diversified
+- aliases: diversification
 - kb: diversification
 - source: https://www.investor.gov/introduction-investing/investing-basics/glossary
 - beginner: Spreading money across many different investments so that no single one has too large an effect on the total.
-- intermediate: Holding a mix of investments across companies, industries, asset classes and regions. Because they don't all move together, the combined value tends to vary less than any single holding.
+- intermediate: Holding a mix of investments across companies, industries, asset classes and regions. Because they don't all move together, the combined value can vary less than a single holding. It does not ensure a profit or protect against loss.
 - advanced: Reduces company-specific risk but not market-wide risk. The benefit depends on correlations between holdings, which have tended to rise during market stress. It does not ensure a profit or protect against loss.
 
 ## Capital gain

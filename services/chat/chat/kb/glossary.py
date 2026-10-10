@@ -39,6 +39,8 @@ FIGURE_IDS = frozenset(
         "sma_200", "rsi",
     }
 )  # fmt: skip
+# Headings whose first word is a name, kept capitalized in the default "Ask in chat" question.
+PROPER_FIRST_WORDS = frozenset({"Federal", "Nasdaq", "Dow", "Form", "Treasury"})
 ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 VERSION_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -66,6 +68,17 @@ class Term:
     kb: str | None
     sources: tuple[str, ...]
     text: dict[str, str]
+    ask: str = ""
+
+    @property
+    def question(self) -> str:
+        """The "Ask in chat" question: `ask`, else "What does <term> mean?" (a plain first word in lower case)."""
+        if self.ask:
+            return self.ask
+        first, _, rest = self.term.partition(" ")
+        if first[:1].isupper() and first[1:] == first[1:].lower() and first not in PROPER_FIRST_WORDS:
+            first = first[:1].lower() + first[1:]
+        return f"What does {' '.join(p for p in (first, rest) if p)} mean?"
 
     def as_json(self) -> dict[str, object]:
         return {
@@ -75,6 +88,7 @@ class Term:
             "figures": list(self.figures),
             "kb": self.kb,
             "sources": list(self.sources),
+            "ask": self.question,
             "text": {level: self.text[level] for level in LEVELS},
         }
 
@@ -117,6 +131,7 @@ def parse(text: str) -> Glossary:
                 kb=fields.get("kb") or None,
                 sources=_split(fields.get("source", "")),
                 text={level: fields.get(level, "") for level in LEVELS},
+                ask=fields.get("ask", ""),
             )
         )
     return Glossary(
@@ -177,6 +192,10 @@ def problems(glossary: Glossary, corpus_dir: Path = DEFAULT_CORPUS_DIR) -> list[
             host = (parsed.hostname or "").lower()
             if parsed.scheme != "https" or not any(host == h or host.endswith("." + h) for h in SOURCE_HOSTS):
                 out.append(f"{where}: source {url!r} is not an https URL on {', '.join(SOURCE_HOSTS)}")
+        if not t.question.endswith("?") or len(t.question) > 120:
+            out.append(f"{where}: ask must be a question of at most 120 characters")
+        for hit in wording_problems(t.question):
+            out.append(f"{where}: ask uses {hit!r}")
         for level in LEVELS:
             text = t.text[level]
             if not text:

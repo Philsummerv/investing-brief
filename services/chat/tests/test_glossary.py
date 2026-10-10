@@ -53,7 +53,7 @@ SAMPLE = g.GLOSSARY_PATH.read_text(encoding="utf-8")
         ("- kb: price-to-earnings-ratio\n", "- kb: no-such-note\n", "kb topic 'no-such-note'"),
         ("- figures: pe\n", "- figures: pe, made_up\n", "unknown figure id 'made_up'"),
         ("- aliases: forward P/E,", "- aliases: EPS, forward P/E,", "alias 'EPS' is also used by forward_pe"),
-        ("glossary_version: 2026-10-09", "glossary_version: soon", "glossary_version must be YYYY-MM-DD"),
+        ("glossary_version: 2026-10-10", "glossary_version: soon", "glossary_version must be YYYY-MM-DD"),
     ],
 )  # fmt: skip
 def test_problems_are_reported(old: str, new: str, problem: str) -> None:
@@ -84,3 +84,19 @@ def test_front_matter_approval_flag() -> None:
 def test_main_checks_without_writing(capsys: pytest.CaptureFixture[str]) -> None:
     assert g.main(["--check"]) == 0
     assert f"{len(GLOSSARY.terms)} terms" in capsys.readouterr().out
+
+
+def test_ask_in_chat_questions_read_naturally() -> None:
+    """QA L5: compound headings get their own question; the rest "What does <term> mean?"."""
+    by_id = {t.id: t for t in GLOSSARY.terms}
+    assert by_id["merger"].question == "What is a merger or an acquisition?"
+    assert by_id["rate_change"].question == "What are rate cuts and rate hikes?"
+    assert by_id["beta"].question == "What does beta mean?"
+    assert by_id["eps"].question == "What does EPS (earnings per share) mean?"
+    assert by_id["form_4"].question == "What does Form 4 mean?"
+    assert all(t.question.endswith("?") for t in GLOSSARY.terms)
+
+
+def test_a_bad_ask_is_reported() -> None:
+    text = _replace(SAMPLE, "- ask: What is a merger or an acquisition?", "- ask: You should ask about mergers")
+    assert any("merger: ask must be a question" in line for line in g.problems(g.parse(text)))

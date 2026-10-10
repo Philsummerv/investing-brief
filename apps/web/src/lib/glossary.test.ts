@@ -3,6 +3,7 @@ import type { BriefSectionItem } from "@/lib/brief";
 import {
   CHAT_PREFILL_MAX,
   FIGURE_GLOSSARY,
+  FIGURE_NOTES,
   FORBIDDEN_FIGURE_WORDS,
   GLOSSARY_LEVELS,
   MAX_MARKED_TERMS,
@@ -27,6 +28,7 @@ const entry = (id: string, aliases: string[]): GlossaryEntry => ({
   figures: [],
   kb: null,
   sources: ["https://www.investor.gov/"],
+  ask: `What does ${id} mean?`,
   text: { beginner: "b", intermediate: "i", advanced: "a" },
 });
 
@@ -42,6 +44,11 @@ const MATCHER = buildTermMatcher([
   entry("sp500", ["S&P 500"]),
   entry("fed", ["Fed", "Federal Reserve"]),
   entry("fed_funds", ["federal funds rate", "Fed funds rate"]),
+  entry("guidance", ["guidance"]),
+  entry("yield", ["yield", "yields"]),
+  entry("revenue", ["revenue", "sales"]),
+  entry("volume", ["volume"]),
+  entry("merger", ["merger", "acquisition"]),
 ]);
 
 /** The marked ids of one text, in order. */
@@ -75,9 +82,28 @@ describe("the curated glossary data (Story 11.2 AC1-AC2)", () => {
     for (const id of Object.keys(FIGURE_GLOSSARY) as FigureId[]) {
       const covering = GLOSSARY.find((e) => e.figures.includes(id));
       expect(covering, id).toBeDefined();
-      expect(figureExplanation(id, "advanced")).toBe(covering!.text.advanced);
+      expect(figureExplanation(id, "advanced").startsWith(covering!.text.advanced)).toBe(true);
     }
     expect(figureExplanation("pe", "beginner")).toBe(GLOSSARY_BY_ID.get("pe")!.text.beginner);
+  });
+
+  it("keeps how the card computes a figure under the level text (QA M3)", () => {
+    expect(figureExplanation("revenue", "beginner")).toBe(
+      `${GLOSSARY_BY_ID.get("revenue")!.text.beginner} ${FIGURE_NOTES.revenue}`,
+    );
+    expect(figureExplanation("revenue", "advanced")).toContain("so it is approximate");
+    expect(figureExplanation("volume_vs_avg", "intermediate")).toContain("1.35x");
+    for (const [id, note] of Object.entries(FIGURE_NOTES)) {
+      for (const word of FORBIDDEN_FIGURE_WORDS) {
+        expect(new RegExp(`\\b${word}\\b`, "i").test(note), `${id} note uses "${word}"`).toBe(false);
+      }
+    }
+  });
+
+  it("asks a natural question in chat (QA L5)", () => {
+    expect(GLOSSARY_BY_ID.get("merger")!.ask).toBe("What is a merger or an acquisition?");
+    expect(GLOSSARY_BY_ID.get("beta")!.ask).toBe("What does beta mean?");
+    for (const e of GLOSSARY) expect(e.ask.endsWith("?"), e.id).toBe(true);
   });
 
   it("marks the PRD's example terms in real brief wording", () => {
@@ -136,6 +162,56 @@ describe("markTerms (Story 11.2 AC3)", () => {
   });
 });
 
+describe("terms that mean something else (QA M4, L1)", () => {
+  it("leaves a term inside the card's company name plain", () => {
+    const [segments] = markTerms(
+      ["Beta Technologies said beta Technologies' stock beta is 1.4."],
+      MATCHER,
+      { names: ["Beta Technologies, Inc."] },
+    );
+    expect(segments).toEqual([
+      "Beta Technologies said beta Technologies' stock ",
+      { text: "beta", id: "beta" },
+      " is 1.4.",
+    ]);
+  });
+
+  it("leaves a capitalized name plain even without the company name", () => {
+    expect(ids(one("Beta Technologies reported."))).toEqual([]);
+    expect(ids(one("Guidance Software was acquired."))).toEqual([]);
+    expect(ids(one("Beta is 1.2."))).toEqual(["beta"]);
+  });
+
+  it("skips software betas", () => {
+    expect(ids(one("The app is in open beta."))).toEqual([]);
+    expect(ids(one("A beta version ships soon."))).toEqual([]);
+    expect(ids(one("Its beta-test program grew."))).toEqual([]);
+    expect(ids(one("A beta of 1.2."))).toEqual(["beta"]);
+  });
+
+  it("skips regulators' guidance", () => {
+    expect(ids(one("New FDA guidance on labels."))).toEqual([]);
+    expect(ids(one("The FDA's draft guidance."))).toEqual([]);
+    expect(ids(one("IRS guidance on credits."))).toEqual([]);
+    expect(ids(one("The agency guidance was updated."))).toEqual([]);
+    expect(ids(one("The company raised its guidance."))).toEqual(["guidance"]);
+  });
+
+  it("skips other senses of yield, Fed, sales, volume and acquisition", () => {
+    expect(ids(one("The plan could yield savings."))).toEqual([]);
+    expect(ids(one("The change yields results."))).toEqual([]);
+    expect(ids(one("The 10-year yield rose."))).toEqual(["yield"]);
+    expect(ids(one("Fed up with delays, buyers waited."))).toEqual([]);
+    expect(ids(one("Insider sales of stock were reported; sales tax changed."))).toEqual([]);
+    expect(ids(one("Retail sales rose."))).toEqual([]);
+    expect(ids(one("Quarterly sales rose 5%."))).toEqual(["revenue"]);
+    expect(ids(one("Unit volume grew and shipment volume fell."))).toEqual([]);
+    expect(ids(one("Trading volume was heavy."))).toEqual(["volume"]);
+    expect(ids(one("Customer acquisition costs rose."))).toEqual([]);
+    expect(ids(one("The acquisition closed."))).toEqual(["merger"]);
+  });
+});
+
 describe("markCardTerms", () => {
   const item = (summary: string, link_to_company = ""): BriefSectionItem => ({
     headline: "EPS headline",
@@ -155,6 +231,10 @@ describe("markCardTerms", () => {
       { key: "company", items: [item("No terms.", "EPS hidden here")] },
       { key: "macro", items: [item("The CPI report.", "Its EPS and CPI.")] },
     ]);
+    const named = markCardTerms([{ key: "company", items: [item("Beta Technologies grew; its beta is 2.")] }], [
+      "Beta Technologies, Inc.",
+    ]);
+    expect(named[0][0].summary).toEqual(["Beta Technologies grew; its ", { text: "beta", id: "beta" }, " is 2."]);
     expect(ids(marked[0][0].summary)).toEqual([]);
     expect(ids(marked[0][0].link)).toEqual([]);
     expect(ids(marked[1][0].summary)).toEqual(["cpi"]);
@@ -184,7 +264,7 @@ describe("levels, settings and chat links", () => {
   });
 
   it("builds the Ask in chat link and cleans the prefill", () => {
-    expect(askInChatHref("P/E ratio")).toBe("/chat?q=What%20is%20P%2FE%20ratio%3F");
+    expect(askInChatHref("What does P/E ratio mean?")).toBe("/chat?q=What%20does%20P%2FE%20ratio%20mean%3F");
     expect(chatPrefill("What is P/E ratio?")).toBe("What is P/E ratio?");
     expect(chatPrefill(["  a\u0000b  ", "ignored"])).toBe("a b");
     expect(chatPrefill(undefined)).toBe("");
