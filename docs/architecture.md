@@ -271,13 +271,16 @@ Flow, inside the `research-analyze` job (`--stage analyze,macro,filings`), after
    collect, 25 MB cap). `filing_sections.compare_filings` keeps Risk Factors, Legal Proceedings and MD&A, finds
    added / removed / reworded paragraphs, drops figure-only updates, and caps the passages (about 20k tokens).
 5. **One model call** with a JSON schema; code checks ids, sections, lengths, importance, advice phrases and judgment
-   words (`policy.JUDGMENT_WORDS`), one retry, else `failed`. The headline is built by code from the counts.
+   words (`policy.JUDGMENT_WORDS`); then a **review call** (`MODEL_REVIEWER`) checks the whole summary against the
+   changed passages (QA S1). One rewrite on any rejection, else `failed`. The headline is built by code from the
+   counts. Sections whose layout changed too much are left out first (QA S4), and pairing is bounded in time (QA S3).
 6. **Store** one row (`brief_date` = next trading day). Budget gate before each filing; no new filing after the
    analyze deadline − 10 min.
 7. **Compose (next trading day):** `context_for` loads ready rows only for readers the switches allow; the item goes
    first in Company with both filings as sources and `filing_change_id`; the reviewer gets the summaries as evidence.
-8. **Web:** `/briefs/filings/[id]` (protected by the `/briefs` prefix) reads the row under RLS (own holdings and
-   watchlist, `ready` only).
+8. **Web:** `/briefs/filings/[id]` (protected by the `/briefs` prefix). The table is service role only (QA S2); the
+   page reads one `ready` row on the server only when the web-side switches (`FILING_CHANGES_ENABLED`, or
+   `FILING_CHANGES_FOUNDER_PREVIEW` plus `ADMIN_EMAILS`) allow the reader and the reader holds or watches the stock.
 
 Why after the analysts and not before: it keeps the brief's critical path unchanged (the analysts and macro keep their
 time), the 05:45 deadline has 20-30 minutes of slack on a normal day, and AC5 shows the summary the next trading day
@@ -626,7 +629,7 @@ The schema is defined in the migrations. **Never edit an applied migration. Add 
 | `20260916010000_beta_ops.sql` | C4 consent types; C12 consent detach + `user_hash` trigger and backfill; C14 `consents.channel_address`; C13 profile column guard; email sync from auth; email suppression columns; `deliveries.status += complained`; brief release audit + `ready_at`; `invites` (token hash, optional email) + `require_invite`/`accept_invite` triggers on `auth.users` + service-role `create_invite()`; `pipeline_runs` + `pipeline_stage_latest`; `llm_usage` + `llm_spend_daily`; `ops_alerts`; `link_clicks`; `issue_reports`; RLS and grants. |
 | `20260916020000_delay_notice.sql` | F2: `delay_notices` (claim-before-send, unique partial index `(user_id, notice_date, channel) where status <> 'failed'`, `reason` check = flagged only until P1 is decided) + `briefs.delay_notice_sent_at`; service role only |
 | `20260916030000_qa_fixes.sql` | QA: `briefs` RLS replaced by `"own viewable briefs read"` (viewable rows only); `brief_day_states(p_from, p_to)` security-definer day metadata for the caller (no content); SMS-001 `consents.user_hash` nullable with `consents_subject_check` (no-account `sms_opt_out`/`sms_opt_in` with `channel_address`); index `(channel_address, created_at desc)`; service-role `sms_number_opted_out(phone)` |
-| `20261009000000_filing_changes.sql` | Story 8.2: `filing_changes` (one row per `(symbol, accession)`, status check, `summary` jsonb, `brief_date` index); RLS select for `ready` rows of the caller's own holdings/watchlist, no writes for API roles, nothing for anon; `llm_usage` and `pipeline_runs` stage checks add `filings` (CONTRACTS §filing-changes). |
+| `20261009000000_filing_changes.sql` | Story 8.2: `filing_changes` (one row per `(symbol, accession)`, status check, `summary` jsonb, `brief_date` index); service role only (QA S2: no API role reads or writes it); `llm_usage` and `pipeline_runs` stage checks add `filings` (CONTRACTS §filing-changes). |
 | `20261003000000_digest_read_scope.sql` | QA L1: `ticker_digests` read policy limited to the caller's own holdings and watchlist (was every signed-in user); `market_digests` stays readable; API roles can't write either, anon gets nothing (CONTRACTS §digest-access) |
 
 **RLS matrix:**
@@ -641,7 +644,7 @@ The schema is defined in the migrations. **Never edit an applied migration. Add 
 | issue_reports | none | select + insert own (triage fields must be empty) | all |
 | securities, market_digests | none | select | all |
 | ticker_digests | none | select only for symbols in own holdings or watchlist (CONTRACTS §digest-access, `20261003000000`) | all |
-| filing_changes | none | select only `ready` rows for symbols in own holdings or watchlist (`20261009000000`) | all |
+| filing_changes | none | none (read on the server by `/briefs/filings/[id]` after the switch checks, QA S2) | all |
 | raw_ticker_data, sector_digests, kb_chunks, invites, pipeline_runs, llm_usage, ops_alerts, link_clicks, delay_notices (+ views) | none | none | all |
 
 The migration was checked on a throwaway PostgreSQL 18 instance with a stub `auth` schema. It applies

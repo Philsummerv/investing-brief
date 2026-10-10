@@ -446,7 +446,9 @@ summarized: headline built by code ("New 10-Q: 2 risk factors added, 1 removed")
 neutral importance pill, the date line ("Announced Sep 15"), and "Sources: sec.gov ↗ sec.gov ↗" (the new and the
 earlier filing). Under it, a text link "See what changed, section by section →" (44px tall on phones).
 
-`/briefs/filings/[id]` (signed in; 404 for anyone who doesn't hold or watch the stock):
+`/briefs/filings/[id]` (signed in; 404 unless the switches allow the reader and the reader holds or watches the
+stock). Sections left out because their layout changed get one line: "Not compared because their layout changed too
+much between the two filings: Risk Factors."
 ```
 ┌────────────────────────────────────────┐
 │ ← All briefs                           │
