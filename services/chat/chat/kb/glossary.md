@@ -488,7 +488,7 @@ The founder approves each version before GLOSSARY_ENABLED is turned on for every
 - id: volatility
 - aliases: volatility, volatile
 - kb: market-volatility-and-drawdowns
-- source: https://www.finra.org/investors/investing/investing-basics/risk
+- source: https://www.finra.org/investors/investing/investing-basics/volatility
 - beginner: How much and how quickly prices move up and down. A stock that often moves 3% in a day is more volatile than one that usually moves less than 1%.
 - intermediate: A measure of how widely an investment's price has varied, usually the standard deviation of its returns over a period, expressed as a yearly percentage.
 - advanced: Historical (realized) volatility is measured from past returns; implied volatility is derived from option prices. Volatility tends to cluster in time, and it does not separate moves up from moves down.
@@ -497,7 +497,7 @@ The founder approves each version before GLOSSARY_ENABLED is turned on for every
 - id: vix
 - aliases: VIX, Cboe Volatility Index
 - kb: market-volatility-and-drawdowns
-- source: https://www.finra.org/investors/investing/investing-basics/risk
+- source: https://www.finra.org/investors/investing/investing-basics/volatility
 - beginner: A number that measures how much the options market expects US stock prices to swing over the next month. It is often called the market's "fear gauge".
 - intermediate: The Cboe Volatility Index, calculated from S&P 500 option prices. It shows the market's expected volatility of the S&P 500 over the next 30 days, as a yearly percentage.
 - advanced: Derived from a strip of out-of-the-money S&P 500 options, so it reflects both expected volatility and the premium investors pay for protection. It can't be held directly, and products linked to VIX futures behave differently from the index.
@@ -506,7 +506,7 @@ The founder approves each version before GLOSSARY_ENABLED is turned on for every
 - id: correction
 - aliases: market correction, stock market correction
 - kb: market-volatility-and-drawdowns
-- source: https://www.finra.org/investors/investing/investing-basics/risk
+- source: https://www.finra.org/investors/investing/investing-basics/volatility
 - beginner: A drop of 10% or more in a market index from its most recent high.
 - intermediate: A decline of at least 10% (and less than 20%) in an index from its latest peak. A decline of 20% or more is usually called a bear market.
 - advanced: A convention, not a formal definition: the threshold is measured on closing prices from the most recent closing high, and the label is applied only after the fact. Corrections have varied widely in length and depth.
@@ -515,7 +515,7 @@ The founder approves each version before GLOSSARY_ENABLED is turned on for every
 - id: bear_market
 - aliases: bear market
 - kb: market-volatility-and-drawdowns
-- source: https://www.finra.org/investors/investing/investing-basics/risk
+- source: https://www.finra.org/investors/investing/investing-basics/volatility
 - beginner: A period when a broad market index has dropped 20% or more from its most recent high.
 - intermediate: A decline of 20% or more in a broad index from its latest peak, usually measured on closing prices. It ends, by common convention, when the index rises 20% from its low.
 - advanced: A convention measured on closing levels, dated after the fact. Past bear markets have ranged from weeks to years in length and in depth, and some occurred without a recession.
@@ -524,7 +524,7 @@ The founder approves each version before GLOSSARY_ENABLED is turned on for every
 - id: bull_market
 - aliases: bull market
 - kb: market-volatility-and-drawdowns
-- source: https://www.finra.org/investors/investing/investing-basics/risk
+- source: https://www.finra.org/investors/investing/investing-basics/volatility
 - beginner: A period when a broad market index has gone up 20% or more from a recent low.
 - intermediate: A rise of 20% or more in a broad index from its latest low, usually measured on closing prices. It is often described as lasting until the next 20% decline.
 - advanced: A convention dated after the fact from closing levels. The length and size of past bull markets vary widely, and the label describes past prices only.

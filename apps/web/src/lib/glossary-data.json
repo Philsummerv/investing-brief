@@ -1046,7 +1046,7 @@
       "figures": [],
       "kb": "market-volatility-and-drawdowns",
       "sources": [
-        "https://www.finra.org/investors/investing/investing-basics/risk"
+        "https://www.finra.org/investors/investing/investing-basics/volatility"
       ],
       "text": {
         "beginner": "How much and how quickly prices move up and down. A stock that often moves 3% in a day is more volatile than one that usually moves less than 1%.",
@@ -1064,7 +1064,7 @@
       "figures": [],
       "kb": "market-volatility-and-drawdowns",
       "sources": [
-        "https://www.finra.org/investors/investing/investing-basics/risk"
+        "https://www.finra.org/investors/investing/investing-basics/volatility"
       ],
       "text": {
         "beginner": "A number that measures how much the options market expects US stock prices to swing over the next month. It is often called the market's \"fear gauge\".",
@@ -1082,7 +1082,7 @@
       "figures": [],
       "kb": "market-volatility-and-drawdowns",
       "sources": [
-        "https://www.finra.org/investors/investing/investing-basics/risk"
+        "https://www.finra.org/investors/investing/investing-basics/volatility"
       ],
       "text": {
         "beginner": "A drop of 10% or more in a market index from its most recent high.",
@@ -1099,7 +1099,7 @@
       "figures": [],
       "kb": "market-volatility-and-drawdowns",
       "sources": [
-        "https://www.finra.org/investors/investing/investing-basics/risk"
+        "https://www.finra.org/investors/investing/investing-basics/volatility"
       ],
       "text": {
         "beginner": "A period when a broad market index has dropped 20% or more from its most recent high.",
@@ -1116,7 +1116,7 @@
       "figures": [],
       "kb": "market-volatility-and-drawdowns",
       "sources": [
-        "https://www.finra.org/investors/investing/investing-basics/risk"
+        "https://www.finra.org/investors/investing/investing-basics/volatility"
       ],
       "text": {
         "beginner": "A period when a broad market index has gone up 20% or more from a recent low.",
