@@ -10,7 +10,8 @@ import { briefDayState, nextWeekdayAfter } from "@/lib/brief-state";
 import { loadProfile } from "@/lib/data";
 import { formatLongDate, isIsoDate, localDate, localTime, timezoneLabel } from "@/lib/dates";
 import { formatTime12h, toHHMM } from "@/lib/delivery";
-import { commentaryEnabled, personalizationMode } from "@/lib/flags";
+import { commentaryEnabled, glossaryVisibleTo, personalizationMode } from "@/lib/flags";
+import { glossaryLevel, termExplanationsOn } from "@/lib/glossary";
 import { requireUser } from "@/lib/supabase/server";
 
 export async function generateMetadata({ params }: PageProps<"/briefs/[date]">): Promise<Metadata> {
@@ -53,6 +54,11 @@ export default async function BriefPage({ params }: PageProps<"/briefs/[date]">)
       markdown = data.markdown;
     }
   }
+  // Story 11.2: term explanations for readers the switches allow, unless they turned them off in Settings.
+  const glossary =
+    glossaryVisibleTo(user.email) && termExplanationsOn(profile?.questionnaire)
+      ? { level: glossaryLevel(profile?.questionnaire) }
+      : null;
   // Released after a quality-check hold (spec §11.4 "Released late").
   const releasedLate = state.kind === "available" && day?.review_status === "flagged" && day.release_action === "release";
 
@@ -80,7 +86,7 @@ export default async function BriefPage({ params }: PageProps<"/briefs/[date]">)
           />
         </Card>
       ) : content ? (
-        <BriefView brief={content} commentaryEnabled={commentaryEnabled()} asOf={date} />
+        <BriefView brief={content} commentaryEnabled={commentaryEnabled()} asOf={date} glossary={glossary} />
       ) : markdown ? (
         // Fallback for briefs without structured items. Rendered as plain text, never as HTML.
         <div className="whitespace-pre-wrap rounded-[18px] border border-line bg-card p-6 leading-relaxed text-fg-2">

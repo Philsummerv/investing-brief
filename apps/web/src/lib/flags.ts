@@ -49,3 +49,13 @@ export function filingChangesVisibleTo(email: string | null | undefined): boolea
   if (parseBooleanFlag(process.env.FILING_CHANGES_ENABLED)) return true;
   return parseBooleanFlag(process.env.FILING_CHANGES_FOUNDER_PREVIEW) && isAdminEmail(email);
 }
+
+/**
+ * Story 11.2 (PRD F30): who sees "learn as you read" term explanations on the brief page. GLOSSARY_ENABLED for
+ * everyone; with only GLOSSARY_FOUNDER_PREVIEW, readers whose email is in ADMIN_EMAILS. Both off: the brief page renders
+ * exactly as before. Web only (no research part); server-only env (no NEXT_PUBLIC_ mirror).
+ */
+export function glossaryVisibleTo(email: string | null | undefined): boolean {
+  if (parseBooleanFlag(process.env.GLOSSARY_ENABLED)) return true;
+  return parseBooleanFlag(process.env.GLOSSARY_FOUNDER_PREVIEW) && isAdminEmail(email);
+}

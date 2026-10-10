@@ -397,6 +397,20 @@ research is shared, and the per-reader composer text is what varies, so themes a
 - Render: `render.py` passes the first theme to the email templates; `apps/web` `BriefView` shows the panel from
   `briefs.items.themes`. No migration (JSON column), no new table, no new AI call, no new stage.
 
+### 5.8 Learn-as-you-read glossary (Story 11.2; CONTRACTS §glossary)
+Curated content plus code in the web app; no model call, no new stage, no table, no migration.
+- **Store:** `services/chat/chat/kb/glossary.md` (versioned by `glossary_version`, next to the KB corpus but not
+  ingested). `chat/kb/glossary.py` parses and validates it (60+ terms, three levels of at most 60 words, FR35 source
+  hosts, KB topics, figure ids, unique aliases, advice wording) and writes the committed web copy
+  `apps/web/src/lib/glossary-data.json`. CI: chat tests (validity, JSON in sync, chat guard), research tests (the
+  reviewer's deterministic word lists on the JSON), web tests (matching, levels, figure coverage).
+- **Web:** the brief page (server) decides `glossary = { level } | null` from `glossaryVisibleTo(email)`
+  (`GLOSSARY_ENABLED`, or `GLOSSARY_FOUNDER_PREVIEW` + `ADMIN_EMAILS`) and the reader's `chat_glossary`;
+  `BriefView` → `HoldingView` runs `markCardTerms` (pure code) and renders each marked term as the client component
+  `GlossaryTerm` with only its own entry. The JSON is imported only by server code. `null` renders the page exactly as
+  before.
+- **Chat:** `/chat?q=` pre-fills the input ("Ask in chat"), never auto-sends.
+
 ## 6. External APIs
 
 | API | Used by | Auth | Rate limits (design to) | Licensing and compliance notes |
