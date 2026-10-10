@@ -61,7 +61,7 @@
 | [6.1](6.1.story.md) | Monitoring & alerts | research-service (+ chat-service, web-app) | Draft | not reviewed | none for code; forced-failure proof needs staging [Founder] | L |
 | [6.2](6.2.story.md) | Runbooks & kill switch | research-service (+ chat-service, web-app) | Draft | not reviewed | none | M |
 | [6.3](6.3.story.md) | Data-license gate & provider swap proof | web-app + research-service | Draft | not reviewed | AC3: commercial data license [Founder] | M |
-| [6.4](6.4.story.md) | Counsel review packet & launch checklist | research-service (+ chat-service, web-app) | Draft | not reviewed | Counsel engagement [Founder]; 5.7 eval report | M |
+| [6.4](6.4.story.md) | Counsel review packet & launch checklist | research-service (+ chat-service, web-app) | InProgress (checklist, packet generator, transcripts built) | not reviewed | Counsel engagement [Founder]; 5.7 eval report | M |
 | [6.5](6.5.story.md) | SMS channel enablement (flag-gated) & 10DLC packet | web-app + research-service + chat-service | Draft | not reviewed | Entity/10DLC decision + Twilio [Founder]; 2.6; not needed for email beta | L |
 | [6.6](6.6.story.md) | Engagement metrics & feedback | web-app (+ research-service) | Draft | not reviewed | 4.6, 4.7; soak data | L |
 | [6.7](6.7.story.md) | Staging soak & go-live gate | founder (+ research-service, web-app) | Draft | not reviewed | G1; founder accounts §6 steps 1–10; A6; 1.5, 2.1, 3.6, 4.2–4.4, 4.6, 6.1; 6.4 sign-offs | M |
