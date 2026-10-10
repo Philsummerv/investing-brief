@@ -113,7 +113,7 @@ describe("four-section briefs (PRD v0.5)", () => {
 
   it("reads connect-the-dots themes, and none when the brief has none (Story 11.1)", () => {
     const theme = {
-      text: "2 of your holdings (AAPL, NVDA) are linked to the same story today: Chip tariff review widens",
+      text: "Today's story “Chip tariff review widens” mentions AAPL and NVDA",
       symbols: ["AAPL", "NVDA"],
       refs: ["AAPL.sector.0", "NVDA.sector.0"],
       source_urls: ["https://www.reuters.com/x"],

@@ -4,6 +4,9 @@ _{{ disclaimer_short }}_
 
 {% if theme %}
 {{ theme }}
+{% if theme_url %}
+Source: {{ theme_url }}
+{% endif %}
 
 {% endif %}
 {% if greeting_name %}Good morning, {{ greeting_name }}. {% endif %}{{ teaser }}

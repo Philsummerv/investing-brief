@@ -1,23 +1,27 @@
 """Story 11.1: connect-the-dots themes, built by code behind the THEMES_* switches (docs/CONTRACTS.md#themes)."""
 
 import pytest
+from markupsafe import escape
 
 from research.agents.composer import compose, compose_request, context_for, finalize_brief
 from research.agents.reviewer import (
     REVIEWER_SYSTEM_FORMAT_ONLY,
     REWRITE_INSTRUCTIONS,
     THEME_REVIEW_RULES,
+    is_theme_violation,
     precheck,
     review,
     review_request,
 )
 from research.agents.themes import THEME_MAX_CHARS, build_themes, theme_text, url_key
+from research.agents.ticker_analyst import SharedContext
 from research.db import InMemoryStorage
 from research.deliver.render import render_brief
 from research.models import (
     Brief,
     BriefHolding,
     BriefSectionItem,
+    BriefTheme,
     ComposerOutput,
     MarketSection,
     Quote,
@@ -28,6 +32,7 @@ from research.models import (
     SharedItem,
     Source,
     TickerDigest,
+    Violation,
 )
 from research.policy import theme_problems
 from tests.helpers import MARKET_URL, RUN_DATE, USER_ID, FakeLLM, make_settings, market_digest, profile
@@ -182,106 +187,183 @@ def test_themes_rank_by_holdings_touched_and_use_the_shared_headline() -> None:
     ctx = context_for(storage, prof, RUN_DATE, make_settings(**preview()))
     tariff, deal = ctx.themes
 
-    assert (
-        tariff.text
-        == f"3 of your holdings (AAPL, NVDA, TSM) are linked to the same story today: {SHARED_HEADLINE}"
-    )
+    assert tariff.text == f"Today's story “{SHARED_HEADLINE}” mentions AAPL, NVDA and TSM"
     assert tariff.symbols == ["AAPL", "NVDA", "TSM"]  # MSFT (quiet) is never named
     assert tariff.refs == ["AAPL.sector.0", "NVDA.sector.0", "TSM.sector.0"]
     assert tariff.source_urls == [TARIFF_URL]
     # No shared item cites the deal article: the highest-rated item's digest headline is used.
-    assert (
-        deal.text
-        == "2 of your holdings (AAPL, NVDA) are linked to the same story today: AAPL named in a supply deal"
-    )
+    assert deal.text == "Today's story “AAPL named in a supply deal” mentions AAPL and NVDA"
     assert deal.refs == ["AAPL.company.0", "NVDA.company.0"]  # the 4/5 deal item sorts first in Company
     assert all(len(t.text) <= THEME_MAX_CHARS for t in ctx.themes)
+    assert not any("your" in t.text.lower() or "linked" in t.text for t in ctx.themes)  # THM-004 template
 
 
 def test_no_shared_source_means_no_theme() -> None:
-    a = holding("AAPL", ("company", "https://www.cnbc.com/a", 5))
-    b = holding("NVDA", ("company", "https://www.cnbc.com/b", 5))
+    a = holding("AAPL", ("company", "https://www.cnbc.com/2026/09/15/apple-story.html", 5))
+    b = holding("NVDA", ("company", "https://www.cnbc.com/2026/09/15/nvidia-story.html", 5))
     assert build_themes([a, b]) == []
 
 
-def test_a_bare_site_address_never_links_holdings() -> None:
-    a = holding("AAPL", ("macro", "https://www.federalreserve.gov/", 3))
-    b = holding("NVDA", ("macro", "https://federalreserve.gov", 3))
-    assert url_key("https://www.federalreserve.gov/") is None
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.federalreserve.gov/",
+        "https://federalreserve.gov",
+        "https://www.cnbc.com/markets/",
+        "https://www.reuters.com/world/news",
+        "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000320193&type=8-K",
+    ],
+)
+def test_sites_section_pages_and_edgar_company_pages_never_link_holdings(url: str) -> None:
+    """QA THM-001: a site, section or company page says nothing about one story."""
+    a = holding("AAPL", ("sector", url, 3))
+    b = holding("NVDA", ("sector", url, 3))
+    assert url_key(url) is None
     assert build_themes([a, b]) == []
 
 
-def test_matching_ignores_case_www_query_fragment_and_trailing_slash() -> None:
-    a = holding("AAPL", ("sector", "https://www.Reuters.com/x/story/?utm=1", 3))
-    b = holding("NVDA", ("sector", "https://reuters.com/x/story#top", 3))
-    (theme,) = build_themes([a, b])
-    assert theme.symbols == ["AAPL", "NVDA"] and theme.source_urls == [
-        "https://www.Reuters.com/x/story/?utm=1"
+def test_different_finnhub_articles_are_different_stories() -> None:
+    """QA THM-001 probe: Finnhub's ?id= names the article, so three different articles make no theme."""
+    hs = [
+        holding(s, ("company", f"https://finnhub.io/api/news?id={h}", 4))
+        for s, h in (("AAPL", "a1b2c3"), ("XOM", "d4e5f6"), ("PFE", "0789ab"))
     ]
+    assert build_themes(hs) == []
+    same = [holding(s, ("company", "https://finnhub.io/api/news?id=a1b2c3", 4)) for s in ("AAPL", "XOM")]
+    (theme,) = build_themes(same)
+    assert theme.symbols == ["AAPL", "XOM"]
+
+
+def test_the_same_filing_matches_with_or_without_edgar_leading_zeros() -> None:
+    a = holding(
+        "AAPL", ("company", "https://www.sec.gov/Archives/edgar/data/0000320193/000032019326000077/a.htm", 3)
+    )
+    b = holding("NVDA", ("company", "https://sec.gov/Archives/edgar/data/320193/000032019326000077/a.htm", 3))
+    assert len(build_themes([a, b])) == 1
+
+
+@pytest.mark.parametrize(
+    "variant",
+    [
+        "https://www.cnbc.com/2026/09/15/chip-tariffs.html?utm_source=x#top",
+        "https://m.cnbc.com/2026/09/15/chip-tariffs.html",
+        "https://www.cnbc.com/amp/2026/09/15/chip-tariffs.html",
+        "https://amp.cnbc.com/2026/09/15/chip-tariffs.html/",
+        "http://CNBC.com/2026/09/15/chip-tariffs.html",
+    ],
+)
+def test_matching_ignores_scheme_www_mobile_amp_tracking_fragment_and_slash(variant: str) -> None:
+    """QA THM-007: one article's copies match; the rest of the query still counts (THM-001)."""
+    url = "https://www.cnbc.com/2026/09/15/chip-tariffs.html"
+    (theme,) = build_themes([holding("AAPL", ("sector", url, 3)), holding("NVDA", ("sector", variant, 3))])
+    assert theme.symbols == ["AAPL", "NVDA"] and theme.source_urls == [url]
+    assert url_key(url + "?page=2") != url_key(url)
 
 
 def test_at_most_two_themes_ranked_by_count_then_importance() -> None:
-    u = "https://www.cnbc.com/{}"
+    u = "https://www.cnbc.com/2026/09/15/{}"
     hs = [
         holding("A", ("company", u.format("pair-high"), 5), ("sector", u.format("trio"), 1)),
         holding(
             "B",
             ("company", u.format("pair-high"), 5),
             ("sector", u.format("trio"), 1),
-            ("macro", u.format("pair-low"), 2),
+            ("company", u.format("pair-low"), 2),
         ),  # fmt: skip
-        holding("C", ("sector", u.format("trio"), 1), ("macro", u.format("pair-low"), 2)),
+        holding("C", ("sector", u.format("trio"), 1), ("company", u.format("pair-low"), 2)),
         holding("D", ("company", u.format("pair-mid"), 3)),
         holding("E", ("company", u.format("pair-mid"), 3)),
+        holding("F"),
     ]
     themes = build_themes(hs)
-    assert [t.symbols for t in themes] == [
-        ["A", "B", "C"],
-        ["A", "B"],
-    ]  # count first, then importance 5 > 3 > 2
+    assert [t.symbols for t in themes] == [["A", "B", "C"], ["A", "B"]]  # count, then importance 5 > 3 > 2
 
 
 def test_two_sources_of_one_shared_item_make_one_theme() -> None:
-    a = holding("AAPL", ("macro", "https://www.cnbc.com/one", 3))
-    b = holding("NVDA", ("macro", "https://www.cnbc.com/one", 3))
-    a.sections["macro"][0].source_urls.append("https://www.axios.com/two")
-    b.sections["macro"][0].source_urls.append("https://www.axios.com/two")
+    a = holding("AAPL", ("sector", "https://www.cnbc.com/2026/09/15/one", 3))
+    b = holding("NVDA", ("sector", "https://www.cnbc.com/2026/09/15/one", 3))
+    a.sections["sector"][0].source_urls.append("https://www.axios.com/2026/09/15/two")
+    b.sections["sector"][0].source_urls.append("https://www.axios.com/2026/09/15/two")
     (theme,) = build_themes([a, b])
-    assert theme.source_urls == ["https://www.axios.com/two", "https://www.cnbc.com/one"]
+    assert theme.source_urls == [
+        "https://www.axios.com/2026/09/15/two",
+        "https://www.cnbc.com/2026/09/15/one",
+    ]
+
+
+def test_market_wide_and_whole_portfolio_stories_are_skipped() -> None:
+    """QA THM-005: macro-only items, the day's shared macro items, and stories on every holding of a reader with 4+."""
+    fed = "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260916a.htm"
+    macro_only = [holding(s, ("macro", fed, 4)) for s in ("AAPL", "NVDA")]
+    assert build_themes(macro_only) == []
+
+    wire = "https://www.cnbc.com/2026/09/16/stocks-close-mixed.html"
+    shared = SharedContext(macro_items=[{"headline": "Stocks close mixed", "source_urls": [wire]}])
+    on_sector = [holding(s, ("sector", wire, 3)) for s in ("AAPL", "NVDA")]
+    assert build_themes(on_sector, shared) == [] and len(build_themes(on_sector)) == 1
+
+    story = "https://www.cnbc.com/2026/09/16/chip-review.html"
+    four = [holding(s, ("sector", story, 3)) for s in ("AAPL", "AMD", "NVDA", "TSM")]
+    assert build_themes(four) == []  # every one of 4 holdings: a portfolio-wide statement
+    assert len(build_themes([*four, holding("MSFT")])) == 1  # 4 of 5 is fine
+    assert len(build_themes(four[:3])) == 1  # all 3 of 3 is fine (fewer than 4 holdings)
 
 
 def test_long_lines_are_trimmed_and_many_holdings_summarized() -> None:
     text = theme_text(["A", "B", "C", "D", "E", "F"], "A very long headline " * 12)
-    assert text.startswith("6 of your holdings (A, B, C, D and 2 more) are linked to the same story today: ")
-    assert len(text) <= THEME_MAX_CHARS and text.endswith("...")
+    assert text.startswith("Today's story “A very long headline")
+    assert text.endswith("...” mentions A, B, C, D and 2 more")
+    assert len(text) <= THEME_MAX_CHARS
+    assert theme_text(["A", "B"], "x") == "Today's story “x” mentions A and B"
 
 
 def test_a_line_that_fails_the_word_check_is_skipped_for_the_next_candidate() -> None:
-    a = holding("AAPL", ("company", "https://www.cnbc.com/bad", 5), ("macro", "https://www.cnbc.com/ok", 2))
-    b = holding("NVDA", ("company", "https://www.cnbc.com/bad", 5), ("macro", "https://www.cnbc.com/ok", 2))
+    bad, ok = "https://www.cnbc.com/2026/09/15/bad", "https://www.cnbc.com/2026/09/15/ok"
+    a = holding("AAPL", ("company", bad, 5), ("sector", ok, 2))
+    b = holding("NVDA", ("company", bad, 5), ("sector", ok, 2))
     a.sections["company"][0].headline = "Chip stocks could fall on tariffs"
     (theme,) = build_themes([a, b])
-    assert theme.refs == ["AAPL.macro.0", "NVDA.macro.0"]
+    assert theme.refs == ["AAPL.sector.0", "NVDA.sector.0"]
 
 
 @pytest.mark.parametrize(
-    "text",
+    "headline",
     [
-        "3 of your holdings (AAPL, NVDA, TSM) could fall on today's tariff review",
-        "Worth reviewing your exposure: 3 holdings are in today's tariff review",
-        "Tariffs are a headwind for 3 of your holdings",
-        "Good news for AAPL and NVDA holders",
+        "Chip stocks could fall on today's tariff review",
+        "Worth reviewing your exposure to the tariff review",
+        "Tariffs are a headwind for chipmakers",
+        "Good news for chip investors",
         "You should sell AAPL before the tariff review",
         "AAPL and NVDA look bearish after the tariff review",
+        # QA THM-004: rating, action and target words in a headline.
+        "Analysts downgrade chipmakers to sell",
+        "Is it time to sell Nvidia?",
+        "Why investors should buy the dip in chips",
+        "Morgan Stanley upgrades Apple to Buy, sees 20% upside",
+        "Tech stocks set to tumble",
+        "Investors should brace for more losses",
+        "Goldman raises its Nvidia price target",
+        "Analyst initiates TSMC at Overweight",
+        "Nvidia keeps its Buy rating at Jefferies",
     ],
 )
-def test_theme_word_check_rejects_predictions_judgements_and_advice(text: str) -> None:
-    """NFR4-style adversarial cases for theme lines (AC3)."""
-    assert theme_problems(text)
+def test_theme_word_check_rejects_predictions_ratings_judgements_and_advice(headline: str) -> None:
+    """NFR4-style adversarial cases for theme lines (AC3); the check runs on the whole line, headline included."""
+    assert theme_problems(theme_text(["AAPL", "NVDA"], headline))
 
 
-def test_the_template_itself_passes_the_word_check() -> None:
-    assert theme_problems(theme_text(["AAPL", "NVDA", "TSM"], SHARED_HEADLINE)) == []
+@pytest.mark.parametrize(
+    "headline",
+    [
+        SHARED_HEADLINE,
+        "Apple and Nvidia sign a supply deal",
+        "TSMC raises capital spending to $40 billion",
+        "Commerce Department cuts export licenses for chip tools",
+        "Apple, Nvidia named in Senate hearing on AI chips",
+    ],
+)
+def test_plain_news_passes_the_word_check(headline: str) -> None:
+    assert theme_problems(theme_text(["AAPL", "NVDA", "TSM"], headline)) == []
 
 
 # --- The switch (F30) ---------------------------------------------------------------------------------------------
@@ -427,6 +509,60 @@ async def test_a_theme_still_failing_after_the_rewrite_is_removed_and_the_rest_r
     assert "themes" not in record.items and record.review_notes["third"]["passed"] is True
 
 
+@pytest.mark.parametrize(
+    "violation",
+    [
+        {"field": "theme[0]", "excerpt": "mentions"},  # QA THM-002: the singular field name
+        {"field": "Themes[1].text", "excerpt": "mentions"},
+        {"field": "brief", "excerpt": "AAPL named in a supply deal"},  # only the excerpt points at a theme
+    ],
+)
+async def test_theme_violations_are_recognized_by_field_or_excerpt(violation: dict) -> None:
+    settings = make_settings(**preview())
+    storage, prof = _stored(settings)
+    fail = {
+        "passed": False,
+        "violations": [{"rule": "other", "explanation": "x"} | violation],
+        "summary": "x",
+    }
+    llm = FakeLLM(_router([fail, PASS]))
+    assert await review(storage, llm, settings, RUN_DATE, [prof], use_batch=False) == {USER_ID: "rewritten"}
+    assert [t.split(":")[0] for t in llm.tags()] == ["review", "re-review"]  # no rewrite call
+    assert "themes" not in storage.get_brief(USER_ID, RUN_DATE).items
+
+
+def test_an_item_violation_quoting_a_theme_headline_is_not_a_theme_violation() -> None:
+    theme = BriefTheme(text="Today's story “X” mentions A and B", symbols=["A", "B"], refs=[], source_urls=[])
+    item = Violation(
+        rule="other", field="holdings[A].sections.company[0].headline", excerpt="X", explanation="x"
+    )
+    assert not is_theme_violation(item, [theme])
+    assert is_theme_violation(item.model_copy(update={"field": "theme"}), [theme])
+
+
+async def test_a_theme_missing_at_review_is_not_a_violation() -> None:
+    """QA THM-003: a brief composed with the switch off and reviewed after it was turned on passes with no rewrite."""
+    storage, prof = themed_storage()
+    brief = finalize_brief(output(), context_for(storage, prof, RUN_DATE, make_settings()))
+    storage.upsert_brief(USER_ID, RUN_DATE, title=brief.title, items=brief.model_dump(mode="json"))
+    settings = make_settings(**preview())
+    assert precheck(brief, context_for(storage, prof, RUN_DATE, settings)) == []
+    llm = FakeLLM(_router([PASS]))
+    assert await review(storage, llm, settings, RUN_DATE, [prof], use_batch=False) == {USER_ID: "passed"}
+    assert [t.split(":")[0] for t in llm.tags()] == ["review"]
+    assert "themes" not in storage.get_brief(USER_ID, RUN_DATE).items
+
+
+async def test_a_theme_left_over_after_the_switch_is_turned_off_is_removed_without_a_rewrite() -> None:
+    storage, prof = _stored(make_settings(**preview()))
+    llm = FakeLLM(_router([PASS]))  # the pre-check fails the stale theme; only the re-review calls the model
+    assert await review(storage, llm, make_settings(), RUN_DATE, [prof], use_batch=False) == {
+        USER_ID: "rewritten"
+    }
+    assert [t.split(":")[0] for t in llm.tags()] == ["re-review"]
+    assert "themes" not in storage.get_brief(USER_ID, RUN_DATE).items
+
+
 async def test_other_failures_still_flag_the_brief_as_before() -> None:
     settings = make_settings(**preview())
     storage, prof = _stored(settings)
@@ -444,13 +580,19 @@ def test_the_first_theme_leads_the_email() -> None:
     brief = finalize_brief(output(), context_for(storage, prof, RUN_DATE, make_settings(**preview())))
     rendered = render_brief(brief, prof, RUN_DATE, make_settings())
     first = brief.themes[0].text
-    assert first in rendered.text and first in rendered.html
+    assert first in rendered.text and str(escape(first)) in rendered.html
+    # QA THM-006: the source is linked after the line.
+    assert f"{first}\nSource: {TARIFF_URL}" in rendered.text
+    assert (
+        f'<a href="{TARIFF_URL}" style="color:#2f5d8a;text-decoration:underline;">reuters.com</a>'
+        in rendered.html
+    )
     assert rendered.text.index(first) < rendered.text.index("Something new today for AAPL")
     assert brief.themes[1].text not in rendered.text  # the email carries one line
     plain = render_brief(
         Brief.model_validate(brief.model_dump(exclude={"themes"})), prof, RUN_DATE, make_settings()
     )
-    assert "linked to the same story" not in plain.text + plain.html
+    assert "Today's story" not in plain.text and "Today&#39;s story" not in plain.html
 
 
 def test_compose_request_is_the_same_with_themes_on() -> None:

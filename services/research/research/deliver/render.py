@@ -14,7 +14,7 @@ import hmac
 import json
 from dataclasses import dataclass
 from datetime import date
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from jinja2 import Environment, PackageLoader, StrictUndefined, select_autoescape
 
@@ -147,11 +147,16 @@ def render_brief(
     secret = settings.unsubscribe_signing_secret.get_secret_value()
     base = settings.app_base_url.rstrip("/")
     page = brief_url(settings.app_base_url, d)
+    sources = brief.themes[0].source_urls if brief.themes else []
+    theme_url = next((u for u in sources if u.startswith(("https://", "http://"))), "")
     ctx = {
         "brief": brief,
         "teaser": brief.email_teaser or brief.intro,
         # Story 11.1 AC5: the first connect-the-dots line leads the email, above the teaser (absent: nothing changes).
         "theme": brief.themes[0].text if brief.themes else "",
+        # QA THM-006: the theme's source, linked after the line (the publisher's site name as the link text).
+        "theme_url": theme_url,
+        "theme_source": (urlsplit(theme_url).hostname or "").removeprefix("www."),
         "holdings": teaser_holdings(brief),
         "greeting_name": (profile.display_name or "").split(" ")[0],
         "full_brief_url": tracked_link(settings, brief_id, "brief", page),

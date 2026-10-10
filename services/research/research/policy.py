@@ -105,13 +105,27 @@ SIGNAL_WORDS = re.compile(
 # Story 11.1 AC3: a theme line says what connects the holdings, never what will happen to their prices, whether the news
 # is good or bad for them, or what to do, and never talks about the reader's portfolio. Code checks every theme line
 # with this (and DIRECTIVE_PATTERNS) before it is put in a brief and again at review (docs/CONTRACTS.md#themes).
+_RATINGS = (
+    r"(?:strong )?(?:buy|sell|hold|outperform|underperform|overweight|underweight|neutral|equal[- ]weight)"
+)
+_MOVES = (
+    r"rise|fall|drop|climb|gain|lose|rally|slide|slump|plunge|soar|jump|sink|suffer|benefit|outperform|underperform"
+    r"|move|tumble|surge|crash|skyrocket|rebound|recover|collapse|spike"
+)
 THEME_PROHIBITED = re.compile(
     r"\bexposure\b|\byour (?:portfolio|positions?|allocation|stake|shares)\b|\bportfolio risk\b"
-    r"|\b(?:could|may|might|will|would|likely to|set to|poised to|expected to) (?:rise|fall|drop|climb|gain|lose"
-    r"|rally|slide|slump|plunge|soar|jump|sink|suffer|benefit|outperform|underperform|move)\b"
+    rf"|\b(?:could|may|might|will|would|likely to|set to|poised to|expected to|about to) (?:{_MOVES})\b"
     r"|\b(?:worth|time for|time to) (?:a )?(?:review|reviewing|reconsider|reconsidering|watching|acting|action|look)\b"
     r"|\b(?:good|bad|positive|negative|great|terrible) (?:news|sign|day) for\b"
-    r"|\b(?:headwinds?|tailwinds?|at risk)\b",
+    r"|\b(?:headwinds?|tailwinds?|at risk)\b"
+    # QA THM-004: rating, action and target words that can sit in a headline.
+    rf"|\b(?:upgrade[sd]?|downgrade[sd]?|rais(?:es|ed|ing)|cuts?|lower(?:s|ed)?|moves?|initiate[sd]?)\b[^.?!]{{0,60}}?"
+    rf"\b(?:to|at) (?:an? )?{_RATINGS}\b"
+    rf"|\b{_RATINGS} rating\b|\b(?:rated|rates) (?:an? )?{_RATINGS}\b"
+    r"|\bprice targets?\b|\b(?:upside|downside)\b|\bfair value\b"
+    r"|\btime to (?:buy|sell|trim|add|get out|cash out|take profits?)\b"
+    r"|\b(?:should|must|need to|ought to|better) (?:buy|sell|hold|trim|add|dump|avoid|brace|load up)\b"
+    r"|\bbuy the dip\b|\b(?:buy|sell)(?:ing)? opportunit(?:y|ies)\b|\bbrace for\b|\bstocks? to (?:buy|sell|avoid)\b",
     re.I,
 )
 

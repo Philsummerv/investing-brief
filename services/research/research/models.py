@@ -515,7 +515,7 @@ class BriefTheme(BaseModel):
     """Story 11.1 (docs/CONTRACTS.md#themes): one connect-the-dots line, built by code from a fixed template. No model
     writes or picks it."""
 
-    text: str  # at most THEME_MAX_CHARS, e.g. "3 of your holdings (AAPL, NVDA, TSM) are linked to the same story today: ..."
+    text: str  # at most THEME_MAX_CHARS, e.g. "Today's story “...” mentions AAPL, NVDA and TSM"
     symbols: list[str]  # every holding it touches, alphabetical; the text's count is len(symbols)
     refs: list[str]  # the brief items it was built from, "SYMBOL.section.n"
     source_urls: list[str]  # the shared source(s) those items cite

@@ -18,7 +18,7 @@
             <h1 style="margin:0 0 12px 0;font-size:22px;line-height:28px;color:#1d1d1b;">{{ brief.title }}</h1>
             <p style="margin:0 0 12px 0;font-size:12px;line-height:18px;color:#6b6b63;">{{ disclaimer_short }}</p>
 {% if theme %}
-            <p style="margin:0 0 12px 0;font-size:16px;line-height:24px;color:#1d1d1b;">{{ theme }}</p>
+            <p style="margin:0 0 12px 0;font-size:16px;line-height:24px;color:#1d1d1b;">{{ theme }}{% if theme_url %} <a href="{{ theme_url }}" style="color:#2f5d8a;text-decoration:underline;">{{ theme_source }}</a>{% endif %}</p>
 {% endif %}
             <p style="margin:0;font-size:16px;line-height:24px;color:#1d1d1b;">{% if greeting_name %}Good morning, {{ greeting_name }}. {% endif %}{{ teaser }}</p>
           </td>

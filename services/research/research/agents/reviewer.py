@@ -6,6 +6,7 @@ Flagged briefs stay in status 'draft' and are never delivered.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -31,6 +32,7 @@ from research.models import (
     SMS_TEXT_MAX,
     Brief,
     BriefRecord,
+    BriefTheme,
     ComposerOutput,
     Profile,
     ReviewResult,
@@ -241,8 +243,10 @@ def _four_section_checks(brief: Brief, ctx: ComposeContext) -> list[Violation]:
 
 
 def _theme_checks(brief: Brief, ctx: ComposeContext) -> list[Violation]:
-    """Story 11.1 AC3, deterministic: each theme matches the code computation exactly (count, symbols, items, sources),
-    cites at least one item in this brief that carries its source, and passes the theme word check."""
+    """Story 11.1 AC3, deterministic: each theme the brief carries is one the code computes for the current digests
+    (text, symbols, items, sources), cites items in this brief that carry its source, and passes the theme word check.
+    A theme the code computes now but the brief lacks (switches or digests changed after compose) is not a violation:
+    it is simply not shown, and costs no rewrite (QA THM-003)."""
     found: list[Violation] = []
 
     def add(where: str, excerpt: str, why: str, rule: str = "other") -> None:
@@ -257,7 +261,7 @@ def _theme_checks(brief: Brief, ctx: ComposeContext) -> list[Violation]:
     }
     for i, theme in enumerate(brief.themes):
         where = f"themes[{i}]"
-        if i >= len(expected) or theme.model_dump() != expected[i]:
+        if theme.model_dump() not in expected:
             add(where, theme.text, "Theme does not match the code-computed theme for today's items")
         cited = [items[r] for r in theme.refs if r in items]
         if not cited or len(cited) != len(theme.refs):
@@ -266,17 +270,29 @@ def _theme_checks(brief: Brief, ctx: ComposeContext) -> list[Violation]:
             add(where, theme.text, "Theme item does not carry the theme's source", "missing_source")
         for hit in theme_problems(theme.text):
             add(f"{where}.text", hit.excerpt, "Theme wording failed the theme pre-check", hit.rule)
-    if len(brief.themes) < len(expected):
-        add("themes", "", "Theme missing from the brief")
     return found
 
 
-def is_theme_violation(v: Violation) -> bool:
-    return v.field.startswith("themes")
+_THEME_FIELD = re.compile(r"\s*themes?\b", re.I)
+_ITEM_FIELD = re.compile(r"\s*(?:holdings|items)\b", re.I)
+
+
+def is_theme_violation(v: Violation, themes: Sequence[BriefTheme]) -> bool:
+    """A violation about a theme line: its field names `themes` or `theme` (QA THM-002), or its excerpt is in a theme's
+    text and the field doesn't point at a holding item (a theme's headline can also be an item's)."""
+    if _THEME_FIELD.match(v.field):
+        return True
+    excerpt = v.excerpt.strip()
+    return bool(excerpt) and not _ITEM_FIELD.match(v.field) and any(excerpt in t.text for t in themes)
 
 
 # Story 11.1 AC3: added to the review request only when the brief carries themes, so other reviews are unchanged.
-THEME_REVIEW_RULES = """This brief starts with `themes`: code-built lines saying how many of the reader's holdings are linked to the same cited story today. A theme may only say what connects the holdings. Fail it (field `themes[N].text`) if it predicts what will happen to their prices (prediction_as_fact, for example "these three could fall"), says the news is good or bad for them, or suggests an action or a review of the reader's holdings or exposure (other, for example "worth reviewing your exposure"). Saying how many holdings are linked, and naming them, is allowed."""
+THEME_REVIEW_RULES = """\
+This brief starts with `themes`: code-built lines of the form "Today's story \u201c<headline>\u201d mentions <symbols>", \
+naming a cited story and the reader's holdings it mentions. A theme may only say which holdings a story mentions. Fail \
+it (field `themes[N].text`) if it predicts what will happen to their prices (prediction_as_fact, for example "these \
+three could fall"), carries a rating, price target or upside, says the news is good or bad for them, or suggests an \
+action or a review of the reader's holdings or exposure (other, for example "worth reviewing your exposure")."""
 
 
 def _evidence(ctx: ComposeContext) -> dict[str, Any]:
@@ -462,13 +478,13 @@ async def review(
     # removed by code; when only themes failed, the brief is re-reviewed without them and no rewrite call is made.
     themes_removed: set[str] = set()
     for uid, outcome in failed.items():
-        if briefs[uid].themes and any(is_theme_violation(v) for v in outcome.violations):
+        if briefs[uid].themes and any(is_theme_violation(v, briefs[uid].themes) for v in outcome.violations):
             contexts[uid].themes = []
             themes_removed.add(uid)
     rewritten: dict[str, Brief] = {
         uid: briefs[uid].model_copy(update={"themes": []})
         for uid in themes_removed
-        if all(is_theme_violation(v) for v in failed[uid].violations)
+        if all(is_theme_violation(v, briefs[uid].themes) for v in failed[uid].violations)
     }
     rewrite_reqs = {
         f"rewrite-{uid}": rewrite_request(briefs[uid], outcome.violations, contexts[uid], settings)
@@ -502,7 +518,7 @@ async def review(
         if (
             outcome.passed is False
             and rewritten[uid].themes
-            and all(map(is_theme_violation, outcome.violations))
+            and all(is_theme_violation(v, rewritten[uid].themes) for v in outcome.violations)
         ):
             contexts[uid].themes = []
             retry[uid] = rewritten[uid].model_copy(update={"themes": []})

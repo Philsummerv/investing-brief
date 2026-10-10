@@ -1,8 +1,10 @@
 """Story 11.1: connect-the-dots themes, built by code (docs/CONTRACTS.md#themes).
 
-A theme candidate is a source cited by items on 2 or more of the reader's holdings in today's brief: the same shared
-sector or macro item (FR16) attached to several stocks, or the same article on different holdings. Code finds and ranks
-the candidates and writes each line from one fixed template; no model writes, picks, or re-words a theme. The words come
+A theme candidate is a story (one article or filing link) cited by items on 2 or more of the reader's holdings in
+today's brief: the same shared sector item (FR16) attached to several stocks, or the same article on different holdings.
+Market-wide stories (macro-only items, the day's shared macro items) and stories touching every holding of a reader with
+4 or more are skipped: they would read as a statement about the whole portfolio (QA THM-005). Code finds and ranks the
+candidates and writes each line from one fixed template; no model writes, picks, or re-words a theme. The words come
 from the shared research (the shared item's headline, or the digest item's), never from the per-reader composer, so
 everyone holding the same stocks sees the same line (the publisher exclusion: impersonal, PRD E11 compliance check).
 """
@@ -10,10 +12,11 @@ everyone holding the same stocks sees the same line (the publisher exclusion: im
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from urllib.parse import urlsplit
 
+from research.agents.repeats import normalize_url
 from research.agents.ticker_analyst import SharedContext
 from research.models import SECTION_KEYS, BriefHolding, BriefSectionItem, BriefTheme
 from research.policy import theme_problems
@@ -24,18 +27,32 @@ MAX_THEMES = 2
 THEME_MAX_CHARS = 160
 # Symbols named in the line; the rest become "and N more" (`symbols` always lists them all).
 MAX_NAMED_SYMBOLS = 4
-THEME_TEMPLATE = "{count} of your holdings ({symbols}) are linked to the same story today: {headline}"
+# QA THM-004 (decided 2026-10-09): a soft, impersonal form that names the story and never says "your holdings".
+THEME_TEMPLATE = "Today's story “{headline}” mentions {symbols}"
+# A theme never covers every holding of a reader with at least this many (it would read as a portfolio-wide statement).
+ALL_HOLDINGS_MIN = 4
+
+# A path part that looks like one article: it has a digit or a hyphen ("2026", "apple-shares-rise").
+_STORY_PART = re.compile(r"[\d-]")
+# Pages about a company or a section, never one story, even with a query (EDGAR's company browse page).
+_HUB_PATHS = ("/cgi-bin/browse-edgar",)
 
 
 def url_key(url: str) -> str | None:
-    """How two citations are matched: scheme, host case, a leading www., the query, the fragment, and a trailing slash
-    don't count. A bare site address (no path) never links items: it says nothing about one story."""
-    parts = urlsplit(url.strip())
-    host = (parts.hostname or "").lower().removeprefix("www.")
-    path = parts.path.rstrip("/")
-    if not host or not path:
+    """How two citations are matched (CONTRACTS §themes): `repeats.normalize_url` (no scheme, `www.`/`m.`, `utm_*`,
+    fragment or trailing slash; the rest of the query stays, since Finnhub's `?id=` names the story), with AMP copies
+    (`amp.` host, `amp` path part) folded into the article. None, so it never links items, for a bare site, a section
+    page (no query and no path part with a digit or hyphen, e.g. /markets or /world/news), and EDGAR company pages."""
+    key = normalize_url(url).removeprefix("amp.")  # normalize_url lower-cases the host only
+    host, _, rest = key.partition("/")
+    path, _, query = rest.partition("?")
+    parts = [p for p in path.split("/") if p and p != "amp"]
+    path = "/" + "/".join(parts)
+    if not host or not parts or path.startswith(_HUB_PATHS):
         return None
-    return f"{host}{path}"
+    if not query and not any(_STORY_PART.search(p) for p in parts):
+        return None
+    return host + path + (f"?{query}" if query else "")
 
 
 @dataclass
@@ -45,6 +62,7 @@ class _Candidate:
     refs: list[str] = field(default_factory=list)
     items: list[BriefSectionItem] = field(default_factory=list)
     symbols: set[str] = field(default_factory=set)
+    sections: set[str] = field(default_factory=set)
 
     @property
     def importance(self) -> int:
@@ -66,8 +84,15 @@ def _shared_headlines(shared: SharedContext | None) -> dict[str, tuple[int, str]
     return out
 
 
+def _macro_keys(shared: SharedContext | None) -> set[str]:
+    """The day's shared macro and policy items are market-wide: the same for every stock (THM-005)."""
+    if shared is None:
+        return set()
+    return {k for item in shared.macro_items for u in item.get("source_urls", []) if (k := url_key(u))}
+
+
 def _candidates(holdings: Sequence[BriefHolding]) -> list[_Candidate]:
-    """One candidate per cited source with items on 2+ holdings; sources tying the same holdings through the same items
+    """One candidate per cited story with items on 2+ holdings; stories tying the same holdings through the same items
     (one shared item with several sources) are merged into one."""
     by_key: dict[str, list[tuple[str, str, BriefSectionItem, str]]] = {}
     for h in holdings:
@@ -97,6 +122,7 @@ def _candidates(holdings: Sequence[BriefHolding]) -> list[_Candidate]:
                     seen.add(ref)
                     c.items.append(item)
         c.symbols |= symbols
+        c.sections |= {ref.split(".")[1] for ref in refs}
     return list(merged.values())
 
 
@@ -109,30 +135,47 @@ def _headline(c: _Candidate, shared: dict[str, tuple[int, str]]) -> str:
     return c.items[best].headline
 
 
-def _fit(headline: str, prefix_len: int) -> str:
+def _fit(headline: str, fixed_len: int) -> str:
     headline = " ".join(headline.split()).rstrip(" .")
-    room = THEME_MAX_CHARS - prefix_len
+    room = THEME_MAX_CHARS - fixed_len
     if len(headline) <= room:
         return headline
     cut = headline[: room - 3].rsplit(" ", 1)[0].rstrip(",;:")
     return cut + "..."
 
 
-def theme_text(symbols: Sequence[str], headline: str) -> str:
+def symbol_list(symbols: Sequence[str]) -> str:
+    """ "AAPL and NVDA", "AAPL, NVDA and TSM", "A, B, C, D and 2 more"."""
     named = list(symbols[:MAX_NAMED_SYMBOLS])
-    listed = ", ".join(named) + (
-        f" and {len(symbols) - len(named)} more" if len(symbols) > len(named) else ""
-    )
-    prefix = THEME_TEMPLATE.format(count=len(symbols), symbols=listed, headline="")
-    return prefix + _fit(headline, len(prefix))
+    if len(symbols) > len(named):
+        return ", ".join(named) + f" and {len(symbols) - len(named)} more"
+    return ", ".join(named[:-1]) + " and " + named[-1] if len(named) > 1 else "".join(named)
+
+
+def theme_text(symbols: Sequence[str], headline: str) -> str:
+    listed = symbol_list(symbols)
+    fixed = len(THEME_TEMPLATE.format(headline="", symbols=listed))
+    return THEME_TEMPLATE.format(headline=_fit(headline, fixed), symbols=listed)
 
 
 def build_themes(holdings: Sequence[BriefHolding], shared: SharedContext | None = None) -> list[BriefTheme]:
     """At most MAX_THEMES lines for this brief's holdings (Story 11.1 AC1-AC2). Ranked by the number of holdings
     touched, then the highest importance among the items (FR43), then the source; never by weights or goals. A line the
-    policy check rejects is dropped and the next candidate is tried. No candidate, no theme: nothing is invented."""
+    policy check rejects is dropped and the next candidate is tried. No candidate, no theme: nothing is invented.
+
+    Skipped (THM-005): stories whose items are all in Macro & policy or that cite one of the day's shared macro items
+    (market-wide), and stories touching every holding when the reader has ALL_HOLDINGS_MIN or more."""
     shared_headlines = _shared_headlines(shared)
-    ranked = sorted(_candidates(holdings), key=lambda c: (-len(c.symbols), -c.importance, min(c.keys)))
+    macro = _macro_keys(shared)
+    held = {h.symbol for h in holdings}
+    ranked = [
+        c
+        for c in _candidates(holdings)
+        if c.sections != {"macro"}
+        and not c.keys & macro
+        and not (len(held) >= ALL_HOLDINGS_MIN and c.symbols >= held)
+    ]
+    ranked.sort(key=lambda c: (-len(c.symbols), -c.importance, min(c.keys)))
     themes: list[BriefTheme] = []
     used_refs: set[str] = set()
     for c in ranked:
