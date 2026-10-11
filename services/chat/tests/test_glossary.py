@@ -53,7 +53,7 @@ SAMPLE = g.GLOSSARY_PATH.read_text(encoding="utf-8")
         ("- kb: price-to-earnings-ratio\n", "- kb: no-such-note\n", "kb topic 'no-such-note'"),
         ("- figures: pe\n", "- figures: pe, made_up\n", "unknown figure id 'made_up'"),
         ("- aliases: forward P/E,", "- aliases: EPS, forward P/E,", "alias 'EPS' is also used by forward_pe"),
-        ("glossary_version: 2026-10-10", "glossary_version: soon", "glossary_version must be YYYY-MM-DD"),
+        ("glossary_version: 2026-10-11", "glossary_version: soon", "glossary_version must be YYYY-MM-DD"),
     ],
 )  # fmt: skip
 def test_problems_are_reported(old: str, new: str, problem: str) -> None:
@@ -63,7 +63,7 @@ def test_problems_are_reported(old: str, new: str, problem: str) -> None:
 
 def test_long_explanations_and_missing_levels_are_reported() -> None:
     long_text = " ".join(["word"] * (g.MAX_WORDS + 1))
-    text = _replace(SAMPLE, "- beginner: Earnings per share:", f"- beginner: {long_text}. Earnings per share:")
+    text = _replace(SAMPLE, "- beginner: EPS stands for", f"- beginner: {long_text}. EPS stands for")
     assert any("eps: beginner has" in line for line in g.problems(g.parse(text)))
     text = _replace(SAMPLE, "- advanced: A ratio of dividends to price", "- note: A ratio of dividends to price")
     assert "dividend_yield: missing advanced explanation" in g.problems(g.parse(text))
