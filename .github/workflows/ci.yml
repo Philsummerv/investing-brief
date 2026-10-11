@@ -24,9 +24,9 @@ jobs:
       chat: ${{ steps.filter.outputs.chat }}
       integration: ${{ steps.filter.outputs.integration }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: filter
-        uses: dorny/paths-filter@v3
+        uses: dorny/paths-filter@v4
         with:
           filters: |
             web:
@@ -36,10 +36,12 @@ jobs:
             research:
               - 'services/research/**'
               - 'docs/CONTRACTS.md'
+              - 'apps/web/src/lib/glossary-data.json'
               - '.github/workflows/ci.yml'
             chat:
               - 'services/chat/**'
               - 'docs/CONTRACTS.md'
+              - 'apps/web/src/lib/glossary-data.json'
               - '.github/workflows/ci.yml'
             integration:
               - 'services/**'
@@ -66,8 +68,8 @@ jobs:
       NEXT_PUBLIC_SMS_ENABLED: 'false'
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -85,8 +87,8 @@ jobs:
       run:
         working-directory: services/research
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
           cache: pip
@@ -103,8 +105,8 @@ jobs:
       run:
         working-directory: services/chat
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
           cache: pip
@@ -128,8 +130,8 @@ jobs:
       SPLIT_DATE: '2026-09-17'
       SPLIT_NOW: '2026-09-17T12:00:00+00:00'
     steps:
-      - uses: actions/checkout@v4
-      - uses: supabase/setup-cli@v1
+      - uses: actions/checkout@v7
+      - uses: supabase/setup-cli@v3
         with:
           version: latest
       - name: Start Supabase and apply migrations
@@ -144,7 +146,7 @@ jobs:
         run: |
           command -v psql || { sudo apt-get update -q && sudo apt-get install -y -q postgresql-client; }
           for f in supabase/tests/*.sql; do echo "== $f"; psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"; done
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
           cache: pip
@@ -216,8 +218,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: supabase/setup-cli@v1
+      - uses: actions/checkout@v7
+      - uses: supabase/setup-cli@v3
         with:
           version: latest
       - name: Start Supabase and apply migrations
@@ -231,7 +233,7 @@ jobs:
             || docker exec "$(docker ps --format '{{.Names}}' | grep -m1 supabase_db)" \
                  psql -U postgres -tAc "select count(*) from public.securities" \
             || echo "(count check skipped)"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
