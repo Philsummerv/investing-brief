@@ -12,16 +12,35 @@ import {
 } from "@/lib/brief";
 import { formatShortDate, isIsoDate } from "@/lib/dates";
 import { type Figure, type StockFigures, stockFigures } from "@/lib/figures";
-import { FIGURE_GLOSSARY } from "@/lib/glossary";
+import { FIGURE_GLOSSARY, type FigureId, type GlossaryLevel, type TermSegment } from "@/lib/glossary";
+import { GLOSSARY_BY_ID, type ItemTerms, figureExplanation, markCardTerms } from "@/lib/glossary-data";
+import { GlossaryTerm } from "@/components/glossary-term";
 import { ItemDate, SourceLinks } from "@/components/source-links";
 import { ImportancePill, PriceChange, cn } from "@/components/ui";
+
+/**
+ * Story 11.2: set only for readers the glossary switches allow who keep term explanations on. `names`: company names by
+ * symbol (securities.name), so a term inside a card's own company name is left plain (QA M4).
+ */
+export type BriefGlossary = { level: GlossaryLevel; names?: Record<string, string> };
+
+type Explain = (id: FigureId) => string;
+
+/** Text with its marked terms as explanation buttons (Story 11.2). Unknown ids stay plain text. */
+function TermText({ segments, level }: { segments: TermSegment[]; level: GlossaryLevel }) {
+  return segments.map((s, i) => {
+    if (typeof s === "string") return s;
+    const entry = GLOSSARY_BY_ID.get(s.id);
+    return entry ? <GlossaryTerm key={i} text={s.text} entry={entry} level={level} /> : s.text;
+  });
+}
 
 /**
  * One figure with its plain-English explanation (PRD F27; first slice of Story 11.2 "Learn as you read"). A native
  * disclosure: opens by tap, click, Enter or Space, is announced by screen readers as expandable, and needs no
  * JavaScript. Never hover-only.
  */
-function FigureItem({ figure }: { figure: Figure }) {
+function FigureItem({ figure, explain }: { figure: Figure; explain?: Explain }) {
   return (
     <li className="min-w-0">
       <details className="group">
@@ -30,7 +49,9 @@ function FigureItem({ figure }: { figure: Figure }) {
           <span className="font-mono tabular-nums text-fg">{figure.value}</span>
           <span className="sr-only">, show what this means</span>
         </summary>
-        <p className="mt-1 max-w-prose text-[13px] leading-relaxed text-fg-3">{figure.explanation}</p>
+        <p className="mt-1 max-w-prose text-[13px] leading-relaxed text-fg-3">
+          {explain ? explain(figure.id) : figure.explanation}
+        </p>
       </details>
     </li>
   );
@@ -60,7 +81,7 @@ function RangeBar({ range }: { range: NonNullable<StockFigures["range"]> }) {
  * The stock card's figures band (spec §14.3): mono values, grey labels, green/red only for the price move. The main
  * figures always show; the rest sit behind a "More figures" disclosure so the band stays readable on phones.
  */
-function FiguresBand({ figures }: { figures: StockFigures }) {
+function FiguresBand({ figures, explain }: { figures: StockFigures; explain?: Explain }) {
   return (
     <div className="border-b border-line bg-sunken px-5 py-3.5 text-[13px] sm:px-6">
       <h4 className="sr-only">Key figures</h4>
@@ -78,7 +99,9 @@ function FiguresBand({ figures }: { figures: StockFigures }) {
               ) : null}
               <span className="sr-only">, show what this means</span>
             </summary>
-            <p className="mt-1 max-w-prose text-[13px] leading-relaxed text-fg-3">{FIGURE_GLOSSARY.price}</p>
+            <p className="mt-1 max-w-prose text-[13px] leading-relaxed text-fg-3">
+              {explain ? explain("price") : FIGURE_GLOSSARY.price}
+            </p>
           </details>
         ) : null}
         {figures.range ? <RangeBar range={figures.range} /> : null}
@@ -86,7 +109,7 @@ function FiguresBand({ figures }: { figures: StockFigures }) {
       {figures.main.length > 0 ? (
         <ul className="mt-2.5 flex flex-wrap gap-x-7 gap-y-2">
           {figures.main.map((f) => (
-            <FigureItem key={f.id} figure={f} />
+            <FigureItem key={f.id} figure={f} explain={explain} />
           ))}
         </ul>
       ) : null}
@@ -97,7 +120,7 @@ function FiguresBand({ figures }: { figures: StockFigures }) {
           </summary>
           <ul className="mt-2 grid gap-x-7 gap-y-2 sm:grid-cols-2" aria-label="More figures">
             {figures.more.map((f) => (
-              <FigureItem key={f.id} figure={f} />
+              <FigureItem key={f.id} figure={f} explain={explain} />
             ))}
           </ul>
           {figures.technicalsNote ? <p className="mt-2 text-fg-4">{figures.technicalsNote}</p> : null}
@@ -147,7 +170,19 @@ const SECTION_STYLE: Record<SectionKey, { rule: string; square: string; label: s
 
 const emptyNote = "text-[15px] text-fg-4";
 
-function SectionItemView({ item, section, asOf }: { item: BriefSectionItem; section: SectionKey; asOf?: string }) {
+function SectionItemView({
+  item,
+  section,
+  asOf,
+  terms,
+  level,
+}: {
+  item: BriefSectionItem;
+  section: SectionKey;
+  asOf?: string;
+  terms?: ItemTerms;
+  level?: GlossaryLevel;
+}) {
   const changesPath = filingChangePath(item.filing_change_id);
   return (
     <li className="flex flex-col gap-1.5 border-t border-dotted border-line-dot pt-4 first:border-t-0 first:pt-0">
@@ -157,13 +192,13 @@ function SectionItemView({ item, section, asOf }: { item: BriefSectionItem; sect
           {section === "commentary" && item.attribution ? (
             <span className="font-medium text-fg">According to {item.attribution}: </span>
           ) : null}
-          {item.summary}
+          {terms && level ? <TermText segments={terms.summary} level={level} /> : item.summary}
         </p>
       ) : null}
       {section === "macro" && item.link_to_company ? (
         <p className="text-fg-2">
           <span className="text-fg-3">Link to the company: </span>
-          {item.link_to_company}
+          {terms && level ? <TermText segments={terms.link} level={level} /> : item.link_to_company}
         </p>
       ) : null}
       <div className="mt-0.5 flex flex-wrap items-center gap-x-3.5 gap-y-2">
@@ -187,13 +222,25 @@ function HoldingView({
   holding,
   commentaryEnabled,
   asOf,
+  glossary,
 }: {
   holding: BriefHolding;
   commentaryEnabled: boolean;
   asOf?: string;
+  glossary?: BriefGlossary | null;
 }) {
   const id = `holding-${holding.symbol}`;
   const figures = stockFigures(holding);
+  const sections = orderedSections(holding);
+  // Story 11.2: the card's marked terms, in reading order; commentary counts only when its section is shown.
+  const terms = glossary
+    ? markCardTerms(
+        sections.map((s) => (s.key === "commentary" && !commentaryEnabled ? { ...s, items: [] } : s)),
+        glossary.names?.[holding.symbol] ? [glossary.names[holding.symbol]] : [],
+      )
+    : null;
+  const level = glossary?.level;
+  const explain: Explain | undefined = level ? (figureId) => figureExplanation(figureId, level) : undefined;
   return (
     <li
       className="overflow-hidden rounded-[18px] border border-t-[6px] border-line-3 border-t-accent bg-card shadow-card"
@@ -214,10 +261,10 @@ function HoldingView({
         {holding.coverage === "limited" ? <p className="basis-full text-sm text-fg-3">{LIMITED_NOTE}</p> : null}
       </div>
 
-      {figures ? <FiguresBand figures={figures} /> : null}
+      {figures ? <FiguresBand figures={figures} explain={explain} /> : null}
 
       <div className="flex flex-col gap-[22px] px-5 pb-6 pt-2.5 sm:px-6">
-        {orderedSections(holding).map(({ key, title, items }) => {
+        {sections.map(({ key, title, items }, s) => {
           const style = SECTION_STYLE[key];
           return (
             <section key={key} aria-labelledby={`${id}-${key}`} className={cn("border-t-2 pt-3.5", style.rule)}>
@@ -235,7 +282,14 @@ function HoldingView({
               ) : (
                 <ul className="flex flex-col gap-4">
                   {items.map((item, i) => (
-                    <SectionItemView key={`${key}-${i}`} item={item} section={key} asOf={asOf} />
+                    <SectionItemView
+                      key={`${key}-${i}`}
+                      item={item}
+                      section={key}
+                      asOf={asOf}
+                      terms={terms?.[s][i]}
+                      level={level}
+                    />
                   ))}
                 </ul>
               )}
@@ -254,10 +308,12 @@ function FourSectionHoldings({
   holdings,
   commentaryEnabled,
   asOf,
+  glossary,
 }: {
   holdings: BriefHolding[];
   commentaryEnabled: boolean;
   asOf?: string;
+  glossary?: BriefGlossary | null;
 }) {
   const withNews = holdings.filter(hasNews);
   const quiet = holdings.filter((h) => !hasNews(h) && h.coverage !== "unavailable");
@@ -273,7 +329,7 @@ function FourSectionHoldings({
       {withNews.length > 0 ? (
         <ul className="flex flex-col gap-14">
           {withNews.map((h) => (
-            <HoldingView key={h.symbol} holding={h} commentaryEnabled={commentaryEnabled} asOf={asOf} />
+            <HoldingView key={h.symbol} holding={h} commentaryEnabled={commentaryEnabled} asOf={asOf} glossary={glossary} />
           ))}
         </ul>
       ) : null}
@@ -349,11 +405,14 @@ export function BriefView({
   brief,
   commentaryEnabled = false,
   asOf,
+  glossary = null,
 }: {
   brief: BriefContent;
   commentaryEnabled?: boolean;
   /** The brief's date (YYYY-MM-DD), for the "(older news)" hint on item dates (Story 4.13). */
   asOf?: string;
+  /** Story 11.2 "learn as you read": null (the default) renders the page exactly as before. */
+  glossary?: BriefGlossary | null;
 }) {
   return (
     <article className="space-y-10">
@@ -362,7 +421,12 @@ export function BriefView({
       {brief.intro ? <p className="text-lg leading-relaxed text-fg-2">{brief.intro}</p> : null}
 
       {brief.holdings.length > 0 ? (
-        <FourSectionHoldings holdings={brief.holdings} commentaryEnabled={commentaryEnabled} asOf={asOf} />
+        <FourSectionHoldings
+          holdings={brief.holdings}
+          commentaryEnabled={commentaryEnabled}
+          asOf={asOf}
+          glossary={glossary}
+        />
       ) : (
         <section aria-labelledby="holdings-heading">
           <h2 id="holdings-heading" className={sectionHeading}>

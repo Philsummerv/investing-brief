@@ -18,9 +18,16 @@ const SUGGESTIONS = [
   "What does ex-dividend mean?",
 ];
 
-export function ChatClient({ initialMessages }: { initialMessages: ChatMessage[] }) {
+export function ChatClient({
+  initialMessages,
+  initialInput = "",
+}: {
+  initialMessages: ChatMessage[];
+  /** Story 11.2: a question to start from ("Ask in chat" on a term), typed in but not sent. */
+  initialInput?: string;
+}) {
   const [messages, setMessages] = useState(initialMessages);
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState(initialInput);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);

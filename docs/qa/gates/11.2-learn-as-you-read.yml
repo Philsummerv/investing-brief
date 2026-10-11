@@ -1,0 +1,127 @@
+schema: 1
+story: '11.2'
+story_title: Learn as you read (PRD F24, F30; off by default)
+gate: PASS
+status_reason: >-
+  Re-review of 176dd52: M1, M3, M4 and L1, L2, L4, L5 are fixed and verified. Safe to merge and to turn on the founder
+  preview. M2 (a JSON-only edit skips the chat and research checks in CI) is deferred because it needs a workflow edit;
+  it must be fixed before GLOSSARY_ENABLED is turned on for everyone, as must founder_approved: yes. The remaining items
+  are low and can be watched during the preview.
+reviewer: Quinn (Test Architect)
+updated: '2026-10-09'
+top_issues:
+- id: M2
+  severity: medium
+  finding: >-
+    Deferred, still open. CI runs the chat drift test and the research policy test only when services/chat/** or
+    services/research/** change. A PR that edits only apps/web/src/lib/glossary-data.json runs just the web job, whose
+    vitest checks only FORBIDDEN_FIGURE_WORDS. Example: hand-adding "a cut could hurt the stock" to the JSON passes CI.
+  suggested_action: >-
+    Before GLOSSARY_ENABLED: add 'apps/web/src/lib/glossary-data.json' to the chat and research path filters in ci.yml
+    (someone allowed to edit workflows).
+  refs:
+  - .github/workflows/ci.yml:37
+  - .github/workflows/ci.yml:41
+  owner: dev
+- id: R1
+  severity: low
+  finding: >-
+    The company-name guard matches the name as a plain substring. On a card whose short name is an ordinary word, real
+    terms are left plain: "Target" (Target Corporation) also covers "target" in "federal funds target range", and "Dow"
+    (Dow Inc.) covers "Dow Jones". This only ever leaves a term unmarked, never marks a wrong one.
+  suggested_action: Match name variants as whole words, or only when capitalized as in the name.
+  refs:
+  - apps/web/src/lib/glossary.ts:198
+  owner: web-app
+- id: R2
+  severity: low
+  finding: >-
+    The regulator rule for "guidance" looks only at the words just before it. "guidance from the FDA" and "the FDA
+    issued guidance" are still marked with the company-forecast meaning.
+  suggested_action: Watch the founder preview; add an `after` rule ("from the FDA/IRS/agency ...") if it shows up.
+  refs:
+  - apps/web/src/lib/glossary.ts:159
+  owner: web-app
+- id: L3
+  severity: low
+  finding: >-
+    Sources are https on the allowed sites and none looks dead. Since 1acc6bf the five volatility-type terms point to
+    FINRA's volatility page (200). Still generic: 47 of 81 point to the investor.gov glossary landing page, 8 to EDGAR
+    full-text search (a search box), and GDP, recession and Treasury yield to federalreserve.gov/monetarypolicy.htm.
+    sec.gov and bls.gov return 403 to a script (bot blocking; they open in a browser).
+  suggested_action: Use term pages where they exist (investor.gov glossary entries, SEC "How to read a 10-K", FINRA short selling).
+  refs:
+  - services/chat/chat/kb/glossary.md:362
+  owner: dev
+closed_issues:
+- id: M1
+  severity: medium
+  closed: '2026-10-09'
+  evidence: >-
+    glossaryVisibleTo(email, founderApproved): GLOSSARY_ENABLED needs founder_approved true (GLOSSARY_APPROVED from the
+    JSON, which is false for 2026-10-10). With ENABLED=true and pending, a reader and the founder both get false unless
+    GLOSSARY_FOUNDER_PREVIEW is on; flags.test.ts covers it.
+- id: M3
+  severity: medium
+  closed: '2026-10-09'
+  evidence: >-
+    FIGURE_NOTES appended after the level text: revenue keeps "so it is approximate", avg_volume the 10-day window,
+    volume_vs_avg explains the ratio ("1.35x means 35% more shares traded"). Notes checked against FORBIDDEN_FIGURE_WORDS.
+- id: M4
+  severity: medium
+  closed: '2026-10-09'
+  evidence: >-
+    Terms inside the card's company name (securities.name, with suffixes like Inc. removed) are left plain; a lowercase
+    alias written with a capital and followed by a capitalized word is treated as a name ("Beta Technologies", "Guidance
+    Software"); open/private beta and beta version/test are skipped; guidance after FDA, IRS, SEC, agency and similar
+    words is skipped. "its beta is 2" and "raised its guidance" still mark. Tests in glossary.test.ts.
+- id: L1
+  severity: low
+  closed: '2026-10-09'
+  evidence: >-
+    Context rules for yield (could yield, yields results), Fed up, insider/share/retail sales, sales tax, unit/shipment
+    volume, customer acquisition; aliases market value, repurchase, payrolls and diversified dropped.
+- id: L2
+  severity: low
+  closed: '2026-10-09'
+  evidence: >-
+    Re-read: revenue and yield (advanced) no longer use imperatives; ETF no longer says "more tax-efficient", index fund
+    no longer compares expense ratios, debt-to-equity no longer names industries, diversification (intermediate) says
+    "can vary less" and adds "does not ensure a profit or protect against loss". glossary_version 2026-10-10, pending.
+- id: L4
+  severity: low
+  closed: '2026-10-09'
+  evidence: >-
+    Term button has ", show explanation" for screen readers; a Close button returns focus to the term; opening one panel
+    closes the others; a hover preview passes the pointer through (pointer-events none), so it never blocks links.
+- id: L5
+  severity: low
+  closed: '2026-10-09'
+  evidence: >-
+    Per-entry ask ("What is a merger or an acquisition?", default "What does <term> mean?"); every question ends in "?",
+    is at most 120 characters and passes the wording checks. All 81 read.
+nfr_validation:
+  security:
+    status: PASS
+    notes: >-
+      Switches are server env; no NEXT_PUBLIC_ copy. The preview uses the server-only ADMIN_EMAILS and fails closed if it
+      is unset. The new securities.name read uses the reader's session (RLS "securities read" for authenticated) and runs
+      only inside the visible-and-opted-in branch, so with the switches off there is no extra query. React text only, no
+      HTML injection. Chat prefill is typed in, never sent.
+  performance:
+    status: PASS
+    notes: No AI call, no migration. One small securities query per brief view, only when the feature is on for that reader.
+  reliability:
+    status: PASS
+    notes: >-
+      Off path unchanged (glossary=null). A failed name lookup gives an empty map, which only means no name protection.
+  maintainability:
+    status: CONCERNS
+    notes: Drift test works, but CI path filters skip it for JSON-only edits (M2, deferred).
+verification:
+  - 'pytest on 176dd52: chat tests/test_glossary.py 260 passed, research tests/test_glossary_policy.py 250 passed; ruff check and format clean'
+  - 'CI on 176dd52 (run 38020358459): web, chat, research and integration pass; the new vitest cases cover the Beta Technologies, FDA guidance, revenue/volume note and approval-gate probes'
+  - 'Drift test (first review): changing one character in glossary-data.json makes test_the_web_copy_matches_the_markdown fail'
+  - 'First review: all 243 explanations read by hand; re-review: every changed entry and all 81 ask questions re-read'
+  - '1acc6bf (FINRA volatility source) re-checked: the new page returns 200'
+  - 'Web code reviewed by reading only (no Node locally)'

@@ -4,12 +4,15 @@ import { DisclaimerBanner } from "@/components/disclaimer";
 import { PageHeader } from "@/components/ui";
 import { loadProfile } from "@/lib/data";
 import { localDate } from "@/lib/dates";
+import { chatPrefill } from "@/lib/glossary";
 import { requireUser } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "Chat" };
 
-export default async function ChatPage() {
+export default async function ChatPage({ searchParams }: PageProps<"/chat">) {
   const { supabase, user } = await requireUser("/chat");
+  // Story 11.2 "Ask in chat": the question is typed into the box, never sent automatically.
+  const prefill = chatPrefill((await searchParams).q);
   const profile = await loadProfile(supabase, user.id);
 
   // The chat service keys conversations by (user, channel, started_on). Its date may be the
@@ -43,7 +46,7 @@ export default async function ChatPage() {
         description="Ask about today's brief, a company in the news, or an investing concept. Answers explain; they don't tell you what to buy or sell."
       />
       <DisclaimerBanner className="sticky top-0 z-10 mb-4" />
-      <ChatClient initialMessages={messages} />
+      <ChatClient initialMessages={messages} initialInput={prefill} />
     </div>
   );
 }
