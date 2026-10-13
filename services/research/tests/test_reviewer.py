@@ -35,7 +35,8 @@ FAIL = {
     "violations": [
         {
             "rule": "timing_call",
-            "field": "items[0].body",
+            # Story 4.14: a field the trim can't place (an item would be dropped by code instead of rewritten).
+            "field": "title",
             "excerpt": "ahead of earnings",
             "explanation": "Timing.",
         }
@@ -80,7 +81,7 @@ async def test_clean_brief_passes_and_is_rendered(use_batch: bool) -> None:
 
 async def test_precheck_failure_is_rewritten_then_passes() -> None:
     bad = good_brief()
-    bad.items[0].body = "You should buy more before the dividend is paid."
+    bad.title = "You should buy more before the dividend is paid."
     storage = _storage_with_brief(bad)
     llm = FakeLLM(_router([PASS], rewrite_output=good_brief().model_dump(mode="json")))
 
@@ -100,7 +101,7 @@ async def test_precheck_failure_is_rewritten_then_passes() -> None:
 async def test_failed_rewrite_is_flagged_and_never_delivered() -> None:
     storage = _storage_with_brief(good_brief())
     still_bad = good_brief()
-    still_bad.items[0].body = "Consider this ahead of earnings."
+    still_bad.title = "Consider this ahead of earnings."
     llm = FakeLLM(_router([FAIL, FAIL], rewrite_output=still_bad.model_dump(mode="json")))
 
     result = await review(storage, llm, make_settings(), RUN_DATE, [profile()], use_batch=False)
@@ -147,12 +148,15 @@ async def test_item_without_sources_fails_precheck() -> None:
     }
     notes = storage.get_brief(USER_ID, RUN_DATE).review_notes
     assert notes["first"]["violations"][0]["rule"] == "missing_source"
+    # Story 4.14: the unsourced item is dropped by code; no rewrite call.
+    assert [t.split(":")[0] for t in llm.tags()] == ["re-review"]
+    assert notes["dropped"][0]["field"] == "items[0].source_urls" and notes["trimmed"] is True
 
 
 @pytest.mark.parametrize("mode", ["format_only", "goal_aware"])
 async def test_review_and_rewrite_follow_personalization_mode(mode: str) -> None:
     bad = good_brief()
-    bad.items[0].body = "You should buy more before the dividend is paid."
+    bad.title = "You should buy more before the dividend is paid."
     storage = _storage_with_brief(bad)
     note = {"symbol": "AAPL", "text": "Buybacks are one way companies return cash, alongside dividends."}
     llm = FakeLLM(
@@ -174,7 +178,7 @@ async def test_review_and_rewrite_follow_personalization_mode(mode: str) -> None
 
 async def test_review_rounds_share_the_review_deadline() -> None:
     bad = good_brief()
-    bad.items[0].body = "You should buy more before the dividend is paid."
+    bad.title = "You should buy more before the dividend is paid."
     storage = _storage_with_brief(bad)
     llm = FakeLLM(_router([PASS], rewrite_output=good_brief().model_dump(mode="json")))
     expected = datetime(2026, 9, 16, 6, 50, tzinfo=ZoneInfo("America/New_York"))

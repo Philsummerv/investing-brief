@@ -1,6 +1,10 @@
-"""Stage 5: policy review. Regex pre-check, then a structured LLM pass/fail; one rewrite, then flag.
+"""Stage 5: policy review. Regex pre-check, then a structured LLM pass/fail.
 
-Flagged briefs stay in status 'draft' and are never delivered.
+Story 4.14: a failed review first drops, by code, only the parts the reviewer objected to (a holding item, a featured
+item, an upcoming event, the learning note; a flagged teaser, SMS or intro is rebuilt by code, a flagged market summary
+blanked) and re-reviews the rest. Only a violation code can't place gets the one LLM rewrite (as before, its teaser and
+SMS are then rebuilt by code). A brief that still fails gets one more trim and a final review: at most 3 review rounds
+and 1 rewrite per brief. Flagged briefs stay in status 'draft' and are never delivered.
 """
 
 from __future__ import annotations
@@ -22,7 +26,14 @@ from research.agents.claude_client import (
     execute,
     output_schema,
 )
-from research.agents.composer import ComposeContext, composer_system, context_for, finalize_brief
+from research.agents.composer import (
+    ComposeContext,
+    _trim,
+    composer_system,
+    context_for,
+    finalize_brief,
+    has_news,
+)
 from research.agents.digest_utils import domain_allowed, dumps
 from research.config import SOURCE_DOMAINS, PersonalizationMode, Settings
 from research.db import Storage
@@ -31,9 +42,11 @@ from research.models import (
     EMAIL_TEASER_MAX,
     SMS_TEXT_MAX,
     Brief,
+    BriefHolding,
     BriefRecord,
     BriefTheme,
     ComposerOutput,
+    MarketSection,
     Profile,
     ReviewResult,
     Violation,
@@ -293,6 +306,208 @@ def is_theme_violation(v: Violation, themes: Sequence[BriefTheme]) -> bool:
     return bool(excerpt) and not _ITEM_FIELD.match(v.field) and any(excerpt in t.text for t in themes)
 
 
+# Story 4.14: where a violation points, for the code-only trim. A holding item by path, with the holding as its index in
+# `holdings` or its symbol ("holdings[0].sections.sector[0].summary", "holdings[IONQ].sections.commentary" for a whole
+# section) or by ref ("AAPL.company.1.headline"); a featured item or upcoming event by index; a text field by name.
+_HOLDING_PATH = re.compile(
+    r"\s*holdings\s*\[\s*['\"]?([^\]'\"]+?)['\"]?\s*\](?:\.sections)?\.(company|sector|macro|commentary)\b"
+    r"(?:\s*\[\s*(\d+)\s*\])?",
+    re.I,
+)
+_ITEM_REF = re.compile(
+    r"\s*([\w\-]+(?:\.[\w\-]+)*?)\.(company|sector|macro|commentary)(?:\.|\s*\[\s*)(\d+)\b", re.I
+)
+_INDEXED = re.compile(r"\s*(items|upcoming)\s*\[\s*(\d+)\s*\]", re.I)
+_TEXT = re.compile(r"\s*(email_teaser|sms_text|intro|market|learning_note)\b", re.I)
+
+ItemKey = tuple[str, str, int]  # (symbol, section, index)
+
+
+@dataclass
+class Trim:
+    """The brief with the objected-to parts dropped or rebuilt by code. `unmapped`: violations code couldn't place."""
+
+    brief: Brief
+    dropped: list[dict[str, str]] = field(default_factory=list)
+    rebuilt: list[str] = field(default_factory=list)
+    removed_themes: list[BriefTheme] = field(default_factory=list)
+    # A violation was about a theme line: every theme goes, as before (Story 11.1 AC4).
+    all_themes: bool = False
+    unmapped: list[Violation] = field(default_factory=list)
+
+
+def _holding_symbol(token: str, brief: Brief) -> str | None:
+    token = token.strip()
+    if token.isdigit():
+        n = int(token)
+        return brief.holdings[n].symbol if n < len(brief.holdings) else None
+    return next((h.symbol for h in brief.holdings if h.symbol.upper() == token.upper()), None)
+
+
+def _section_targets(brief: Brief, symbol: str | None, key: str, index: str | None) -> list[ItemKey] | None:
+    holding = next((h for h in brief.holdings if h.symbol == symbol), None)
+    if holding is None:
+        return None
+    key = key.lower()
+    items = holding.sections.get(key, [])
+    if index is None:  # the whole section, e.g. commentary shown while it is switched off
+        return [(holding.symbol, key, n) for n in range(len(items))]
+    return [(holding.symbol, key, int(index))] if int(index) < len(items) else None
+
+
+def _names(symbols: Sequence[str], shown: int = 3) -> str:
+    if len(symbols) > shown:
+        return ", ".join(symbols[:shown]) + f" and {len(symbols) - shown} more"
+    return symbols[0] if len(symbols) == 1 else ", ".join(symbols[:-1]) + " and " + symbols[-1]
+
+
+def _news_symbols(brief: Brief) -> list[str]:
+    """The holdings with an item in this brief, highest importance first (briefs before v0.5: the featured items)."""
+    if brief.holdings:
+        news = sorted((h for h in brief.holdings if has_news(h)), key=lambda h: -h.materiality)
+        return [h.symbol for h in news]
+    return list(dict.fromkeys(item.symbol for item in brief.items))
+
+
+def code_teaser_text(brief: Brief) -> str:
+    """Story 4.14 AC3: the teaser and SMS built by code from what the brief actually carries, so they can't claim news
+    (or no news) that isn't there."""
+    symbols = _news_symbols(brief)
+    if not symbols:
+        return "No new items for your holdings in today's brief."
+    text = f"News today on {_names(symbols)}. Read the full brief for details."
+    quiet = [h.symbol for h in brief.holdings if h.coverage == "quiet"]
+    return text + f" Quiet: {_names(quiet, shown=5)}." if quiet else text
+
+
+def code_intro(brief: Brief) -> str:
+    symbols = _news_symbols(brief)
+    if not symbols:
+        return "Today's brief has no new items for your holdings."
+    return f"Today's brief has news on {_names(symbols)}."
+
+
+def with_code_teaser(brief: Brief) -> Brief:
+    text = code_teaser_text(brief)
+    return brief.model_copy(
+        update={"email_teaser": _trim(text, EMAIL_TEASER_MAX), "sms_text": _trim(text, SMS_TEXT_MAX)}
+    )
+
+
+def _target(v: Violation, brief: Brief, legacy: dict[int, Violation], upcoming: dict[int, Violation],
+            text: dict[str, Violation]) -> list[ItemKey] | None:  # fmt: skip
+    """The holding items `v` points at ([] when it points at something else the trim handles), or None."""
+    if m := _HOLDING_PATH.match(v.field):
+        return _section_targets(brief, _holding_symbol(m[1], brief), m[2], m[3])
+    if m := _INDEXED.match(v.field):
+        n, bucket = int(m[2]), legacy if m[1].lower() == "items" else upcoming
+        if n >= len(brief.items if bucket is legacy else brief.upcoming):
+            return None
+        bucket.setdefault(n, v)
+        return []
+    if m := _TEXT.match(v.field):
+        text.setdefault(m[1].lower(), v)
+        return []
+    if m := _ITEM_REF.match(v.field):
+        return _section_targets(brief, _holding_symbol(m[1], brief), m[2], m[3])
+    return None
+
+
+def trim_brief(brief: Brief, violations: Sequence[Violation]) -> Trim:
+    """Story 4.14 AC1-AC3: drop, by code and with no model call, every part a violation points at, and keep the rest of
+    the brief consistent: an emptied holding is quiet, a theme citing a section that lost an item goes (its refs are
+    positions), and the teaser and SMS are rebuilt whenever anything is dropped."""
+    out = Trim(brief)
+    drops: dict[ItemKey, Violation] = {}
+    legacy: dict[int, Violation] = {}
+    upcoming: dict[int, Violation] = {}
+    text: dict[str, Violation] = {}
+    for v in violations:
+        if brief.themes and is_theme_violation(v, brief.themes):
+            out.all_themes = True
+        if names_theme(v):
+            continue
+        targets = _target(v, brief, legacy, upcoming, text)
+        if targets is None:
+            out.unmapped.append(v)
+        for t in targets or []:
+            drops.setdefault(t, v)
+
+    # A featured item is a copy of its holding's top item: drop both, whichever one was named.
+    where = {(h.symbol, item.headline): (h.symbol, key, n)
+             for h in brief.holdings for key, items in h.sections.items() for n, item in enumerate(items)}  # fmt: skip
+    for i, v in legacy.items():
+        if (t := where.get((brief.items[i].symbol, brief.items[i].headline))) is not None:
+            drops.setdefault(t, v)
+    gone: set[tuple[str, str]] = set()
+    for (symbol, key, n), v in drops.items():
+        item = next(h for h in brief.holdings if h.symbol == symbol).sections[key][n]
+        gone.add((symbol, item.headline))
+        out.dropped.append({"field": v.field, "rule": v.rule, "symbol": symbol, "headline": item.headline})
+    items = []
+    for i, item in enumerate(brief.items):
+        if (item.symbol, item.headline) in gone:
+            continue
+        # A featured name with no holding item (a watchlist name, a brief from before v0.5).
+        if (v := legacy.get(i)) is not None:
+            out.dropped.append(
+                {"field": v.field, "rule": v.rule, "symbol": item.symbol, "headline": item.headline}
+            )
+            continue
+        items.append(item)
+    for n, v in upcoming.items():
+        up = brief.upcoming[n]
+        out.dropped.append({"field": v.field, "rule": v.rule, "symbol": up.symbol, "headline": up.event})
+
+    holdings: list[BriefHolding] = []
+    lost: set[tuple[str, str]] = set()
+    quiet = list(brief.quiet_holdings)
+    for h in brief.holdings:
+        sections = {key: [it for n, it in enumerate(its) if (h.symbol, key, n) not in drops]
+                    for key, its in h.sections.items()}  # fmt: skip
+        if sections == h.sections:
+            holdings.append(h)
+            continue
+        lost |= {(h.symbol, key) for key in sections if len(sections[key]) != len(h.sections[key])}
+        update: dict[str, Any] = {"sections": sections}
+        if not any(sections.values()):
+            update |= {"coverage": "quiet", "materiality": 0}
+            if h.symbol not in quiet:
+                quiet.append(h.symbol)
+        holdings.append(h.model_copy(update=update))
+    out.removed_themes = [
+        t for t in brief.themes
+        if out.all_themes or any(tuple(ref.rsplit(".", 2)[:2]) in lost for ref in t.refs)
+    ]  # fmt: skip
+
+    changes: dict[str, Any] = {
+        "holdings": holdings,
+        "items": items,
+        "quiet_holdings": quiet,
+        "upcoming": [up for n, up in enumerate(brief.upcoming) if n not in upcoming],
+        "themes": [t for t in brief.themes if t not in out.removed_themes],
+    }
+    if "learning_note" in text and brief.learning_note is not None:
+        v = text["learning_note"]
+        out.dropped.append(
+            {"field": v.field, "rule": v.rule, "symbol": "", "headline": brief.learning_note.term}
+        )
+        changes["learning_note"] = None
+    if "market" in text:
+        # No model writes a replacement: the web page hides an empty market overview, and the email doesn't show it.
+        changes["market"] = MarketSection(summary="", source_urls=[])
+        out.rebuilt.append("market")
+    trimmed = brief.model_copy(update=changes)
+    if "intro" in text:
+        trimmed = trimmed.model_copy(update={"intro": code_intro(trimmed)})
+        out.rebuilt.append("intro")
+    if out.dropped or text.keys() & {"email_teaser", "sms_text"}:
+        trimmed = with_code_teaser(trimmed)
+        out.rebuilt += ["email_teaser", "sms_text"]
+    out.brief = trimmed
+    return out
+
+
 # Story 11.1 AC3: added to the review request only when the brief carries themes, so other reviews are unchanged.
 THEME_REVIEW_RULES = """\
 This brief starts with `themes`: code-built lines of the form "Today's story \u201c<headline>\u201d mentions <symbols>", \
@@ -434,6 +649,19 @@ def _flag(storage: Storage, record: BriefRecord, notes: dict[str, Any]) -> None:
     storage.update_brief(record.id, review_status="flagged", review_notes=notes, status="draft")
 
 
+def _accept_trim(trim: Trim, ctx: ComposeContext, notes: dict[str, Any]) -> Brief:
+    """Record a trim in the review notes. The context loses the removed themes too, so the pre-check's theme check
+    (each theme the brief carries is one code computes) still holds for the trimmed brief."""
+    if trim.removed_themes:
+        ctx.themes = [] if trim.all_themes else [t for t in ctx.themes if t not in trim.removed_themes]
+        notes["themes_removed"] = True
+    notes["trimmed"] = True
+    notes.setdefault("dropped", []).extend(trim.dropped)
+    rebuilt = notes.setdefault("rebuilt", [])
+    rebuilt += [f for f in trim.rebuilt if f not in rebuilt]
+    return trim.brief
+
+
 async def review(
     storage: Storage,
     llm: LLMClient,
@@ -485,78 +713,81 @@ async def review(
         else:
             failed[uid] = outcome
 
-    # Story 11.1 AC4: a theme is built by code from a fixed template, so a rewrite can't re-word it. A failed theme is
-    # removed by code; when every violation names the themes, the brief is re-reviewed without them and no rewrite call
-    # is made. A violation that only quotes a theme's words still gets the normal rewrite (QA THM-009).
-    themes_removed: set[str] = set()
+    # Story 4.14: drop by code only what the reviewer objected to and re-review the rest, with no model call. Only a
+    # brief with a violation code can't place gets the one rewrite. A theme is built by code from a fixed template, so a
+    # rewrite can't re-word it: a failing theme is removed by code (Story 11.1 AC4), and a violation that only quotes a
+    # theme's words removes the theme but still gets the rewrite when code can't place it (QA THM-009).
+    notes: dict[str, dict[str, Any]] = {uid: {"first": outcome.notes()} for uid, outcome in failed.items()}
+    candidates: dict[str, Brief] = {}
+    rewrite_reqs: dict[str, LLMRequest] = {}
     for uid, outcome in failed.items():
-        if briefs[uid].themes and any(is_theme_violation(v, briefs[uid].themes) for v in outcome.violations):
+        trim = trim_brief(briefs[uid], outcome.violations)
+        if not trim.unmapped:
+            candidates[uid] = _accept_trim(trim, contexts[uid], notes[uid])
+            continue
+        if trim.all_themes and briefs[uid].themes:  # the rewrite runs without the themes, as before
             contexts[uid].themes = []
-            themes_removed.add(uid)
-    rewritten: dict[str, Brief] = {
-        uid: briefs[uid].model_copy(update={"themes": []})
-        for uid in themes_removed
-        if all(names_theme(v) for v in failed[uid].violations)
-    }
-    rewrite_reqs = {
-        f"rewrite-{uid}": rewrite_request(briefs[uid], outcome.violations, contexts[uid], settings)
-        for uid, outcome in failed.items()
-        if uid not in rewritten
-    }
+            notes[uid]["themes_removed"] = True
+        rewrite_reqs[f"rewrite-{uid}"] = rewrite_request(
+            briefs[uid], outcome.violations, contexts[uid], settings
+        )
     for cid, result in (
         await execute(llm, rewrite_reqs, use_batch=use_batch, deadline=deadline, tag="rewrite")
     ).items():
         uid = cid.removeprefix("rewrite-")
-        notes = {"first": failed[uid].notes()}
         try:
             if isinstance(result, LLMError):
                 raise result
-            rewritten[uid] = finalize_brief(result.parse(ComposerOutput), contexts[uid], base=briefs[uid])
+            rewritten = finalize_brief(result.parse(ComposerOutput), contexts[uid], base=briefs[uid])
         except (LLMError, ValidationError) as exc:
-            notes["rewrite_error"] = str(exc)
+            notes[uid]["rewrite_error"] = str(exc)
             if isinstance(exc, DeadlineMissedError):
-                status[uid] = _leave_pending(storage, recs[uid], notes)
+                status[uid] = _leave_pending(storage, recs[uid], notes[uid])
             else:
-                _flag(storage, recs[uid], notes)
+                _flag(storage, recs[uid], notes[uid])
                 status[uid] = "flagged"
+            continue
+        # AC5: the teaser and SMS after a rewrite are built by code (on 2026-10-13 a rewrite's teaser said two
+        # holdings with news had none).
+        candidates[uid] = with_code_teaser(rewritten)
+        notes[uid]["rebuilt"] = ["email_teaser", "sms_text"]
+
+    def finish(uid: str, outcome: RoundOutcome, brief: Brief) -> None:
+        if outcome.passed:
+            if notes[uid].get("dropped"):
+                fields = [d["field"] for d in notes[uid]["dropped"]]
+                log.warning("review: brief %s for user %s published without %s", recs[uid].id, uid, fields)
+            status[uid] = _mark_ready(
+                storage, recs[uid], brief, by_user[uid], settings, "rewritten", notes[uid]
+            )
+        elif outcome.passed is None:
+            status[uid] = _leave_pending(storage, recs[uid], notes[uid])
+        else:
+            notes[uid]["rejected_rewrite"] = brief.model_dump(mode="json")
+            _flag(storage, recs[uid], notes[uid])
+            status[uid] = "flagged"
 
     second = await review_round(
-        rewritten, contexts, llm, settings, use_batch=use_batch, deadline=deadline, tag="re-review"
+        candidates, contexts, llm, settings, use_batch=use_batch, deadline=deadline, tag="re-review"
     )
-    # AC4: a theme that still fails after the rewrite is removed and the rest of the brief re-reviewed once more. A
-    # theme is never the reason a brief that is otherwise clean is held.
+    # AC5: a brief that still fails gets one more trim (never a second rewrite) and a final review: 3 rounds at most.
     retry: dict[str, Brief] = {}
     for uid, outcome in second.items():
-        if (
-            outcome.passed is False
-            and rewritten[uid].themes
-            and all(names_theme(v) for v in outcome.violations)
-        ):
-            contexts[uid].themes = []
-            retry[uid] = rewritten[uid].model_copy(update={"themes": []})
+        notes[uid]["second"] = outcome.notes()
+        if outcome.passed is False:
+            trim = trim_brief(candidates[uid], outcome.violations)
+            if not trim.unmapped and trim.brief != candidates[uid]:
+                retry[uid] = _accept_trim(trim, contexts[uid], notes[uid])
+                continue
+        finish(uid, outcome, candidates[uid])
     third = (
         await review_round(
-            retry, contexts, llm, settings, use_batch=use_batch, deadline=deadline, tag="theme-review"
+            retry, contexts, llm, settings, use_batch=use_batch, deadline=deadline, tag="final-review"
         )
         if retry
         else {}
     )
-    for uid, outcome in second.items():
-        notes = {"first": failed[uid].notes(), "second": outcome.notes()}
-        if uid in third:
-            notes["third"] = third[uid].notes()
-            outcome, rewritten[uid] = third[uid], retry[uid]
-            themes_removed.add(uid)
-        if uid in themes_removed:
-            notes["themes_removed"] = True
-        if outcome.passed:
-            status[uid] = _mark_ready(
-                storage, recs[uid], rewritten[uid], by_user[uid], settings, "rewritten", notes
-            )
-        elif outcome.passed is None:
-            status[uid] = _leave_pending(storage, recs[uid], notes)
-        else:
-            notes["rejected_rewrite"] = rewritten[uid].model_dump(mode="json")
-            _flag(storage, recs[uid], notes)
-            status[uid] = "flagged"
+    for uid, outcome in third.items():
+        notes[uid]["third"] = outcome.notes()
+        finish(uid, outcome, retry[uid])
     return status
