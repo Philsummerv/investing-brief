@@ -1,0 +1,105 @@
+schema: 1
+story: '4.14'
+story_title: Drop the flagged item instead of holding the whole brief
+gate: PASS
+status_reason: >-
+  Re-review of b44754a: S1, S2, S3 and N3 are fixed and verified. 860 passed, 18 skipped; ruff check and ruff format
+  are clean. Safe to deploy before the 2026-10-14 run. Nothing is marked ready without a passing review. N1, N2 and N4
+  are low-priority follow-ups.
+reviewer: Quinn (Test Architect)
+updated: '2026-10-13'
+resolved:
+- S1 (b44754a): the intro is rebuilt by code when nothing with news is left, or when it names a dropped headline or a symbol that no longer has news. Checked: with every item dropped the intro is "Today's brief has no new items for your holdings.", and with one item dropped the model's intro is kept.
+- S2 (b44754a): blanking the market now rebuilds the teaser and SMS. Checked with a market-only violation.
+- S3 (b44754a): in round 1, a trim that changes nothing falls back to the rewrite. Checked that a learning_note violation with no learning note runs review, rewrite, re-review and ends rewritten.
+- N3 (b44754a): no brief_flagged alert on a dry run (run.py:474). A test covers it (test_a_dry_run_raises_no_brief_flagged_alert).
+top_issues:
+- id: S1
+  severity: resolved
+  finding: >-
+    After a trim the model's intro stays as it was, even when it talks about the item that was dropped. If every item
+    is dropped, the brief still goes out with the old intro ("Chipmakers had news.") above "A quiet day for your
+    holdings". Checked in a test run: every section flagged, so the status was rewritten/ready with that intro.
+  suggested_action: >-
+    In trim_brief, also rebuild the intro with code_intro when _news_symbols(trimmed) is empty (or when the intro
+    contains a dropped headline or symbol). Add a full review test where every item is dropped.
+  refs:
+  - services/research/research/agents/reviewer.py:501
+  owner: research-service
+- id: S2
+  severity: resolved
+  finding: >-
+    When the market summary is blanked, the teaser and SMS are rebuilt only if an item was also dropped. The model's
+    teaser and SMS, or the composer's fallback ("Your full brief has the market overview."), can still describe a
+    market section that is no longer there.
+  suggested_action: Add "market" to the rebuild condition (text.keys() & {"email_teaser", "sms_text", "market"}).
+  refs:
+  - services/research/research/agents/reviewer.py:504
+  owner: research-service
+- id: S3
+  severity: resolved
+  finding: >-
+    In round 1, a violation that points at a known field with nothing in it to remove (learning_note when there is no
+    learning note, themes[N] when the brief has no themes, market when it is already empty) counts as handled. The same
+    brief is reviewed again unchanged and then flagged. Before this change it got the rewrite. Checked in a test run:
+    two learning_note failures led to review, re-review, flagged, with no rewrite.
+  suggested_action: >-
+    At reviewer.py:725 use `if not trim.unmapped and trim.brief != briefs[uid]:`, so a trim that changes nothing falls
+    back to the rewrite (round 2 already has this check at :779).
+  refs:
+  - services/research/research/agents/reviewer.py:725
+  owner: research-service
+- id: N1
+  severity: low
+  finding: >-
+    Code drops whatever item the field names and never checks that the quoted text is in that item. If the reviewer
+    gives a wrong index (for example counting from 1), an innocent item is dropped. The re-review then catches the
+    real one, so this is safe but loses content.
+  suggested_action: >-
+    Later: if the quote is not in the item the field names but is in exactly one other item, drop that one instead.
+  refs:
+  - services/research/research/agents/reviewer.py:400
+  owner: research-service
+- id: N2
+  severity: low
+  finding: >-
+    Field forms that drop more than needed, all of them safe: "holdings[0].sections.sector.0.summary" (a dot before the
+    index) drops the whole sector section. A ticker made only of digits is read as an index. "a, b" (two fields in one)
+    drops only a. A featured item whose headline matches two items in the same holding maps to the last one. Checked as
+    correct: BRK.B and BF-B (in brackets and in ref form), any letter case, quoted symbols, an index out of range
+    (falls back to the rewrite), and the .summary/.headline/.source_urls endings.
+  suggested_action: Allow `.N` as well as `[N]` in _HOLDING_PATH. Leave the rest.
+  refs:
+  - services/research/research/agents/reviewer.py:312
+  owner: research-service
+- id: N3
+  severity: resolved
+  finding: >-
+    A dry run reviews on in-memory storage, so the duplicate check does not carry over between runs. A dry run with a
+    flagged brief emails the founder a real brief_flagged alert every time it runs.
+  suggested_action: Skip _alert_flagged when args.dry_run is set.
+  refs:
+  - services/research/research/run.py:474
+  owner: research-service
+- id: N4
+  severity: low
+  finding: >-
+    code_teaser_text repeats the job of composer.code_teaser, and the two use different wording ("News today on ..."
+    and "Something new today for ...").
+  suggested_action: Merge them into one later.
+  refs:
+  - services/research/research/agents/reviewer.py:372
+  - services/research/research/agents/composer.py:724
+  owner: research-service
+verified:
+- No path marks a brief ready without a passing review. _mark_ready is called only after round 1 passes or from finish() when a later round passes.
+- A trimmed brief goes through the pre-check again, so text repeated in intro, items, upcoming or themes is caught in round 2 and trimmed again in round 3, or the brief is flagged.
+- Mixed round-1 failures send all the violations to the rewrite. Its teaser and SMS are rebuilt by code. Rewrite, then trim, then final review was checked and is ready.
+- Round 2 refs point at positions in the trimmed brief, because the prompt rebuilds them, so a second drop hits the right item.
+- Themes citing a section that lost an item are removed, and so are their entries in ctx.themes, so the pre-check theme check holds.
+- Teaser and SMS stay within 400 and 600 characters with 60 holdings (157 characters). They are plain ASCII and the pre-check finds nothing in them.
+- The web brief view hides an empty market summary and shows "A quiet day" when no holding has news. The email template does not show the market or the intro.
+- The alert uses one key per run date and user, catches its own errors, is not raised for trimmed briefs that were published, and includes only the user_id. brief_flagged is allowed by the ops_alerts kind check.
+- The Oct 13 replay test matches the real failure: an index-form sector .summary field, missing_attribution, no rewrite call, a code-built teaser and one dropped entry.
+missing_tests:
+- A pre-check-sourced trim through review() (commentary section shown while it is off, or items[i].source_urls).
