@@ -162,6 +162,7 @@ class Storage(Protocol):
         error: str | None,
     ) -> DeliveryRecord: ...
     def list_deliveries(self, brief_id: str) -> list[DeliveryRecord]: ...
+    def has_sent_email(self, user_id: str) -> bool: ...
     def sms_number_opted_out(self, phone_e164: str) -> bool: ...
 
     def acquire_lock(self, key: str) -> bool: ...
@@ -461,6 +462,12 @@ class InMemoryStorage:
 
     def list_deliveries(self, brief_id: str) -> list[DeliveryRecord]:
         return [d for d in self.deliveries if d.brief_id == brief_id]
+
+    def has_sent_email(self, user_id: str) -> bool:
+        return any(
+            d.user_id == user_id and d.channel == "email" and d.status in ("sent", "delivered")
+            for d in self.deliveries
+        )
 
     def sms_number_opted_out(self, phone_e164: str) -> bool:
         return phone_e164 in self.opted_out_numbers
@@ -799,6 +806,14 @@ class PostgresStorage:
                 "select * from public.deliveries where brief_id = %s order by created_at", [brief_id]
             )
         ]
+
+    def has_sent_email(self, user_id: str) -> bool:
+        rows = self._all(
+            "select exists(select 1 from public.deliveries where user_id = %s and channel = 'email' "
+            "and status in ('sent', 'delivered')) as sent",
+            [user_id],
+        )
+        return bool(rows[0]["sent"])
 
     def sms_number_opted_out(self, phone_e164: str) -> bool:
         """supabase/migrations/20260916030000_qa_fixes.sql: latest SMS consent event for the number is an opt-out."""

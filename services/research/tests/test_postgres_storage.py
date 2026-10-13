@@ -397,6 +397,7 @@ def test_brief_lifecycle_and_deliveries(env) -> None:
     assert [r.title for r in pg.list_briefs(dates=[DAY], statuses=["ready"], user_ids=[uid])] == ["Final"]
 
     for store, i in ((pg, ids["pg"]), (mem, ids["mem"])):
+        assert store.has_sent_email(uid) is False
         store.insert_delivery(
             brief_id=i["day1"],
             user_id=uid,
@@ -405,10 +406,12 @@ def test_brief_lifecycle_and_deliveries(env) -> None:
             provider_id=None,
             error="HTTP 500",
         )
+        assert store.has_sent_email(uid) is False  # a failed attempt doesn't count
         rec = store.insert_delivery(
             brief_id=i["day1"], user_id=uid, channel="email", status="sent", provider_id="re_123", error=None
         )
         assert rec.brief_id == i["day1"] and rec.created_at is not None
+        assert store.has_sent_email(uid) is True
     assert [_delivery_view(d) for d in pg.list_deliveries(ids["pg"]["day1"])] == [
         _delivery_view(d) for d in mem.list_deliveries(ids["mem"]["day1"])
     ]

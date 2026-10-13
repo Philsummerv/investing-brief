@@ -7,7 +7,7 @@ import respx
 
 from research.deliver.deliverer import HttpSenders, deliver, eligible_channels
 from research.deliver.render import render_brief
-from research.policy import DISCLAIMER_LONG
+from research.policy import DISCLAIMER_LONG, PROMOTIONS_TIP
 from tests.helpers import RUN_DATE, USER_ID, FakeSenders, good_brief, make_settings, profile, seeded_storage
 
 AFTER_7_ET = datetime(2026, 9, 16, 11, 30, tzinfo=UTC)  # 07:30 EDT
@@ -51,6 +51,34 @@ async def test_sends_both_channels_once_and_is_idempotent() -> None:
     again = await deliver(storage, SMS_ON, [profile()], now=AFTER_7_ET, senders=senders)
     assert again.sent == [] and len(senders.sent) == 2
     assert len(storage.list_deliveries(brief_id)) == 2
+
+
+async def test_first_brief_email_carries_the_promotions_tip_once() -> None:
+    storage, brief_id = ready_storage()
+    senders = FakeSenders()
+
+    await deliver(storage, make_settings(), [profile()], now=AFTER_7_ET, senders=senders)
+    first = dict(senders.sent)["email"]
+    assert PROMOTIONS_TIP.replace("'", "&#39;") in first["html"] and PROMOTIONS_TIP in first["text"]
+
+    # A later brief for the same user: the stored copy goes out, without the tip.
+    day2 = RUN_DATE.replace(day=17)
+    later = storage.upsert_brief(USER_ID, day2, title="Day two", items=good_brief().model_dump(mode="json"))
+    rendered = render_brief(good_brief(), profile(), day2, make_settings())
+    storage.update_brief(
+        later.id,
+        html=rendered.html,
+        markdown=rendered.text,
+        sms_text=rendered.sms,
+        review_status="passed",
+        status="ready",
+    )
+    await deliver(
+        storage, make_settings(), [profile()], now=datetime(2026, 9, 17, 11, 30, tzinfo=UTC), senders=senders
+    )
+    second = senders.sent[-1][1]
+    assert second["subject"] == "Day two"
+    assert PROMOTIONS_TIP not in second["text"] and "Promotions" not in second["html"]
 
 
 async def test_waits_for_user_local_delivery_time() -> None:

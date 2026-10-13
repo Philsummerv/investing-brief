@@ -19,6 +19,11 @@ DISCLAIMER_SMS = "Educational info only - not investment, tax, or legal advice."
 SMS_FOOTER = "Info only, not advice. Reply STOP to opt out, HELP for help."
 # docs/CONTRACTS.md#brief-email: brief emails come from a no-reply address.
 MAILBOX_NOTICE = "This mailbox isn't monitored. To stop these emails, use the unsubscribe link."
+# Shown once, in a user's first brief email: Gmail often files the brief under Promotions.
+PROMOTIONS_TIP = (
+    "Using Gmail? If this landed in Promotions, drag it to Primary and click Yes when Gmail asks, "
+    "so you don't miss future briefs."
+)
 
 # docs/CONTRACTS.md#degraded-digests
 LIMITED_COVERAGE_PREFIX = "Limited coverage today: "

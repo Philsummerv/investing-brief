@@ -134,6 +134,21 @@ async def deliver_brief(
             return
         html, text, sms = rendered.html, rendered.text, rendered.sms
 
+    if "email" in channels and not storage.has_sent_email(uid):
+        # First brief email: add the one-time Gmail Promotions tip; on failure send the stored copy.
+        try:
+            first = render_brief(
+                Brief.model_validate(record.items),
+                profile,
+                record.date,
+                settings,
+                brief_id=record.id,
+                first_email=True,
+            )
+            html, text = first.html, first.text
+        except (RenderError, ValidationError) as exc:
+            log.warning("deliver: no first-email tip for brief %s: %s", record.id, exc)
+
     history = storage.list_deliveries(record.id)
     done: list[str] = []
     exhausted: list[str] = []

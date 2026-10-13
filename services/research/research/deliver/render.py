@@ -26,6 +26,7 @@ from research.policy import (
     GSM7_BASIC,
     GSM7_EXTENDED,
     MAILBOX_NOTICE,
+    PROMOTIONS_TIP,
     SMS_FOOTER,
     to_gsm7,
 )
@@ -140,7 +141,13 @@ def render_sms(sms_text: str, url: str) -> str:
 
 
 def render_brief(
-    brief: Brief, profile: Profile, d: date, settings: Settings, *, brief_id: str | None = None
+    brief: Brief,
+    profile: Profile,
+    d: date,
+    settings: Settings,
+    *,
+    brief_id: str | None = None,
+    first_email: bool = False,
 ) -> Rendered:
     if not settings.unsubscribe_signing_secret:
         raise RenderError("UNSUBSCRIBE_SIGNING_SECRET is not set")
@@ -164,6 +171,8 @@ def render_brief(
         "unsubscribe_url": unsubscribe_page_url(settings.app_base_url, profile.user_id, secret),
         "settings_url": f"{base}/settings",
         "mailbox_notice": MAILBOX_NOTICE,
+        # The deliverer sets first_email when the user has never been sent a brief email.
+        "promotions_tip": PROMOTIONS_TIP if first_email else "",
         "physical_address": settings.email_physical_address,
         "disclaimer_short": DISCLAIMER_SHORT,
         "disclaimer_long": DISCLAIMER_LONG,

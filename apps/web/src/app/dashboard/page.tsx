@@ -94,11 +94,19 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
           <h2 className="mb-1 text-xs font-semibold uppercase tracking-[0.08em] text-fg-3">Today&apos;s brief</h2>
           {state.kind !== "available" ? (
             firstBriefPending ? (
-              <p className="text-fg-2">
-                {/* Holdings added today are covered from the next trading day (D10). */}
-                Your first brief will be ready {formatShortDate(nextWeekdayAfter(today))} by {timeLabel}.
-                {sendsEmailSummary ? " We'll also email you a short summary." : ""}
-              </p>
+              <>
+                <p className="text-fg-2">
+                  {/* Holdings added today are covered from the next trading day (D10). */}
+                  Your first brief will be ready {formatShortDate(nextWeekdayAfter(today))} by {timeLabel}.
+                  {sendsEmailSummary ? " We'll also email you a short summary." : ""}
+                </p>
+                {sendsEmailSummary ? (
+                  <p className="mt-2 text-sm text-fg-3">
+                    Using Gmail? Your first email may land in the Promotions tab. Drag it to Primary and click Yes when
+                    Gmail asks, so you don&apos;t miss future briefs.
+                  </p>
+                ) : null}
+              </>
             ) : (
               <BriefDayNotice state={state} timeLabel={timeLabel} nextDate={nextWeekdayAfter(today)} />
             )
