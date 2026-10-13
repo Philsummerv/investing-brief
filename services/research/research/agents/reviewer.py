@@ -387,6 +387,20 @@ def code_intro(brief: Brief) -> str:
     return f"Today's brief has news on {_names(symbols)}."
 
 
+def _intro_is_stale(brief: Brief, dropped: Sequence[dict[str, str]]) -> bool:
+    """QA S1: the intro may describe what was dropped. It is rebuilt when nothing with news is left, or when it names a
+    dropped headline or a symbol that no longer has news."""
+    if not dropped:
+        return False
+    news = set(_news_symbols(brief))
+    if not news:
+        return True
+    gone = {d["symbol"] for d in dropped if d["symbol"] and d["symbol"] not in news}
+    return any(d["headline"] and d["headline"] in brief.intro for d in dropped) or any(
+        re.search(rf"(?<![\w.]){re.escape(symbol)}(?![\w])", brief.intro) for symbol in gone
+    )
+
+
 def with_code_teaser(brief: Brief) -> Brief:
     text = code_teaser_text(brief)
     return brief.model_copy(
@@ -498,10 +512,10 @@ def trim_brief(brief: Brief, violations: Sequence[Violation]) -> Trim:
         changes["market"] = MarketSection(summary="", source_urls=[])
         out.rebuilt.append("market")
     trimmed = brief.model_copy(update=changes)
-    if "intro" in text:
+    if "intro" in text or _intro_is_stale(trimmed, out.dropped):
         trimmed = trimmed.model_copy(update={"intro": code_intro(trimmed)})
         out.rebuilt.append("intro")
-    if out.dropped or text.keys() & {"email_teaser", "sms_text"}:
+    if out.dropped or text.keys() & {"email_teaser", "sms_text", "market"}:
         trimmed = with_code_teaser(trimmed)
         out.rebuilt += ["email_teaser", "sms_text"]
     out.brief = trimmed
@@ -722,7 +736,8 @@ async def review(
     rewrite_reqs: dict[str, LLMRequest] = {}
     for uid, outcome in failed.items():
         trim = trim_brief(briefs[uid], outcome.violations)
-        if not trim.unmapped:
+        # QA S3: a trim that changes nothing (a learning note or theme the brief doesn't have) did not handle it.
+        if not trim.unmapped and trim.brief != briefs[uid]:
             candidates[uid] = _accept_trim(trim, contexts[uid], notes[uid])
             continue
         if trim.all_themes and briefs[uid].themes:  # the rewrite runs without the themes, as before

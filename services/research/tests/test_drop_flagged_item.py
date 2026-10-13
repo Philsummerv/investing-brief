@@ -1,5 +1,7 @@
 """Story 4.14: when the safety check objects, drop only that part of the brief (by code) and publish the rest."""
 
+import pytest
+
 from research.agents.claude_client import LLMError
 from research.agents.composer import context_for, finalize_brief
 from research.agents.reviewer import (
@@ -239,3 +241,73 @@ async def test_the_rewrite_path_keeps_the_themes_when_no_violation_is_about_one(
     assert _stages(llm) == ["review", "rewrite", "re-review"]
     record = storage.get_brief(USER_ID, RUN_DATE)
     assert len(record.items["themes"]) == 2 and "themes_removed" not in record.review_notes
+
+
+async def test_when_every_item_is_dropped_the_intro_teaser_and_sms_are_code_built() -> None:
+    """QA S1: an intro describing dropped items is not left behind."""
+    settings = make_settings()
+    storage, prof, _ = _stored(settings, intro="AAPL, NVDA and TSM all had chip news.")
+    every = [
+        _v(f"holdings[{s}].sections.{k}") for s in ("AAPL", "NVDA", "TSM") for k in ("company", "sector")
+    ]
+    llm = FakeLLM(_router([_fail(*every), PASS]))
+    assert await review(storage, llm, settings, RUN_DATE, [prof], use_batch=False) == {USER_ID: "rewritten"}
+    assert _stages(llm) == ["review", "re-review"]
+    record = storage.get_brief(USER_ID, RUN_DATE)
+    assert record.status == "ready"
+    assert record.items["intro"] == "Today's brief has no new items for your holdings."
+    nothing = "No new items for your holdings in today's brief."
+    assert record.items["email_teaser"] == nothing and record.items["sms_text"] == nothing
+    assert all(h["coverage"] == "quiet" for h in record.items["holdings"])
+    assert "intro" in record.review_notes["rebuilt"]
+
+
+def test_an_intro_naming_a_symbol_left_with_no_news_is_rebuilt() -> None:
+    _, _, brief = _stored(make_settings(), intro="TSM had chip news.")
+    tsm = [Violation(rule="other", field=f"holdings[TSM].sections.{k}", excerpt="x", explanation="x")
+           for k in ("company", "sector")]  # fmt: skip
+    assert trim_brief(brief, tsm).brief.intro == "Today's brief has news on AAPL and NVDA."
+    # An intro that doesn't mention what was dropped is kept.
+    one = [Violation(rule="other", field="NVDA.sector.0", excerpt="x", explanation="x")]
+    assert trim_brief(brief, one).brief.intro == "TSM had chip news."
+
+
+async def test_blanking_the_market_rebuilds_the_teaser_and_sms() -> None:
+    """QA S2: the old teaser may describe the market."""
+    settings = make_settings()
+    storage, prof, _ = _stored(settings, email_teaser="Futures slid on rate fears.", sms_text="Futures slid.")
+    llm = FakeLLM(_router([_fail(_v("market.summary", "prediction_as_fact", "Futures")), PASS]))
+    assert await review(storage, llm, settings, RUN_DATE, [prof], use_batch=False) == {USER_ID: "rewritten"}
+    record = storage.get_brief(USER_ID, RUN_DATE)
+    teaser = "News today on AAPL, NVDA and TSM. Read the full brief for details. Quiet: MSFT."
+    assert record.items["email_teaser"] == teaser and record.items["sms_text"] == teaser
+
+
+@pytest.mark.parametrize("field", ["learning_note.explanation", "themes[0].text"])
+async def test_a_trim_that_changes_nothing_falls_back_to_the_rewrite(field: str) -> None:
+    """QA S3: the brief has no learning note and no themes, so the trim can't have fixed the problem."""
+    settings = make_settings()
+    storage, prof, brief = _stored(settings)
+    assert brief.learning_note is None and not brief.themes
+    llm = FakeLLM(_router([_fail(_v(field, "other", "x")), PASS], output().model_dump(mode="json")))
+    assert await review(storage, llm, settings, RUN_DATE, [prof], use_batch=False) == {USER_ID: "rewritten"}
+    assert _stages(llm) == ["review", "rewrite", "re-review"]
+    assert "trimmed" not in storage.get_brief(USER_ID, RUN_DATE).review_notes
+
+
+async def test_a_dry_run_raises_no_brief_flagged_alert(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """QA N3."""
+    from research import run as run_module
+    from tests.test_pipeline import DEMO, DEMO_USER
+
+    async def flagged(*args, **kwargs):
+        return {DEMO_USER: "flagged"}
+
+    monkeypatch.setattr(run_module, "review", flagged)
+    args = run_module.parse_args(
+        ["--stage", "review", "--date", "2026-09-16", "--fixtures", str(DEMO), "--dry-run", "--no-batch",
+         "--out", str(tmp_path)]
+    )  # fmt: skip
+    storage = InMemoryStorage.from_fixture(DEMO)
+    await run_module.run_pipeline(args, make_settings(), storage, FakeLLM(_router([])), http=None)
+    assert storage.ops_alerts == {}

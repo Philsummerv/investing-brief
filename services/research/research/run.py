@@ -471,7 +471,8 @@ async def run_pipeline(
                 )
                 run.deadline_missed = any("deadline" in json.dumps(r.review_notes or {}) for r in pending)
                 run.partial = run.counts["unreviewed"] > 0
-                await _alert_flagged(storage, settings, http, run_date, statuses)
+                if not args.dry_run:
+                    await _alert_flagged(storage, settings, http, run_date, statuses)
         if "deliver" in stages:
             with StageRun(storage, run_date, "deliver", deadline=None, clock=clock) as run:
                 if args.dry_run:
