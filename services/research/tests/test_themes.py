@@ -509,7 +509,7 @@ async def test_a_theme_only_failure_removes_the_theme_without_a_rewrite_call() -
     assert "linked to the same story" not in record.html
 
 
-async def test_a_theme_still_failing_after_the_rewrite_is_removed_and_the_rest_re_reviewed() -> None:
+async def test_a_theme_still_failing_on_the_re_review_is_removed_and_the_rest_re_reviewed() -> None:
     settings = make_settings(**preview())
     storage, prof = _stored(settings)
     mixed = theme_fail()
@@ -517,7 +517,8 @@ async def test_a_theme_still_failing_after_the_rewrite_is_removed_and_the_rest_r
         {"rule": "timing_call", "field": "intro", "excerpt": "now", "explanation": "Timing."}
     )
     rewrite = output(intro="Chipmakers were in the news.").model_dump(mode="json")
-    # First review: intro + theme fail (the theme is removed by code, the intro rewritten); re-review passes.
+    # First review: intro + theme fail (the theme is removed and the intro rebuilt by code, Story 4.14); re-review
+    # passes.
     llm = FakeLLM(_router([mixed, PASS], rewrite))
     assert await review(storage, llm, settings, RUN_DATE, [prof], use_batch=False) == {USER_ID: "rewritten"}
     assert "themes" not in storage.get_brief(USER_ID, RUN_DATE).items
@@ -527,7 +528,7 @@ async def test_a_theme_still_failing_after_the_rewrite_is_removed_and_the_rest_r
     intro_only = {"passed": False, "violations": [mixed["violations"][1]], "summary": "Timing."}
     llm = FakeLLM(_router([intro_only, theme_fail("themes[1].text"), PASS], rewrite))
     assert await review(storage, llm, settings, RUN_DATE, [prof], use_batch=False) == {USER_ID: "rewritten"}
-    assert [t.split(":")[0] for t in llm.tags()] == ["review", "rewrite", "re-review", "theme-review"]
+    assert [t.split(":")[0] for t in llm.tags()] == ["review", "re-review", "final-review"]
     record = storage.get_brief(USER_ID, RUN_DATE)
     assert "themes" not in record.items and record.review_notes["third"]["passed"] is True
 
@@ -558,31 +559,32 @@ def _fail(field: str, excerpt: str) -> dict:
     return {"passed": False, "violations": [v], "summary": "x"}
 
 
-async def test_an_item_problem_quoting_the_theme_headline_gets_its_rewrite_and_keeps_the_theme() -> None:
-    """QA THM-009: the deal theme's headline is AAPL's item headline; a ref-style item field is an item problem."""
+async def test_an_item_problem_quoting_the_theme_headline_drops_the_item_not_every_theme() -> None:
+    """QA THM-009: the deal theme's headline is AAPL's item headline; a ref-style item field is an item problem. Since
+    Story 4.14 the item is dropped by code (no rewrite); only the theme citing that section goes with it."""
     settings = make_settings(**preview())
     storage, prof = _stored(settings)
-    rewrite = output(
-        item_rewrites=[{"ref": "AAPL.company.0", "headline": "Apple supply deal", "summary": "A deal."}]
-    ).model_dump(mode="json")
-    llm = FakeLLM(_router([_fail("AAPL.company.0.headline", "AAPL named in a supply deal"), PASS], rewrite))
+    llm = FakeLLM(_router([_fail("AAPL.company.0.headline", "AAPL named in a supply deal"), PASS]))
     assert await review(storage, llm, settings, RUN_DATE, [prof], use_batch=False) == {USER_ID: "rewritten"}
-    assert [t.split(":")[0] for t in llm.tags()] == ["review", "rewrite", "re-review"]
+    assert [t.split(":")[0] for t in llm.tags()] == ["review", "re-review"]
     record = storage.get_brief(USER_ID, RUN_DATE)
-    assert len(record.items["themes"]) == 2 and "themes_removed" not in record.review_notes
+    assert [d["headline"] for d in record.review_notes["dropped"]] == ["AAPL named in a supply deal"]
+    assert [t["text"] for t in record.items["themes"]] == [
+        f"Today's story “{SHARED_HEADLINE}” mentions AAPL, NVDA and TSM"
+    ]
 
 
-async def test_an_intro_problem_quoting_a_theme_word_removes_the_theme_but_still_rewrites() -> None:
-    """QA THM-009: "tariffs" is in the intro and in a theme; the theme goes, and the intro still gets its rewrite."""
+async def test_an_intro_problem_quoting_a_theme_word_removes_the_theme_and_rebuilds_the_intro() -> None:
+    """QA THM-009: "tariffs" is in the intro and in a theme; the theme goes, and (Story 4.14) the intro is rebuilt by
+    code instead of rewritten."""
     settings = make_settings(**preview())
     storage, prof = _stored(settings)
-    rewrite = output(intro="Chipmakers were in the news.").model_dump(mode="json")
-    llm = FakeLLM(_router([_fail("intro", "tariffs"), PASS], rewrite))
+    llm = FakeLLM(_router([_fail("intro", "tariffs"), PASS]))
     assert await review(storage, llm, settings, RUN_DATE, [prof], use_batch=False) == {USER_ID: "rewritten"}
-    assert [t.split(":")[0] for t in llm.tags()] == ["review", "rewrite", "re-review"]
+    assert [t.split(":")[0] for t in llm.tags()] == ["review", "re-review"]
     record = storage.get_brief(USER_ID, RUN_DATE)
     assert "themes" not in record.items and record.review_notes["themes_removed"] is True
-    assert record.items["intro"] == "Chipmakers were in the news."
+    assert record.items["intro"] == "Today's brief has news on AAPL, NVDA and TSM."
 
 
 def test_an_item_violation_quoting_a_theme_headline_is_not_a_theme_violation() -> None:

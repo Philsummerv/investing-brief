@@ -30,6 +30,7 @@ from research.db import InMemoryStorage, PostgresStorage, Storage
 from research.deliver.deliverer import HttpSenders, Senders, deliver
 from research.deliver.render import render_brief
 from research.models import Brief, Profile
+from research.ops.alerts import raise_alert
 from research.ops.budget import BudgetGate
 from research.ops.usage import StorageUsageRecorder
 from research.pipeline_runs import StageRun, record_skipped, utc_now
@@ -288,6 +289,24 @@ def _analyze_counts(storage: Storage, run_date: date, symbols: Sequence[str]) ->
     return counts, any(is_degraded(m) and m.endswith(":deadline") for m in models)
 
 
+async def _alert_flagged(
+    storage: Storage, settings: Settings, http: httpx.AsyncClient, run_date: date, statuses: dict[str, str]
+) -> None:
+    """Story 4.14 AC6: one founder alert per brief held in full (a brief published with items dropped is only
+    logged; its review_notes list what went)."""
+    for user_id in sorted(uid for uid, s in statuses.items() if s == "flagged"):
+        try:
+            await raise_alert(
+                storage, settings, http, kind="brief_flagged", dedupe_key=f"{run_date}:{user_id}",
+                alert_date=run_date, subject=f"Brief held by the safety check for user {user_id} on {run_date}",
+                body="Code could not drop the problem parts, so this reader gets no brief today. The reasons are in "
+                "the brief's review_notes.",
+                detail={"user_id": user_id},
+            )  # fmt: skip
+        except Exception:  # an alert never fails the review stage
+            log.exception("review: could not raise the brief_flagged alert for user %s", user_id)
+
+
 async def run_pipeline(
     args: argparse.Namespace,
     settings: Settings,
@@ -452,6 +471,8 @@ async def run_pipeline(
                 )
                 run.deadline_missed = any("deadline" in json.dumps(r.review_notes or {}) for r in pending)
                 run.partial = run.counts["unreviewed"] > 0
+                if not args.dry_run:
+                    await _alert_flagged(storage, settings, http, run_date, statuses)
         if "deliver" in stages:
             with StageRun(storage, run_date, "deliver", deadline=None, clock=clock) as run:
                 if args.dry_run:

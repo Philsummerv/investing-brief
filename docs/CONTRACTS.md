@@ -360,7 +360,7 @@ field is `themes...` or `theme...` (any case), or its excerpt is in a theme's te
 removed by code: when every violation's field names the themes, the brief is re-reviewed without them and no rewrite call is
 made; a violation that only quotes a theme's words removes the theme but still gets the normal rewrite (THM-009); with other
 violations the rewrite runs as usual without themes; a theme that fails only on the re-review is removed and the brief
-gets one more review (`theme-review`). `review_notes.themes_removed` records it. A theme never holds a brief that is
+gets one more review (`final-review`, Story 4.14). `review_notes.themes_removed` records it. A theme never holds a brief that is
 otherwise clean.
 
 **Where it shows.** Web brief page: "Today's common thread" panel above the intro, neutral style, with links to the
@@ -973,6 +973,24 @@ carries what the user sees, and `filing_changes` is read on the server with the 
 A brief that fails review twice has `review_status = 'flagged'` and is not sent (D1 as overridden by PRD
 O1).
 
+**Drop, don't hold (Story 4.14, founder decision 2026-10-13).** Before any rewrite, a failed review round is
+"trimmed" by code, with no model call: each violation whose field points at a part of the brief removes only that
+part, and the rest is reviewed again. A holding item (`holdings[N|SYMBOL].sections.<key>[n]...`, a whole section
+without `[n]`, or a ref such as `AAPL.company.1.headline`) is removed from its section, and its copy in `items` with
+it; `items[N]` removes that featured item and the holding item with the same symbol and headline; `upcoming[N]` and
+`learning_note` are removed. A holding left with no items becomes `coverage: "quiet"` (materiality 0, added to
+`quiet_holdings`). A theme citing a section that lost an item is removed (refs are positions), as is every theme when
+a violation is about a theme line (§themes). A flagged `intro` is replaced by a plain code-built line; a flagged
+`market.*` blanks the market summary and its sources (the page hides an empty market overview; the email never
+shows it). Whenever anything is dropped, or the teaser or SMS is flagged, `email_teaser` and `sms_text` are rebuilt by
+code from the trimmed brief ("News today on IONQ, INFQ, QBTS and 2 more. Read the full brief for details. Quiet:
+DNN."). Only a round with a violation code can't place (for example on `title`) gets the one LLM rewrite, and its
+teaser and SMS are then rebuilt by code too. A re-review that still fails gets one more trim (never a second rewrite)
+and a `final-review`; a brief is flagged only when that fails, or nothing more can be trimmed. At most 3 review
+rounds and 1 rewrite per brief. A brief published after a trim is `review_status = 'rewritten'` with
+`review_notes.trimmed = true`, `review_notes.dropped` (`[{field, rule, symbol, headline}]`) and
+`review_notes.rebuilt` (the fields code rewrote); a flagged brief raises one `brief_flagged` alert.
+
 **Delay notice (O1).** On the deliverer tick where a flagged brief with `release_action is null` is due
 (the user's `delivery_time` has arrived), the deliverer sends a short, content-free notice instead, once
 per brief, per channel, applying the normal skip rules (unsubscribed, suppressed, SMS disabled, opted out,
@@ -1206,3 +1224,4 @@ Don't point the web-search agents at Haiku 4.5: it lacks the `web_search_2026020
 | 2026-10-09 | Story 11.1 (PRD F24, F30): new §themes (connect-the-dots lines built by code from a fixed template, `Today's story “…” mentions …`; story-URL matching with the query kept and hub, section and company pages excluded; market-wide and whole-portfolio stories skipped; at most 2; theme word check; review removes a failing theme, never rewrites it); §brief `themes` field (left out when empty); switches `THEMES_ENABLED` / `THEMES_FOUNDER_PREVIEW`, both off by default. QA THM-001 to THM-010 applied. | Architect (Winston) / Dev (James) |
 | 2026-10-09 | Story 11.2 (PRD F24, F30): new §glossary (curated, versioned `services/chat/chat/kb/glossary.md` with `glossary_version`, 81 terms at three levels; generated web copy `apps/web/src/lib/glossary-data.json`; wording checked in CI by the chat guard and the research reviewer's word lists; code marks the first use of each term per stock card, case-aware whole words; level from `questionnaire.experience`, beginner when missing; `chat_glossary` is the reader's off switch; `/chat?q=` prefill). Web switches `GLOSSARY_ENABLED` / `GLOSSARY_FOUNDER_PREVIEW`, both off by default. No migration, no AI call. | Architect (Winston) / Dev (James) |
 | 2026-10-10 | Story 11.2 QA (gate CONCERNS M1-M4, L1-L5): `GLOSSARY_ENABLED` requires `founder_approved: yes` (the founder preview does not); figure notes kept under the level text (`FIGURE_NOTES`); terms inside the card's company name, capitalized names and context rules (`CONTEXT_SKIPS`) are left plain; four ambiguous aliases dropped; entry `ask` for "Ask in chat"; `glossary_version` 2026-10-10. M2 (CI path filters) left as a follow-up. | Dev (James) |
+| 2026-10-13 | Story 4.14: §brief-release "Drop, don't hold": a failed review drops (by code) only the parts the reviewer objected to and re-reviews the rest; teaser and SMS rebuilt by code after any drop or rewrite; at most 3 review rounds and 1 rewrite; `review_notes.trimmed` / `dropped` / `rebuilt`; one `brief_flagged` alert per held brief; the theme retry is now `final-review`. | Dev (James) |

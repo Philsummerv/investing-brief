@@ -256,9 +256,9 @@ def test_rewrites_can_fix_link_and_attribution_wording_with_guardrails() -> None
     assert kept.sections["commentary"][0].attribution == "MarketWatch analysts"
 
 
-async def test_macro_prediction_in_a_link_is_fixed_by_the_rewrite_and_the_brief_is_not_held() -> None:
-    """QA S3 end to end: the reviewer flags a stock prediction in a macro item's link; the rewrite re-words the link;
-    the re-review passes; the brief goes out as "rewritten" with the fixed link."""
+async def test_macro_prediction_in_a_link_drops_that_item_and_the_brief_is_not_held() -> None:
+    """QA S3 end to end: the reviewer flags a stock prediction in a macro item's link; since Story 4.14 that item is
+    dropped by code (no rewrite call); the re-review passes; the brief goes out as "rewritten" without it."""
     from research.agents.reviewer import review, reviewer_system
 
     storage, prof = storage_for(FOUNDER)
@@ -270,7 +270,6 @@ async def test_macro_prediction_in_a_link_is_fixed_by_the_rewrite_and_the_brief_
     items["holdings"][0]["sections"]["macro"][0]["link_to_company"] = "This will push Apple's stock higher."
     storage.update_brief(record.id, items=items)
 
-    fixed_link = "Apple has bonds outstanding, so its borrowing costs depend on rates."
     reviews = iter([
         {"passed": False, "summary": "prediction", "violations": [{
             "rule": "macro_prediction", "field": "holdings[AAPL].sections.macro[0].link_to_company",
@@ -279,18 +278,19 @@ async def test_macro_prediction_in_a_link_is_fixed_by_the_rewrite_and_the_brief_
     ])  # fmt: skip
 
     def handler(req, tag):
-        if req.system == reviewer_system("format_only"):
-            return next(reviews)
-        assert '"ref": "AAPL.macro.0"' in req.user and "push Apple's stock higher" in req.user
-        return output(item_rewrites=[{"ref": "AAPL.macro.0", "headline": "Fed holds rates",
-                                      "summary": "Rates unchanged.", "link_to_company": fixed_link}]).model_dump(mode="json")  # fmt: skip
+        assert req.system == reviewer_system("format_only"), "no rewrite expected"
+        if tag.startswith("re-review"):  # the re-review sees the brief without the item
+            assert "push Apple's stock higher" not in req.user
+        return next(reviews)
 
     statuses = await review(storage, FakeLLM(handler), settings, RUN_DATE, [prof], use_batch=False)
 
     assert statuses == {USER_ID: "rewritten"}
     stored = storage.get_brief(USER_ID, RUN_DATE)
     assert stored.status == "ready"
-    assert stored.items["holdings"][0]["sections"]["macro"][0]["link_to_company"] == fixed_link
+    assert stored.items["holdings"][0]["sections"]["macro"] == []
+    assert stored.items["holdings"][0]["sections"]["company"]  # the rest of AAPL is kept
+    assert [d["symbol"] for d in stored.review_notes["dropped"]] == ["AAPL"]
 
 
 def test_reviewer_evidence_covers_every_holding_not_just_featured_ones() -> None:
