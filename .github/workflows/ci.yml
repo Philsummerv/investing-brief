@@ -204,7 +204,7 @@ jobs:
           python -m research.run --stage all --date "$RUN_DATE" --dry-run --no-batch \
             --user "$FOUNDER_USER_ID" --out out
           test -s "out/$FOUNDER_USER_ID/brief.html"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: integration-debug
@@ -262,7 +262,7 @@ jobs:
           DATA_LICENSE_CONFIRMED: 'false'
           NEXT_PUBLIC_PERSONALIZATION_MODE: format_only
           NEXT_PUBLIC_SMS_ENABLED: 'false'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: e2e-debug
