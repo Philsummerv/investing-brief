@@ -292,15 +292,16 @@ def _analyze_counts(storage: Storage, run_date: date, symbols: Sequence[str]) ->
 async def _alert_flagged(
     storage: Storage, settings: Settings, http: httpx.AsyncClient, run_date: date, statuses: dict[str, str]
 ) -> None:
-    """Story 4.14 AC6: one founder alert per brief held in full (a brief published with items dropped is only
-    logged; its review_notes list what went)."""
+    """Story 4.14 AC6 / 4.15 AC5: one founder alert per brief held in full (a brief published with items dropped or
+    re-worded is only logged; its review_notes list what went, and `held` says why a brief was held)."""
     for user_id in sorted(uid for uid, s in statuses.items() if s == "flagged"):
         try:
             await raise_alert(
                 storage, settings, http, kind="brief_flagged", dedupe_key=f"{run_date}:{user_id}",
                 alert_date=run_date, subject=f"Brief held by the safety check for user {user_id} on {run_date}",
-                body="Code could not drop the problem parts, so this reader gets no brief today. The reasons are in "
-                "the brief's review_notes.",
+                body="The safety check still objected after the flagged parts were fixed or dropped, or too little "
+                "was left to be worth sending, so this reader gets no brief today. The reasons are in the brief's "
+                "review_notes (held: out_of_rounds, not_fixable, rewrite_failed or not_worth_sending).",
                 detail={"user_id": user_id},
             )  # fmt: skip
         except Exception:  # an alert never fails the review stage

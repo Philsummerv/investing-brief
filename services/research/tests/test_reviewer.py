@@ -143,14 +143,14 @@ async def test_item_without_sources_fails_precheck() -> None:
     brief.items[0].source_urls = []
     storage = _storage_with_brief(brief)
     llm = FakeLLM(_router([PASS], rewrite_output=good_brief().model_dump(mode="json")))
-    assert await review(storage, llm, make_settings(), RUN_DATE, [profile()], use_batch=True) == {
-        USER_ID: "rewritten"
-    }
+    # good_brief() has one item: Story 4.15's worth-sending threshold would hold a brief left with none.
+    settings = make_settings(review_min_items_to_send=0)
+    assert await review(storage, llm, settings, RUN_DATE, [profile()], use_batch=True) == {USER_ID: "rewritten"}
     notes = storage.get_brief(USER_ID, RUN_DATE).review_notes
-    assert notes["first"]["violations"][0]["rule"] == "missing_source"
-    # Story 4.14: the unsourced item is dropped by code; no rewrite call.
-    assert [t.split(":")[0] for t in llm.tags()] == ["re-review"]
+    # Story 4.14: the unsourced item is dropped by code; no rewrite call. Story 4.15: before the first review is spent.
+    assert [t.split(":")[0] for t in llm.tags()] == ["review"] and notes["first"]["passed"] is True
     assert notes["dropped"][0]["field"] == "items[0].source_urls" and notes["trimmed"] is True
+    assert notes["dropped"][0]["rule"] == "missing_source"
 
 
 @pytest.mark.parametrize("mode", ["format_only", "goal_aware"])

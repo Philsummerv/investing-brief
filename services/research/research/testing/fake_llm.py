@@ -182,19 +182,19 @@ class FakeLLM:
         market = _tagged(user, "market_digest") or {}
         symbols = [entry["symbol"] for entry in featured]
         teaser = (
-            f"Something new today for {', '.join(symbols)}. Read your full brief for the details."
+            f"Something new today for {', '.join(symbols)}. Read the full brief for the details."
             if symbols
-            else "Nothing new for your holdings today."
+            else "No new company news today."
         )
         return {
             "title": "ignored",
-            "intro": "Here is what happened with your holdings.",
+            "intro": "Here is what happened in today's company news.",
             "market": {
                 "summary": market.get("summary") or "A market overview is not available this morning.",
                 "source_urls": [s["url"] for s in market.get("sources", [])],
             },
             "email_teaser": teaser,
-            "sms_text": "Your holdings had company news this morning; the market was steady.",
+            "sms_text": "Company news this morning; the market was steady.",
             "learning_note": {"term": "Index fund", "explanation": "A fund that tracks a market index."},
             "item_rewrites": [],
         }

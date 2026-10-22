@@ -56,6 +56,8 @@ from research.policy import (
     ADVICE_POLICY_GOAL_AWARE,
     COVERAGE_UNAVAILABLE_QUIET,
     LIMITED_COVERAGE_NOTE,
+    PERSONAL_REFERENCE,
+    clean_event,
 )
 
 log = logging.getLogger(__name__)
@@ -68,10 +70,13 @@ WATCHLIST_MIN_MATERIALITY = 3
 UPCOMING_DAYS = 14
 MAX_UPCOMING = 6
 SMS_TARGET_CHARS = 200
+# Story 4.15: the index moves come from our own quote feed (macro.index_quotes); the code-built line credits it.
+INDEX_DATA_CREDIT = "quote data: Finnhub"
 
 _COMMON_FIELD_RULES = f"""\
 - `title`: use the exact title given in the request.
-- `market.summary`: 1-3 sentences drawn from the market digest; `market.source_urls` from its sources.
+- `market.summary`: 1-3 sentences drawn from the market digest; `market.source_urls` from its sources. If the \
+market digest has no sources, return an empty summary: code writes the index line from the quote data.
 - `email_teaser`: 2-4 plain sentences (at most {EMAIL_TEASER_MAX} characters) saying which holdings have \
 something new today, in the order given. No links, no disclaimer, no ratings, no advice. If nothing is new, \
 say so in one sentence. It is the body of a short email that links to the full brief.
@@ -124,7 +129,8 @@ write the framing around them. The response format is enforced by a JSON schema.
 
 Field rules:
 {_COMMON_FIELD_RULES}\
-- `intro`: 1-2 sentences of general educational context for today's most important development.
+- `intro`: 1-2 sentences of general educational context for today's most important development. Name the \
+companies; never say "your holdings", "your portfolio", or anything else about the reader's own positions.
 
 {_writing_rules(ADVICE_POLICY_FORMAT_ONLY)}"""
 
@@ -318,13 +324,14 @@ def select_featured(candidates: Sequence[Candidate], brief_length: str) -> list[
 def upcoming_events(
     digests: dict[str, TickerDigest], symbols: Sequence[str], run_date: date
 ) -> list[BriefUpcoming]:
+    """Story 4.15: an estimate clause (\"consensus EPS ...\") is removed by code; it has no source of its own."""
     horizon = (run_date + timedelta(days=UPCOMING_DAYS)).isoformat()
     events = {
-        (u.date, s, u.event): BriefUpcoming(date=u.date, symbol=s, event=u.event)
+        (u.date, s, event): BriefUpcoming(date=u.date, symbol=s, event=event)
         for s in symbols
         if (d := digests.get(s))
         for u in d.upcoming
-        if run_date.isoformat() <= u.date <= horizon
+        if run_date.isoformat() <= u.date <= horizon and (event := clean_event(u.event))
     }
     return sorted(events.values(), key=lambda e: (e.date, e.symbol))[:MAX_UPCOMING]
 
@@ -721,10 +728,41 @@ def has_news(view: BriefHolding) -> bool:
     return view.coverage in ("full", "limited") and top_item(view) is not None
 
 
+def _names(symbols: Sequence[str], shown: int = 3) -> str:
+    if len(symbols) > shown:
+        return ", ".join(symbols[:shown]) + f" and {len(symbols) - shown} more"
+    return symbols[0] if len(symbols) == 1 else ", ".join(symbols[:-1]) + " and " + symbols[-1]
+
+
+def news_symbols(brief: Brief) -> list[str]:
+    """The holdings with an item in this brief, highest importance first (briefs before v0.5: the featured items)."""
+    if brief.holdings:
+        news = sorted((h for h in brief.holdings if has_news(h)), key=lambda h: -h.materiality)
+        return [h.symbol for h in news]
+    return list(dict.fromkeys(item.symbol for item in brief.items))
+
+
+def code_intro(brief: Brief) -> str:
+    """Story 4.14 AC3 / 4.15: the intro built by code. Impersonal: it names symbols, never "your holdings"."""
+    symbols = news_symbols(brief)
+    if not symbols:
+        return "Today's brief has no new company news."
+    return f"Today's brief has news on {_names(symbols)}."
+
+
+def code_market_summary(market: MarketDigest | None) -> str:
+    """Story 4.15 AC4: the market line built by code from the index quotes, credited to their source. "" when there
+    are no quotes (the web page hides an empty market overview; the email doesn't show it)."""
+    if market is None or not market.indices:
+        return ""
+    moves = ", ".join(f"{m.name} {m.change_pct:+.2f}%" for m in market.indices)
+    return f"Latest session moves for major index funds ({INDEX_DATA_CREDIT}): {moves}."
+
+
 def code_teaser(holdings: Sequence[BriefHolding]) -> str:
     symbols = [h.symbol for h in holdings if has_news(h)]
     if not symbols:
-        return "Nothing new for your holdings today. Your full brief has the market overview."
+        return "No new company news today. The full brief has the market overview."
     shown = symbols[:5]
     names = shown[0] if len(shown) == 1 else ", ".join(shown[:-1]) + " and " + shown[-1]
     more = f" and {len(symbols) - 5} more" if len(symbols) > 5 else ""
@@ -777,11 +815,15 @@ def finalize_brief(output: ComposerOutput | Brief, ctx: ComposeContext, base: Br
             )
         )
     market_urls = [u for u in dict.fromkeys(output.market.source_urls) if u in ctx.market_urls]
+    market = output.market.model_copy(update={"source_urls": market_urls})
+    if not market_urls:
+        # Story 4.15 AC4: a market summary citing nothing is replaced by the code-built, credited index line.
+        market = market.model_copy(update={"summary": code_market_summary(ctx.market)})
     teaser = _trim(getattr(output, "email_teaser", "") or "", EMAIL_TEASER_MAX) or code_teaser(holdings)
-    return Brief(
+    brief = Brief(
         title=ctx.title,
         intro=output.intro,
-        market=output.market.model_copy(update={"source_urls": market_urls}),
+        market=market,
         items=items,
         quiet_holdings=ctx.quiet
         + [COVERAGE_UNAVAILABLE_QUIET.format(symbol=s) for s in ctx.coverage_unavailable],
@@ -792,6 +834,10 @@ def finalize_brief(output: ComposerOutput | Brief, ctx: ComposeContext, base: Br
         holdings=holdings,
         themes=ctx.themes,
     )
+    if ctx.mode == "format_only" and (not brief.intro.strip() or PERSONAL_REFERENCE.search(brief.intro)):
+        # Story 4.15 AC4: an intro about "your holdings" is replaced by the code-built, impersonal one.
+        brief = brief.model_copy(update={"intro": code_intro(brief)})
+    return brief
 
 
 def apply_rewrites_map(

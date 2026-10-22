@@ -202,6 +202,28 @@ DIRECTIVE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("signal_language", SIGNAL_WORDS),
 )  # fmt: skip
 
+# Story 4.15: a format_only brief never refers to the reader's own holdings or portfolio (the 2026-10-19 intro, "Several
+# of your holdings are in focus this week"). Checked on the framing text the model writes.
+PERSONAL_REFERENCE = re.compile(
+    r"\byour\s+(?:own\s+|other\s+)?(?:holdings?|portfolio|positions?|investments?|shares|stocks|accounts?)\b"
+    r"|\byou\s+(?:own|hold)\b",
+    re.I,
+)
+PERSONAL_FIELDS = ("intro", "market.summary", "email_teaser", "sms_text")
+# Story 4.15: an estimate in an upcoming-event line has no source of its own (2026-10-19: "consensus EPS estimate
+# approximately $3.10"). Code removes the clause; the event and its date stay.
+ESTIMATE_WORDS = re.compile(
+    r"\b(?:consensus|estimates?|estimated|forecasts?|projected|guidance|analysts?)\b", re.I
+)
+_EVENT_CLAUSE = re.compile(r"\s*[,;]\s*|\s+[-–—]\s+")
+
+
+def clean_event(text: str) -> str:
+    """An upcoming event without its estimate clauses ("" when nothing else is left)."""
+    if not ESTIMATE_WORDS.search(text):
+        return text
+    return ", ".join(p for p in _EVENT_CLAUSE.split(text) if p.strip() and not ESTIMATE_WORDS.search(p))
+
 
 @dataclass(frozen=True)
 class PolicyHit:
@@ -223,6 +245,16 @@ def theme_problems(text: str) -> list[PolicyHit]:
     hits = find_directive_phrases(text, "theme")
     hits += [PolicyHit("other", "theme", m.group(0)) for m in THEME_PROHIBITED.finditer(text or "")]
     return hits
+
+
+def personal_references(brief: Brief) -> list[PolicyHit]:
+    """Story 4.15, format_only only: the framing fields that talk about the reader's own holdings or portfolio."""
+    return [
+        PolicyHit("other", field, m.group(0))
+        for field, text in brief_text_fields(brief)
+        if field in PERSONAL_FIELDS
+        for m in PERSONAL_REFERENCE.finditer(text or "")
+    ]
 
 
 def brief_text_fields(brief: Brief) -> list[tuple[str, str]]:

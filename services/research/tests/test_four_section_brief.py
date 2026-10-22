@@ -258,11 +258,12 @@ def test_rewrites_can_fix_link_and_attribution_wording_with_guardrails() -> None
 
 async def test_macro_prediction_in_a_link_drops_that_item_and_the_brief_is_not_held() -> None:
     """QA S3 end to end: the reviewer flags a stock prediction in a macro item's link; since Story 4.14 that item is
-    dropped by code (no rewrite call); the re-review passes; the brief goes out as "rewritten" without it."""
+    dropped by code (no rewrite call); the re-review passes; the brief goes out as "rewritten" without it. (Story 4.15's
+    item rewrite is switched off here; tests/test_safe_rewrite.py covers it.)"""
     from research.agents.reviewer import review, reviewer_system
 
     storage, prof = storage_for(FOUNDER)
-    settings = make_settings()
+    settings = make_settings(review_item_rewrite_enabled=False)
     await compose(storage, FakeLLM(lambda req, tag: output().model_dump(mode="json")), settings, RUN_DATE, [prof],
                   use_batch=False)  # fmt: skip
     record = storage.get_brief(USER_ID, RUN_DATE)
