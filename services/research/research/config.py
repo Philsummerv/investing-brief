@@ -270,6 +270,9 @@ class Settings(BaseSettings):
     # failed to download) are billed even though they re-ran sync. At the end of the run the job waits up to this
     # long for each such batch to end and writes their llm_usage rows. 0 skips the wait (rows are then missing).
     batch_settle_max_seconds: float = Field(default=600.0, ge=0)
+    # In a scheduled run the settling also stops this long after the job's last stage deadline, so it stays inside
+    # the Cloud Run --task-timeout (infra/deploy.sh: 5 minutes past the last deadline for analyze and compose).
+    batch_settle_grace_minutes: float = Field(default=2.0, ge=0)
     # With batching, analysts wait on the batch rather than on the API, so more of them are dispatched at once and
     # share one batch. The budget gate then sees only spend recorded before dispatch.
     analyst_batch_concurrency: int = Field(default=50, ge=1)

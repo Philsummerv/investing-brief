@@ -493,8 +493,10 @@ class ClaudeClient:
         batch = await self._wait_for_batch(batch, stop_waiting, tag=tag, report=report)
         if batch.processing_status == "ended":
             async for item in await self._client.messages.batches.results(batch.id):
+                unread.seen.add(
+                    item.custom_id
+                )  # before its row, so a later failure can't make settle write it twice
                 self._take_batch_item(item, reqs, results, retry, tag=tag, report=report)
-                unread.seen.add(item.custom_id)
             del self._unread[batch.id]
 
     async def _cancel_quietly(self, batch_id: str | None, *, tag: str) -> None:

@@ -408,3 +408,63 @@ def test_dry_run_ledger_goes_to_postgres_only_with_real_claude_and_a_database(mo
     fake = make_settings(**db, research_fake_llm=True)
     assert run_module.open_dry_run_ledger(run_module.parse_args(["--dry-run"]), fake) is None
     assert opened == ["postgresql://x"]
+
+
+def test_settle_wait_never_runs_past_the_jobs_last_deadline_plus_grace() -> None:
+    settings = make_settings(batch_settle_max_seconds=600.0, batch_settle_grace_minutes=2.0)
+    deadline = datetime(
+        2026, 10, 8, 9, 45, tzinfo=UTC
+    )  # 05:45 ET, the analyze deadline; the job dies at 05:50
+    wait = run_module.settle_wait_seconds
+
+    assert (
+        wait(settings, [deadline - timedelta(hours=1), deadline], deadline - timedelta(minutes=30)) == 600.0
+    )
+    assert wait(settings, [deadline], deadline) == 120.0  # finished at the deadline: 2 minutes, not 10
+    assert (
+        wait(settings, [deadline], deadline + timedelta(minutes=4)) == 0.0
+    )  # already past: don't wait at all
+    assert wait(settings, [], deadline + timedelta(hours=3)) == 600.0  # manual run, no deadlines
+    assert wait(make_settings(batch_settle_max_seconds=0.0), [deadline], deadline - timedelta(hours=1)) == 0.0
+
+
+async def test_settle_llm_usage_passes_the_wait_and_skips_clients_without_batches() -> None:
+    seen = []
+
+    class SettlingLLM:
+        async def settle_batches(self, max_wait_seconds):
+            seen.append(max_wait_seconds)
+            return 0
+
+    await run_module.settle_llm_usage(SettlingLLM(), 42.0)
+    await run_module.settle_llm_usage(object(), 42.0)  # a client without batches: nothing to settle
+    assert seen == [42.0]
+
+
+async def test_dry_run_rows_reach_both_the_snapshot_budget_gate_and_postgres() -> None:
+    from research.ops.budget import BudgetGate
+
+    snapshot, postgres = InMemoryStorage(), InMemoryStorage()
+    rec = StorageUsageRecorder(run_module.TeeLedger(snapshot, postgres))
+    sdk = NS(
+        beta=NS(messages=ScriptedMessages([message("end_turn", [text("x")], u=usage(i=10**6, o=10**6))]))
+    )
+    client = ClaudeClient(make_settings(), client=sdk, clock=lambda: LATE_EVENING_ET, recorder=rec)
+    await client.complete(req(), tag="analyst:AAPL:research")
+
+    day = date(2026, 9, 16)
+    assert snapshot.llm_spend_on(day) == postgres.llm_spend_on(day) == Decimal("12.000000")
+    gate = BudgetGate(snapshot, make_settings(llm_daily_budget_usd=10.0), clock=lambda: LATE_EVENING_ET)
+    assert await gate.check() == "over"  # the dry run's own gate still caps it
+
+
+def test_tee_ledger_writes_the_other_store_when_one_fails() -> None:
+    class Broken:
+        def insert_llm_usage(self, row):
+            raise RuntimeError("db down")
+
+    mem = InMemoryStorage()
+    row = UsageRow(date(2026, 9, 16), "analyze", "claude-sonnet-5", Decimal("1"))
+    with pytest.raises(RuntimeError):
+        run_module.TeeLedger(Broken(), mem).insert_llm_usage(row)
+    assert mem.llm_spend_on(date(2026, 9, 16)) == Decimal("1")

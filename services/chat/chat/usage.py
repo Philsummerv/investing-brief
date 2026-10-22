@@ -158,4 +158,8 @@ class UsageRecorder:
         try:
             self._storage.insert_llm_usage(usage_row(response, user_id=user_id, now=self._now()))
         except Exception:
-            log.exception("llm_usage write failed (stage=chat model=%s)", getattr(response, "model", None))
+            # "ALERT " lines from the chat service email the founder (infra/deploy.sh alert policy).
+            log.exception(
+                "ALERT llm_usage_not_recorded: llm_usage write failed (stage=chat model=%s)",
+                getattr(response, "model", None),
+            )

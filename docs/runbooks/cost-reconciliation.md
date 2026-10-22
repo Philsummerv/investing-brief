@@ -44,12 +44,16 @@ select stage, model, batch, outcome, count(*), sum(cost_usd)
   `cost_usd`.
 - **Known blind spots** (Story 3.13), each logged in Cloud Logging:
   - `llm_usage: batch ... billed but not recorded`: a cancelled batch had not ended within
-    `BATCH_SETTLE_MAX_SECONDS` (default 600) after the run. Its succeeded items are billed at batch price but have no
+    `BATCH_SETTLE_MAX_SECONDS` (default 600) after the run, or by `BATCH_SETTLE_GRACE_MINUTES` (default 2) past
+    the job's last stage deadline, whichever comes first (so the job stays inside its Cloud Run timeout). Its succeeded items are billed at batch price but have no
     row.
+  - `ALERT llm_usage_not_recorded` (chat; emails you): a chat row could not be written.
   - Chat calls that time out on the client after Anthropic already finished: the retry is recorded, the timed-out
     attempt is not.
   - `python -m chat.counsel_transcripts --real` (manual, local): not in the ledger. It runs on your local API key,
     so it shows under that key in the Console, and its counts are in its `summary.json`.
+  - `python -m research.run --dry-run` with real Claude is in the ledger (and counts toward today's
+    `LLM_DAILY_BUDGET_USD`), like a scheduled run.
   - A partial row (a call cancelled at a deadline) is a floor. It holds what the stream reported before stopping.
 
 ## 4. Keep other projects out of the numbers
