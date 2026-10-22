@@ -701,7 +701,10 @@ async def review_round(
         else:
             reqs[f"review-{uid}"] = review_request(brief, contexts[uid], settings)
 
-    for cid, result in (await execute(llm, reqs, use_batch=use_batch, deadline=deadline, tag=tag)).items():
+    results = await execute(
+        llm, reqs, use_batch=use_batch, deadline=deadline, tag=tag, deadline_on_direct=True
+    )
+    for cid, result in results.items():
         uid = cid.removeprefix("review-")
         if isinstance(result, LLMError):
             outcomes[uid] = RoundOutcome(None, summary=str(result), source="error")
@@ -944,7 +947,9 @@ async def _fix_failed(
         nxt[uid] = _accept_trim(trim, ctx, notes[uid])
 
     for cid, result in (
-        await execute(llm, reqs, use_batch=use_batch, deadline=deadline, tag="rewrite")
+        await execute(
+            llm, reqs, use_batch=use_batch, deadline=deadline, tag="rewrite", deadline_on_direct=True
+        )
     ).items():
         uid = cid.removeprefix("rewrite-")
         kind, base, violations = plans[uid]

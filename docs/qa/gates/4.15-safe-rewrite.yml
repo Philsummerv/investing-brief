@@ -1,22 +1,19 @@
 schema: 1
 story: '4.15'
 story_title: Fix the flagged parts with safer wording and send, instead of holding the brief
-gate: CONCERNS
+gate: PASS
 status_reason: >-
-  Review of 757f41c (PR #56). The founder's hard rule holds: no brief is marked ready unless the exact final content
-  passed a full review (pre-check and LLM). Checked by reading every path and by a random probe of 1,500 runs (reviewer
-  passes, fails, errors and bad JSON; rewrite success, refusal, deadline and bad JSON; 1-6 rounds; both rewrite
-  settings; thresholds 0-3). It found no case of a ready brief that differs from its last passing review, no more than
-  REVIEW_MAX_ROUNDS reviews, never more than 1 rewrite, and no crashes. CI is green. Locally 870 passed; the 1 failure
-  and 3 errors are in test_claude_auth.py (missing local Google auth setup), not related to this PR. CONCERNS because of
-  M1: a late full rewrite brings back parts that were already dropped, so review_notes then lists as "dropped" a part
-  that was sent. That content is still reviewed again before sending. M2 (clean_event leaves bits of numbers behind) is
-  a content-quality problem, not a safety one.
+  Re-review of 06e06eb. M1, M2, L1, L2, L4 and L5 are fixed and checked. The founder's hard rule still holds: a random
+  probe of 3,000 runs found no ready brief that differs from its last passing review, never more than REVIEW_MAX_ROUNDS
+  reviews or 1 rewrite, and no crashes. Both M1 scenarios now keep the dropped part out of the sent brief. CI is green.
+  Locally 880 passed; the 1 failure and 3 errors are in test_claude_auth.py (local Google sign-in setup), not this PR.
+  It still merges cleanly with PR #55. L3 (Finnhub display rights) stays on the go-live data-license list. N1-N3 are
+  small follow-ups.
 reviewer: Quinn (Test Architect)
 updated: '2026-10-21'
 top_issues:
 - id: M1
-  severity: medium
+  severity: resolved
   finding: >-
     The full rewrite may now run in any round (4.14: round 1 only). finalize_brief rebuilds holdings and upcoming events
     from the compose context and lays the base brief's wording on top by position. After an earlier drop the positions
@@ -38,7 +35,7 @@ top_issues:
   - services/research/research/agents/composer.py:772
   owner: research-service
 - id: M2
-  severity: medium
+  severity: resolved
   finding: >-
     clean_event splits on every comma, including the comma inside a number, and keeps any piece without an estimate
     word. Seen: "Q3 earnings; consensus revenue $1,250 million" becomes "Q3 earnings, 250 million". "Earnings call -
@@ -56,7 +53,7 @@ top_issues:
   - services/research/research/policy.py:218
   owner: research-service
 - id: L1
-  severity: low
+  severity: resolved
   finding: >-
     REVIEW_MIN_ITEMS_TO_SEND accepts 0 (config ge=0, deploy.sh ^[0-9]$). With 0, a brief that lost every item is sent
     with only "No new company news". A test uses 0 on purpose (test_reviewer.py:147).
@@ -67,7 +64,7 @@ top_issues:
   - services/research/research/config.py:258
   owner: research-service
 - id: L2
-  severity: low
+  severity: resolved
   finding: >-
     The market line credit is fixed to "quote data: Finnhub" whatever MARKET_DATA_PROVIDER says. The quote's as_of time
     is not kept, so how old the numbers are is never checked. "Latest session" is still true for a pre-market run. When
@@ -94,7 +91,7 @@ top_issues:
   - services/research/research/agents/composer.py:74
   owner: founder
 - id: L4
-  severity: low
+  severity: resolved
   finding: >-
     Timing: a brief can now need up to 5 model calls one after another (4 reviews and 1 rewrite) before the 06:50
     deadline. Each batch round waits until deadline minus 10 minutes before falling back to direct calls. A slow batch
@@ -107,7 +104,7 @@ top_issues:
   - services/research/research/agents/reviewer.py:849
   owner: research-service
 - id: L5
-  severity: low
+  severity: resolved
   finding: >-
     PERSONAL_REFERENCE misses some ways of saying it ("your watchlist", "the stocks you follow", "you're invested in").
     The LLM review is still the backstop. The web app's own labels ("Your holdings with news", "A quiet day for your
@@ -116,7 +113,44 @@ top_issues:
   refs:
   - services/research/research/policy.py:207
   owner: research-service
+- id: N1
+  severity: low
+  finding: >-
+    clean_event still misses an estimate written after the figure ("revenue of $1,250 million expected" stays in), and
+    the pre-check misses it too. A parenthesised estimate ("Q3 earnings (consensus EPS ...)") removes the whole event.
+    The LLM review is the backstop for the first case; the second loses an event but is safe.
+  suggested_action: Later, add "<figure> expected" and cut at an opening bracket.
+  refs:
+  - services/research/research/policy.py:220
+  owner: research-service
+- id: N2
+  severity: low
+  finding: >-
+    Rounds 2 and later run as direct calls, and execute() does not pass the deadline to llm.complete. A round that starts
+    just before 06:50 can finish a few minutes after it. That is safe (the brief is still reviewed before it is marked
+    ready, and delivery is at 07:00), but the deadline is not a hard stop for those calls.
+  suggested_action: >-
+    ClaudeClient.complete already accepts deadline=. Pass it from execute()'s direct path (claude_client.py:797). This
+    is a one-line change, and PR #55 touches the same file.
+  refs:
+  - services/research/research/agents/claude_client.py:795
+  owner: research-service
+- id: N3
+  severity: low
+  finding: >-
+    _usable in macro.py catches only ValueError. An as_of time with no timezone would raise TypeError when it is
+    compared with the aware clock. Finnhub's quote time always has a timezone and the stub's is empty, so this can't
+    happen today.
+  suggested_action: Treat a time with no timezone as UTC, or catch TypeError as well.
+  refs:
+  - services/research/research/agents/macro.py:89
+  owner: research-service
 verified:
+- >-
+  Re-review (06e06eb): probe_gate.py, 3,000 random runs, found 0 problems. probe_restore.py shows a dropped upcoming
+  event and a dropped NVDA item stay out after a late full rewrite. The clean_event cases from M2 give "Q3 earnings",
+  "Earnings call", "Investor and Analyst Day" and "Guidance update at annual meeting". The pending alert uses its own
+  key (<date>:<user>:pending) and is skipped on a dry run. Only round 1 is batched.
 - >-
   Every path to ready goes through ready(), which is called only on outcome.passed for current[uid]. current[uid] is the
   exact brief review_round checked (the pre-check and the LLM both saw it), and _mark_ready stores that same brief. The

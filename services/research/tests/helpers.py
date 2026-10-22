@@ -68,10 +68,12 @@ class FakeLLM:
         self.calls: list[tuple[str, LLMRequest]] = []
         self.batches: list[tuple[str, list[str]]] = []
         self.deadlines: dict[str, datetime | None] = {}
+        self.direct_deadlines: dict[str, datetime | None] = {}  # complete() calls, by full tag
         self.wait_untils: list[datetime | None] = []
 
-    async def complete(self, req: LLMRequest, *, tag: str) -> LLMResult:
+    async def complete(self, req: LLMRequest, *, tag: str, deadline: datetime | None = None) -> LLMResult:
         self.calls.append((tag, req))
+        self.direct_deadlines[tag] = deadline
         out = self.handler(req, tag)
         if isinstance(out, LLMError):
             raise out

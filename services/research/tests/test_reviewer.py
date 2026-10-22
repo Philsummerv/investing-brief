@@ -192,6 +192,8 @@ async def test_review_rounds_share_the_review_deadline() -> None:
     # QA L4: only the first round is a batch (it gets the deadline); the rewrite and re-review run directly.
     assert llm.deadlines == {"review": expected}
     assert [t.split(":")[0] for t in llm.tags()] == ["rewrite", "re-review"]
+    # QA N2: the direct calls carry the deadline too, so each must start and finish before 06:50.
+    assert set(llm.direct_deadlines.values()) == {expected}
 
 
 async def test_later_rounds_stop_at_the_review_deadline_and_the_founder_is_told() -> None:

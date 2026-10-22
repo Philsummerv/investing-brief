@@ -43,7 +43,7 @@ class FakeLLM:
     def __init__(self) -> None:
         self.calls: list[str] = []
 
-    async def complete(self, req: LLMRequest, *, tag: str) -> LLMResult:
+    async def complete(self, req: LLMRequest, *, tag: str, deadline: datetime | None = None) -> LLMResult:
         self.calls.append(tag)
         text, urls = self._answer(req, tag)
         return LLMResult(
