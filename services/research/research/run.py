@@ -123,6 +123,11 @@ def build_llm(settings: Settings, storage: Storage | TeeLedger | None = None) ->
     return LazyClaudeClient(settings, recorder=recorder)
 
 
+# Slack on top of the settle wait for its last requests (each capped at 30 s, no retries). The wait itself ends by
+# the last deadline + 2 min, and the jobs are killed 5 min after it.
+SETTLE_OVERRUN_SECONDS = 60.0
+
+
 def settle_wait_seconds(settings: Settings, stage_deadlines_run: Sequence[datetime], now: datetime) -> float:
     """How long the end-of-run batch settling may wait: BATCH_SETTLE_MAX_SECONDS, but never past the last deadline of
     the stages this job ran plus BATCH_SETTLE_GRACE_MINUTES, so it stays inside the Cloud Run --task-timeout
@@ -140,7 +145,11 @@ async def settle_llm_usage(llm: LLMClient, wait_seconds: float) -> None:
     if settle is None:
         return
     try:
-        await settle(wait_seconds)
+        # A hard stop on top of settle's own wait, so a hung download can't outlast the Cloud Run task timeout.
+        await asyncio.wait_for(settle(wait_seconds), timeout=wait_seconds + SETTLE_OVERRUN_SECONDS)
+    except TimeoutError:
+        log.warning("llm_usage: settling unread batches stopped after %.0fs; their late rows are missing "
+                    "(docs/runbooks/cost-reconciliation.md)", wait_seconds + SETTLE_OVERRUN_SECONDS)  # fmt: skip
     except Exception:
         log.exception("llm_usage: settling unread batches failed")
 

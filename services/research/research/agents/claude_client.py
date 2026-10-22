@@ -69,6 +69,9 @@ class BatchReport:
         log.log(level, "batch_summary %s", json.dumps(asdict(self), sort_keys=True))
 
 
+SETTLE_REQUEST_TIMEOUT_SECONDS = 30.0
+
+
 @dataclass
 class _UnreadBatch:
     """A submitted batch whose results were not (all) read: its succeeded items are billed but have no ledger row
@@ -598,19 +601,27 @@ class ClaudeClient:
         records every succeeded item not taken before. Returns the number of rows written. Never raises."""
         written = 0
         until = self._now() + timedelta(seconds=max_wait_seconds)
+        # Short requests and no SDK retries: this runs just before the Cloud Run task timeout, and a hung API
+        # (default 600 s timeout, 2 retries) would otherwise outlast it.
+        with_options = getattr(self._client, "with_options", None)
+        batches = (
+            with_options(timeout=SETTLE_REQUEST_TIMEOUT_SECONDS, max_retries=0)
+            if with_options
+            else self._client
+        ).messages.batches
         for batch_id, unread in list(self._unread.items()):
             try:
-                batch = await self._client.messages.batches.retrieve(batch_id)
+                batch = await batches.retrieve(batch_id)
                 while batch.processing_status != "ended" and self._now() < until:
                     await self._sleep(min(30.0, max((until - self._now()).total_seconds(), 0.0)))
-                    batch = await self._client.messages.batches.retrieve(batch_id)
+                    batch = await batches.retrieve(batch_id)
                 if batch.processing_status != "ended":
                     log.warning("llm_usage: batch tag=%s id=%s still %s; its succeeded items are billed but not "
                                 "recorded (docs/runbooks/cost-reconciliation.md)",
                                 unread.tag, batch_id, batch.processing_status)  # fmt: skip
                     continue
                 late = 0
-                async for item in await self._client.messages.batches.results(batch_id):
+                async for item in await batches.results(batch_id):
                     if item.custom_id in unread.seen:
                         continue
                     unread.seen.add(item.custom_id)

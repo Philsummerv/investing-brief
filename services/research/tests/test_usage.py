@@ -468,3 +468,29 @@ def test_tee_ledger_writes_the_other_store_when_one_fails() -> None:
     with pytest.raises(RuntimeError):
         run_module.TeeLedger(Broken(), mem).insert_llm_usage(row)
     assert mem.llm_spend_on(date(2026, 9, 16)) == Decimal("1")
+
+
+async def test_a_hung_settle_is_stopped_with_a_warning(monkeypatch, caplog) -> None:
+    class HungLLM:
+        async def settle_batches(self, max_wait_seconds):
+            await asyncio.sleep(3600)
+
+    monkeypatch.setattr(run_module, "SETTLE_OVERRUN_SECONDS", 0.05)
+    await asyncio.wait_for(run_module.settle_llm_usage(HungLLM(), 0.0), timeout=5)
+    assert "settling unread batches stopped" in caplog.text
+
+
+async def test_settle_requests_are_short_and_not_retried() -> None:
+    done = NS(
+        custom_id="AAPL-research", result=NS(type="succeeded", message=message("end_turn", [text("A")]))
+    )
+    batches = CancellableBatches([done])
+    client, rec, now = clocked_client([message("end_turn", [text("a")])], batches)
+    await client.run_batch({"AAPL-research": req()}, tag="analyst", wait_until=now[0] + timedelta(minutes=20))
+
+    options = []
+    sdk = client._client
+    sdk.with_options = lambda **kw: options.append(kw) or sdk
+    batches.finish()
+    assert await client.settle_batches(600) == 1
+    assert options == [{"timeout": 30.0, "max_retries": 0}]
