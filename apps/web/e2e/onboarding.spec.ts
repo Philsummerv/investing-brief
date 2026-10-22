@@ -36,7 +36,7 @@ test("invited user can sign up, add holdings, set preferences and unsubscribe", 
   await test.step("signup requires an invite", async () => {
     await page.goto("/signup");
     await expect(page.getByText("investingbrief.ai is invite-only right now. Ask for an invite link.")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Create account" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Sign up with invite" })).toHaveCount(0);
   });
 
   await test.step("sign up with the invite and both clickwrap checkboxes", async () => {
@@ -53,7 +53,7 @@ test("invited user can sign up, add holdings, set preferences and unsubscribe", 
       await box.check();
     }
 
-    await page.getByRole("button", { name: "Create account" }).click();
+    await page.getByRole("button", { name: "Sign up with invite" }).click();
     await expect(page).toHaveURL(/\/onboarding\/holdings$/);
   });
 

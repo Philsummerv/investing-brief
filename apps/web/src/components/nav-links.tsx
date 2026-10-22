@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { cn } from "@/components/ui";
+import { buttonClass, cn } from "@/components/ui";
 
 const LINKS = [
   { href: "/dashboard", label: "Dashboard" },
@@ -32,6 +32,26 @@ export function NavLinks() {
           </Link>
         );
       })}
+    </>
+  );
+}
+
+/**
+ * Signed-out header links. "Sign up" is hidden on /signup itself: it pointed at /signup without the invite, so
+ * tapping it there dropped the invite instead of submitting the form.
+ */
+export function GuestLinks() {
+  const pathname = usePathname();
+  return (
+    <>
+      <Link href="/login" className={navLinkClass}>
+        Log in
+      </Link>
+      {pathname === "/signup" ? null : (
+        <Link href="/signup" className={buttonClass("primary")}>
+          Sign up
+        </Link>
+      )}
     </>
   );
 }

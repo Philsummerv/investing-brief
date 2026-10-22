@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { signOut } from "@/app/(auth)/actions";
-import { NavLinks } from "@/components/nav-links";
+import { GuestLinks, NavLinks } from "@/components/nav-links";
 import { APP_NAME, BRAND_WORDMARK, DISCLAIMER_SHORT } from "@/lib/constants";
 import { createClient } from "@/lib/supabase/server";
-import { LogoMark, buttonClass } from "@/components/ui";
+import { LogoMark } from "@/components/ui";
 
 async function isSignedIn(): Promise<boolean> {
   try {
@@ -45,12 +45,7 @@ export async function SiteHeader() {
             </>
           ) : (
             <span className="ml-auto flex items-center gap-2">
-              <Link href="/login" className={navLink}>
-                Log in
-              </Link>
-              <Link href="/signup" className={buttonClass("primary")}>
-                Sign up
-              </Link>
+              <GuestLinks />
             </span>
           )}
         </nav>

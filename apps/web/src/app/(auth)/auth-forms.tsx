@@ -55,7 +55,9 @@ export function SignupForm({ invite }: { invite: string }) {
   const legalLink = "underline underline-offset-2";
 
   return (
-    <form action={action} className="space-y-4">
+    // noValidate: the server checks every field and shows the errors inline. The browser's own popups (e.g. for an
+    // unticked required box) are easy to miss on iPhone and made the button look like it did nothing.
+    <form action={action} noValidate className="space-y-4">
       {/* Kept through validation errors: the invite token lives in a hidden field. */}
       <input type="hidden" name="invite" value={invite} />
       {state?.error ? <Alert tone="error">{state.error}</Alert> : null}
@@ -139,7 +141,7 @@ export function SignupForm({ invite }: { invite: string }) {
       </div>
 
       <Button type="submit" className="w-full" disabled={pending}>
-        {pending ? "Creating account…" : "Create account"}
+        {pending ? "Signing up…" : "Sign up with invite"}
       </Button>
       <p className="text-xs leading-relaxed text-fg-3">{EMAIL_SIGNUP_CONSENT_TEXT}</p>
       <p className="text-center text-sm text-fg-3">
