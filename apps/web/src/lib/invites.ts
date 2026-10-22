@@ -21,6 +21,16 @@ export function normalizeInviteToken(raw: unknown): string | null {
   return INVITE_TOKEN_RE.test(token) ? token : null;
 }
 
+/**
+ * What someone typed into the "Invite code" box: the bare code, or the whole invite link pasted in.
+ * Email apps sometimes link only `…/signup?invite=` and leave the code as plain text beside it.
+ */
+export function inviteTokenFromInput(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const fromLink = /[?&]invite=([0-9a-f]{64})(?![0-9a-f])/i.exec(raw);
+  return normalizeInviteToken(fromLink ? fromLink[1] : raw);
+}
+
 type InviteFields = Pick<InviteRow, "email" | "expires_at" | "accepted_at" | "revoked_at">;
 
 /** Same conditions as the `require_invite` trigger, reported one reason at a time. */

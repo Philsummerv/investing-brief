@@ -1,14 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { SignupForm } from "@/app/(auth)/auth-forms";
-import { Alert, Card } from "@/components/ui";
-import { INVITE_MESSAGES, normalizeInviteToken } from "@/lib/invites";
+import { Alert, Button, Card, Field, Input } from "@/components/ui";
+import { INVITE_MESSAGES, inviteTokenFromInput } from "@/lib/invites";
 
 export const metadata: Metadata = { title: "Sign up" };
 
 export default async function SignupPage({ searchParams }: PageProps<"/signup">) {
   const { invite } = await searchParams;
-  const token = normalizeInviteToken(invite);
+  const token = inviteTokenFromInput(invite);
 
   return (
     <div className="mx-auto max-w-md pt-4 sm:pt-10">
@@ -24,6 +24,26 @@ export default async function SignupPage({ searchParams }: PageProps<"/signup">)
             <Alert tone="info">
               {typeof invite === "string" && invite ? INVITE_MESSAGES.not_found : INVITE_MESSAGES.missing}
             </Alert>
+            {/* A plain GET form, so it works even before the page's JavaScript loads. */}
+            <form action="/signup" method="get" className="space-y-4">
+              <Field
+                label="Invite code"
+                htmlFor="invite"
+                hint="Paste the code from your invite email, or the whole invite link."
+              >
+                <Input
+                  id="invite"
+                  name="invite"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  required
+                />
+              </Field>
+              <Button type="submit" className="w-full">
+                Continue
+              </Button>
+            </form>
             <p className="text-sm text-fg-3">
               Already have an account?{" "}
               <Link href="/login" className="font-medium text-link underline underline-offset-2 hover:text-link-hover">
