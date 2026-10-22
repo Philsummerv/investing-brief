@@ -98,7 +98,8 @@ psql "$DATABASE_URL" -c "select symbol, shares, weight_pct from public.holdings 
 ## 3. Dry run with live Claude (from a Postgres snapshot)
 
 `--dry-run` without `--fixtures` copies your profile, holdings and securities out of Postgres into memory,
-runs every stage there, and writes files. It writes nothing to Postgres and sends nothing.
+runs every stage there, and writes files. It sends nothing and writes nothing to Postgres except its `llm_usage`
+rows: a real-Claude dry run is billed, so it counts toward today's `LLM_DAILY_BUDGET_USD` (Story 3.13).
 
 ```bash
 cd services/research

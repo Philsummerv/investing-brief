@@ -8,7 +8,7 @@ import json
 import logging
 import sys
 from collections.abc import Callable, Sequence
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -32,7 +32,7 @@ from research.deliver.render import render_brief
 from research.models import Brief, Profile
 from research.ops.alerts import raise_alert
 from research.ops.budget import BudgetGate
-from research.ops.usage import StorageUsageRecorder
+from research.ops.usage import StorageUsageRecorder, UsageRow
 from research.pipeline_runs import StageRun, record_skipped, utc_now
 
 log = logging.getLogger("research.run")
@@ -110,7 +110,7 @@ def parse_now(value: str) -> datetime:
     return parsed
 
 
-def build_llm(settings: Settings, storage: Storage | None = None) -> LLMClient:
+def build_llm(settings: Settings, storage: Storage | TeeLedger | None = None) -> LLMClient:
     """Real Claude writes an llm_usage row per call into `storage` (docs/CONTRACTS.md#llm-usage)."""
     if settings.research_fake_llm:
         from research.testing import require_test_seams_allowed
@@ -121,6 +121,63 @@ def build_llm(settings: Settings, storage: Storage | None = None) -> LLMClient:
         return FakeLLM()
     recorder = StorageUsageRecorder(storage) if storage is not None else None
     return LazyClaudeClient(settings, recorder=recorder)
+
+
+# Slack on top of the settle wait for its last requests (each capped at 30 s, no retries). The wait itself ends by
+# the last deadline + 2 min, and the jobs are killed 5 min after it.
+SETTLE_OVERRUN_SECONDS = 60.0
+
+
+def settle_wait_seconds(settings: Settings, stage_deadlines_run: Sequence[datetime], now: datetime) -> float:
+    """How long the end-of-run batch settling may wait: BATCH_SETTLE_MAX_SECONDS, but never past the last deadline of
+    the stages this job ran plus BATCH_SETTLE_GRACE_MINUTES, so it stays inside the Cloud Run --task-timeout
+    (infra/deploy.sh gives each job 5 minutes past its last stage deadline). Manual runs have no deadlines."""
+    wait = settings.batch_settle_max_seconds
+    if stage_deadlines_run:
+        limit = max(stage_deadlines_run) + timedelta(minutes=settings.batch_settle_grace_minutes)
+        wait = min(wait, (limit - now).total_seconds())
+    return max(wait, 0.0)
+
+
+async def settle_llm_usage(llm: LLMClient, wait_seconds: float) -> None:
+    """Story 3.13: ledger rows for batch items billed after the stage stopped reading their batch."""
+    settle = getattr(llm, "settle_batches", None)
+    if settle is None:
+        return
+    try:
+        # A hard stop on top of settle's own wait, so a hung download can't outlast the Cloud Run task timeout.
+        await asyncio.wait_for(settle(wait_seconds), timeout=wait_seconds + SETTLE_OVERRUN_SECONDS)
+    except TimeoutError:
+        log.warning("llm_usage: settling unread batches stopped after %.0fs; their late rows are missing "
+                    "(docs/runbooks/cost-reconciliation.md)", wait_seconds + SETTLE_OVERRUN_SECONDS)  # fmt: skip
+    except Exception:
+        log.exception("llm_usage: settling unread batches failed")
+
+
+class TeeLedger:
+    """Dry-run ledger sink: each row goes to the in-memory snapshot, so the dry run's own BudgetGate still sees (and
+    caps) its spend, and to Postgres, where the spend really counts toward today's LLM_DAILY_BUDGET_USD."""
+
+    def __init__(self, *sinks: Storage) -> None:
+        self._sinks = sinks
+
+    def insert_llm_usage(self, row: UsageRow) -> None:
+        failure: Exception | None = None
+        for sink in self._sinks:
+            try:
+                sink.insert_llm_usage(row)
+            except Exception as exc:  # still try the others; the recorder logs the first failure
+                failure = failure or exc
+        if failure is not None:
+            raise failure
+
+
+def open_dry_run_ledger(args: argparse.Namespace, settings: Settings) -> Storage | None:
+    """A dry run works on an in-memory snapshot, but its Claude calls are real and billed, so their llm_usage rows
+    also go to Postgres (Story 3.13). None without a real ledger to write to, or without real Claude."""
+    if not args.dry_run or args.fixtures or not settings.database_url or settings.research_fake_llm:
+        return None
+    return PostgresStorage(settings.database_url)
 
 
 def build_senders(settings: Settings, http: httpx.AsyncClient) -> Senders:
@@ -489,6 +546,8 @@ async def run_pipeline(
                     run.partial = bool(report.failed)
                     exit_code = 1 if report.failed else 0
     finally:
+        run_deadlines = [deadlines[s] for s in research_stages if s in deadlines]
+        await settle_llm_usage(llm, settle_wait_seconds(settings, run_deadlines, clock()))
         if owns_http:
             await http.aclose()
     return exit_code
@@ -512,12 +571,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise SystemExit("UNSUBSCRIBE_SIGNING_SECRET is required to render emails")
     run_date = resolve_date(args.date)
     storage = open_storage(args, settings, run_date)
+    ledger = open_dry_run_ledger(args, settings)
     try:
-        return asyncio.run(run_pipeline(args, settings, storage, build_llm(settings, storage), now=args.now))
+        llm = build_llm(settings, TeeLedger(storage, ledger) if ledger else storage)
+        return asyncio.run(run_pipeline(args, settings, storage, llm, now=args.now))
     finally:
-        close = getattr(storage, "close", None)
-        if close:
-            close()
+        for opened in (storage, ledger):
+            close = getattr(opened, "close", None)
+            if close:
+                close()
 
 
 if __name__ == "__main__":

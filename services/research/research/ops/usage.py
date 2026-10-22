@@ -35,8 +35,8 @@ _MTOK = Decimal(1_000_000)
 _MICRO = Decimal("0.000001")  # llm_usage.cost_usd is numeric(12, 6)
 
 # First tag segment -> stage. Tags come from the agents: "analyst:AAPL:research", "macro:structure",
-# "compose:<cid>", "review:<cid>", "re-review:<cid>", "rewrite:<cid>", "filings:AAPL:<accession>", plus ":sync" for
-# batch fallbacks.
+# "compose:<cid>", "review:<cid>", "re-review:<cid>", "final-review:<cid>", "rewrite:<cid>",
+# "filings:AAPL:<accession>", plus ":sync" for batch fallbacks.
 _STAGE_BY_TAG: dict[str, Stage] = {
     "analyst": "analyze",
     "analyze": "analyze",
@@ -46,6 +46,7 @@ _STAGE_BY_TAG: dict[str, Stage] = {
     "compose": "compose",
     "review": "review",
     "re-review": "review",
+    "final-review": "review",
     "rewrite": "rewrite",
     "chat": "chat",
     "eval": "eval",

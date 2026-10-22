@@ -69,6 +69,19 @@ class BatchReport:
         log.log(level, "batch_summary %s", json.dumps(asdict(self), sort_keys=True))
 
 
+SETTLE_REQUEST_TIMEOUT_SECONDS = 30.0
+
+
+@dataclass
+class _UnreadBatch:
+    """A submitted batch whose results were not (all) read: its succeeded items are billed but have no ledger row
+    yet. `seen` holds the custom ids already taken."""
+
+    tag: str
+    reqs: dict[str, LLMRequest]
+    seen: set[str] = field(default_factory=set)
+
+
 @dataclass
 class LLMRequest:
     model: str
@@ -224,6 +237,15 @@ class _Usage:
         result.web_search_requests = self.web_search
 
 
+def _stream_snapshot(stream: Any) -> Any:
+    """The message accumulated so far on a stream (input usage arrives with `message_start`, output and server-tool
+    counts with each `message_delta`), or None before the first event."""
+    try:
+        return stream.current_message_snapshot
+    except (AssertionError, AttributeError):
+        return None
+
+
 def fallback_kwargs(model: str) -> dict[str, Any]:
     """`fallbacks="default"` + its beta header for models documented to accept it; nothing otherwise."""
     if model in FALLBACK_MODELS:
@@ -257,6 +279,7 @@ class ClaudeClient:
         self._now = clock or (lambda: datetime.now(UTC))
         self._sleep = sleep or asyncio.sleep
         self.reports: list[BatchReport] = []
+        self._unread: dict[str, _UnreadBatch] = {}
 
     async def complete(self, req: LLMRequest, *, tag: str, deadline: datetime | None = None) -> LLMResult:
         """Real-time call with `fallbacks="default"`. With a deadline, the call must start and finish before it."""
@@ -321,7 +344,16 @@ class ClaudeClient:
                     **{**params, "messages": messages},
                     **fallback_params,
                 ) as stream:
-                    message = await stream.get_final_message()
+                    try:
+                        message = await stream.get_final_message()
+                    except BaseException:
+                        # Canceled at the deadline or failed mid-stream: what the server already processed is
+                        # billed, so the partial usage seen so far goes on this call's row (Story 3.13).
+                        snapshot = _stream_snapshot(stream)
+                        if snapshot is not None:
+                            usage.add(getattr(snapshot, "usage", None))
+                            model = getattr(snapshot, "model", None) or model
+                        raise
                 usage.add(message.usage)
                 model = message.model or model
                 fallback = fallback or _fallback_ran(message)
@@ -458,10 +490,17 @@ class ClaudeClient:
         )
         report.batch_id = batch.id
         log.info("batch tag=%s id=%s submitted %d requests", tag, batch.id, len(reqs))
+        # Tracked until every result is read, so `settle_batches` can still record a batch cancelled at the cutoff
+        # (or whose results download failed): its succeeded items are billed either way.
+        unread = self._unread[batch.id] = _UnreadBatch(tag, reqs)
         batch = await self._wait_for_batch(batch, stop_waiting, tag=tag, report=report)
         if batch.processing_status == "ended":
             async for item in await self._client.messages.batches.results(batch.id):
+                unread.seen.add(
+                    item.custom_id
+                )  # before its row, so a later failure can't make settle write it twice
                 self._take_batch_item(item, reqs, results, retry, tag=tag, report=report)
+            del self._unread[batch.id]
 
     async def _cancel_quietly(self, batch_id: str | None, *, tag: str) -> None:
         """Best effort, so a batch we stopped tracking doesn't keep running (and billing) next to the sync calls."""
@@ -521,12 +560,8 @@ class ClaudeClient:
             blocks = list(message.content)
             result = LLMResult(text=_text_of(blocks), stop_reason=message.stop_reason or "", model=message.model,
                                source_urls=_collect_urls(blocks))  # fmt: skip
-            usage = _Usage()
-            usage.add(message.usage)
+            usage = self._record_batch_message(tag, reqs, cid, message)
             usage.fill(result)
-            # Errored, canceled, and expired batch items are not billed, so only succeeded items get a row.
-            req = reqs.get(cid) or LLMRequest(model=message.model, system="", user="", max_tokens=0)
-            self._record(tag, req, message.model, usage, batch=True, outcome=_outcome(message.stop_reason))
             _log_usage(f"{tag}:{cid}", result)
             try:
                 _raise_for_stop(message, f"{tag}:{cid}")
@@ -549,6 +584,59 @@ class ClaudeClient:
         else:
             results[cid] = LLMError(f"batch item {outcome.type}")
             retry.append(cid)
+
+    def _record_batch_message(self, tag: str, reqs: dict[str, LLMRequest], cid: str, message: Any) -> _Usage:
+        # Errored, canceled, and expired batch items are not billed, so only succeeded items get a row.
+        usage = _Usage()
+        usage.add(message.usage)
+        req = reqs.get(cid) or LLMRequest(model=message.model, system="", user="", max_tokens=0)
+        self._record(tag, req, message.model, usage, batch=True, outcome=_outcome(message.stop_reason))
+        return usage
+
+    async def settle_batches(self, max_wait_seconds: float) -> int:
+        """Write the llm_usage rows of batches this run stopped reading (Story 3.13).
+
+        A batch cancelled at its cutoff keeps the items that had already succeeded, and those are billed even
+        though the stage re-ran them sync. Waits up to `max_wait_seconds` in all for each batch to end, then
+        records every succeeded item not taken before. Returns the number of rows written. Never raises."""
+        written = 0
+        until = self._now() + timedelta(seconds=max_wait_seconds)
+        # Short requests and no SDK retries: this runs just before the Cloud Run task timeout, and a hung API
+        # (default 600 s timeout, 2 retries) would otherwise outlast it.
+        with_options = getattr(self._client, "with_options", None)
+        batches = (
+            with_options(timeout=SETTLE_REQUEST_TIMEOUT_SECONDS, max_retries=0)
+            if with_options
+            else self._client
+        ).messages.batches
+        for batch_id, unread in list(self._unread.items()):
+            try:
+                batch = await batches.retrieve(batch_id)
+                while batch.processing_status != "ended" and self._now() < until:
+                    await self._sleep(min(30.0, max((until - self._now()).total_seconds(), 0.0)))
+                    batch = await batches.retrieve(batch_id)
+                if batch.processing_status != "ended":
+                    log.warning("llm_usage: batch tag=%s id=%s still %s; its succeeded items are billed but not "
+                                "recorded (docs/runbooks/cost-reconciliation.md)",
+                                unread.tag, batch_id, batch.processing_status)  # fmt: skip
+                    continue
+                late = 0
+                async for item in await batches.results(batch_id):
+                    if item.custom_id in unread.seen:
+                        continue
+                    unread.seen.add(item.custom_id)
+                    if item.result.type == "succeeded":
+                        self._record_batch_message(
+                            unread.tag, unread.reqs, item.custom_id, item.result.message
+                        )
+                        late += 1
+                del self._unread[batch_id]
+                written += late
+                log.info("llm_usage: batch tag=%s id=%s settled; %d late rows for items that succeeded after we "
+                         "stopped reading", unread.tag, batch_id, late)  # fmt: skip
+            except anthropic.AnthropicError as exc:
+                log.warning("llm_usage: could not settle batch tag=%s id=%s: %s", unread.tag, batch_id, exc)
+        return written
 
     async def _finish_sync(
         self,
@@ -642,6 +730,9 @@ class LazyClaudeClient:
 
     async def complete(self, req: LLMRequest, *, tag: str) -> LLMResult:
         return await self._get().complete(req, tag=tag)
+
+    async def settle_batches(self, max_wait_seconds: float) -> int:
+        return await self._client.settle_batches(max_wait_seconds) if self._client is not None else 0
 
     async def run_batch(
         self,

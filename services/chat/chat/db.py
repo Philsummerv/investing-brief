@@ -16,6 +16,8 @@ from datetime import UTC, date, datetime
 from typing import Any, Literal, Protocol
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from chat.usage import UsageRow
+
 # Chat channels. Email chat was removed by PRD F8 (brief emails are no-reply); old rows may still say "email".
 Channel = Literal["web", "sms"]
 Role = Literal["user", "assistant"]
@@ -163,6 +165,9 @@ class Storage(Protocol):
         self, embedding: Sequence[float], *, topic: str | None, limit: int, corpus_version: str | None
     ) -> list[KbChunk]: ...
     def kb_replace_corpus(self, corpus_version: str, chunks: Sequence[NewKbChunk]) -> int: ...
+
+    # docs/CONTRACTS.md#llm-usage: one row per Claude call (Story 3.13).
+    def insert_llm_usage(self, row: UsageRow) -> None: ...
 
 
 # consents_subject_check (migration 20260916030000): a consent without a user is allowed only for an SMS
@@ -380,6 +385,17 @@ class PostgresStorage:
             ),
         )
 
+    def insert_llm_usage(self, row: UsageRow) -> None:
+        self._exec(
+            "insert into public.llm_usage (usage_date, stage, model, user_id, batch, input_tokens, output_tokens, "
+            "cache_read_tokens, cache_write_tokens, web_search_requests, cost_usd, outcome) "
+            "values (%s, %s, %s, %s, false, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                row.usage_date, row.stage, row.model, row.user_id, row.input_tokens, row.output_tokens,
+                row.cache_read_tokens, row.cache_write_tokens, row.web_search_requests, row.cost_usd, row.outcome,
+            ),
+        )  # fmt: skip
+
     # Consents & opt-outs
     def insert_consent(
         self,
@@ -508,6 +524,7 @@ class InMemoryStorage:
         self.consents: list[dict[str, Any]] = []
         self.kb: list[tuple[str, NewKbChunk]] = []
         self.kb_ingested_seq: dict[str, int] = {}  # stands in for max(created_at) per corpus_version
+        self.llm_usage: list[UsageRow] = []
         self._lock = threading.Lock()
 
     def add_profile(self, profile: Profile) -> Profile:
@@ -621,6 +638,10 @@ class InMemoryStorage:
 
     def set_email_unsubscribed(self, user_id: str, unsubscribed: bool) -> None:
         self.profiles[user_id].email_unsubscribed = unsubscribed
+
+    def insert_llm_usage(self, row: UsageRow) -> None:
+        with self._lock:
+            self.llm_usage.append(row)
 
     def _kb_rows(self, topic: str | None, corpus_version: str | None) -> list[tuple[int, NewKbChunk]]:
         present = {v for v, _ in self.kb}

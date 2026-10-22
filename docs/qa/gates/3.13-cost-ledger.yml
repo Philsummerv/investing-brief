@@ -1,0 +1,65 @@
+schema: 1
+story: '3.13'
+story_title: Every Claude dollar in the ledger
+gate: PASS
+status_reason: >-
+  Re-review PASS. The CONCERNS from the first review are fixed in 4b980a9, and the settle hardening in the follow-up
+  commit. One low item is left open, on another PR: PR #28's chat_service login must be granted INSERT on llm_usage
+  if it merges.
+reviewer: Quinn (Test Architect)
+updated: '2026-10-21'
+top_issues:
+- id: LEDGER-003
+  severity: low
+  finding: >-
+    Open PR #28 (chat_service least-privilege login) denies chat access to llm_usage. If it merges, every chat ledger
+    write fails. Chat now logs "ALERT llm_usage_not_recorded" (it emails the founder), so the failure is no longer
+    silent, but the spend would be missing from the ledger and the daily budget.
+  suggested_action: >-
+    In PR #28, grant insert on public.llm_usage to chat_service, add an RLS insert policy
+    `to chat_service with check (stage = 'chat' and batch = false)`, and update its pgTAP test. A note is posted on
+    PR #28 (issuecomment-6330740164).
+  refs:
+  - services/chat/chat/usage.py
+  - services/chat/chat/db.py
+  owner: chat-service / Architect
+closed_issues:
+- id: LEDGER-001
+  severity: medium
+  finding: The end-of-run batch settle could push research-analyze and research-compose past their Cloud Run task timeouts.
+  resolution: >-
+    4b980a9. run.settle_wait_seconds caps the wait at min(BATCH_SETTLE_MAX_SECONDS, the last stage deadline of the
+    job + BATCH_SETTLE_GRACE_MINUTES (2)). For analyze that is 05:47 at the latest (killed 05:50), and for compose
+    06:52 (killed 06:55). Test: test_settle_wait_never_runs_past_the_jobs_last_deadline_plus_grace.
+- id: LEDGER-002
+  severity: medium
+  finding: Dry runs lost their own budget gate (rows went only to Postgres).
+  resolution: >-
+    4b980a9. run.TeeLedger writes each dry-run row to both the in-memory snapshot (its BudgetGate still caps the run)
+    and Postgres. Both runbooks say that a real-Claude dry run counts toward today's LLM_DAILY_BUDGET_USD. Tests:
+    test_dry_run_rows_reach_both_the_snapshot_budget_gate_and_postgres, and
+    test_tee_ledger_writes_the_other_store_when_one_fails.
+- id: LEDGER-004
+  severity: low
+  finding: A batch item was marked read after its row was written, so settle could write it twice.
+  resolution: 4b980a9. _run_batch_lifecycle adds the cid to `seen` before _take_batch_item.
+- id: LEDGER-005
+  severity: low
+  finding: Story 5.1 still listed the old outcomes (refusal, guard_retry).
+  resolution: 4b980a9. The 5.1 bullet now reads ok, refused, truncated (the llm_usage_outcome_check values).
+- id: LEDGER-006
+  severity: low
+  finding: >-
+    Settle's Anthropic calls (batches.retrieve, results) used the SDK defaults (600 s timeout, 2 retries). A hung API
+    near 05:47 could overrun the 05:50 Cloud Run kill.
+  resolution: >-
+    Follow-up to 4b980a9. settle_batches uses client.with_options(timeout=30, max_retries=0), and settle_llm_usage
+    wraps it in asyncio.wait_for(wait + 60 s), which logs a WARNING on timeout. Tests:
+    test_settle_requests_are_short_and_not_retried, and test_a_hung_settle_is_stopped_with_a_warning.
+verified:
+- No double counting. Batch items are taken once (the seen set is updated before the row, and settle skips seen items). A partial stream row comes only from the final attempt. Truncation and pause_turn reruns are separate billed calls, each with its own row.
+- Chat writes one row per Messages API response, including tool-loop turns, pause_turn, and the guard retry. user_id comes from ctx.profile, batch is always false, cache read and write and web search are counted, and usage_date is the ET date. A failed write logs "ALERT llm_usage_not_recorded", and the user still gets an answer.
+- The price parity test parses both files with ast and compares the MODEL_PRICES arguments, WEB_SEARCH_USD_PER_1K, and the _price AST.
+- The call-site inventory (AC4) is complete: assistant.py, counsel_transcripts.py (manual, unlogged by design), and claude_client.py.
+- The stage constraint allows 'chat' (verified on the live database). No migration is needed.
+- CI on 4b980a9 passed (chat, research, integration, GitGuardian). web and e2e were skipped because there are no web changes.
