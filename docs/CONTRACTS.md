@@ -868,7 +868,9 @@ token counts (input, output, cache read, cache write), `web_search_requests`, `c
 `cost_usd` comes from a price table in code (per model, USD per million tokens), halved for batch
 requests, plus web search at a per-1,000-searches rate. `claude-opus-5` list price: input $5, output $25.
 Cache reads and writes, and web search, use the rates in the table. Keep the table in one module per
-service and update it when prices change.
+service and update it when prices change (chat's copy in `services/chat/chat/usage.py` is checked against research's by a test).
+
+Billed-but-unread paths are recorded too (Story 3.13): batch items that succeeded in a batch cancelled at its cutoff (written at the end of the run by `settle_batches`), the partial usage of a stream cancelled at a deadline or failed mid-stream, and `--dry-run` calls (written to Postgres). Reconciliation with the Console: docs/runbooks/cost-reconciliation.md.
 
 Budget rule (D4, D5): before each analyst call, `spent = sum(cost_usd) where usage_date = today`.
 - `spent ≥ 0.8 × LLM_DAILY_BUDGET_USD`: alert `budget_80` (once per day).

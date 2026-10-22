@@ -123,6 +123,25 @@ def build_llm(settings: Settings, storage: Storage | None = None) -> LLMClient:
     return LazyClaudeClient(settings, recorder=recorder)
 
 
+async def settle_llm_usage(llm: LLMClient, settings: Settings) -> None:
+    """Story 3.13: ledger rows for batch items billed after the stage stopped reading their batch."""
+    settle = getattr(llm, "settle_batches", None)
+    if settle is None:
+        return
+    try:
+        await settle(settings.batch_settle_max_seconds)
+    except Exception:
+        log.exception("llm_usage: settling unread batches failed")
+
+
+def open_dry_run_ledger(args: argparse.Namespace, settings: Settings) -> Storage | None:
+    """A dry run works on an in-memory snapshot, but its Claude calls are real and billed, so their llm_usage rows
+    still go to Postgres (Story 3.13). None without a real ledger to write to, or without real Claude."""
+    if not args.dry_run or args.fixtures or not settings.database_url or settings.research_fake_llm:
+        return None
+    return PostgresStorage(settings.database_url)
+
+
 def build_senders(settings: Settings, http: httpx.AsyncClient) -> Senders:
     if settings.research_fake_senders:
         from research.testing import require_test_seams_allowed
@@ -489,6 +508,7 @@ async def run_pipeline(
                     run.partial = bool(report.failed)
                     exit_code = 1 if report.failed else 0
     finally:
+        await settle_llm_usage(llm, settings)
         if owns_http:
             await http.aclose()
     return exit_code
@@ -512,12 +532,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise SystemExit("UNSUBSCRIBE_SIGNING_SECRET is required to render emails")
     run_date = resolve_date(args.date)
     storage = open_storage(args, settings, run_date)
+    ledger = open_dry_run_ledger(args, settings)
     try:
-        return asyncio.run(run_pipeline(args, settings, storage, build_llm(settings, storage), now=args.now))
+        llm = build_llm(settings, ledger or storage)
+        return asyncio.run(run_pipeline(args, settings, storage, llm, now=args.now))
     finally:
-        close = getattr(storage, "close", None)
-        if close:
-            close()
+        for opened in (storage, ledger):
+            close = getattr(opened, "close", None)
+            if close:
+                close()
 
 
 if __name__ == "__main__":

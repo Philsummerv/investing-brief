@@ -136,6 +136,7 @@ def env() -> Iterator[dict[str, Any]]:
         _sql(conn, "delete from public.kb_chunks where corpus_version like 'pytest-%%'")
         _sql(conn, "delete from public.ticker_digests where symbol = any(%s)", (list(SYMBOLS),))
         _sql(conn, "delete from public.consents where user_id in (%s, %s) or channel_address = %s", (a, b, b_phone))
+        _sql(conn, "delete from public.llm_usage where user_id in (%s, %s)", (a, b))
         _sql(conn, "delete from auth.users where id in (%s, %s)", (a, b))
         _sql(conn, "delete from public.securities where symbol = any(%s)", (list(SYMBOLS),))
         conn.close()
@@ -320,6 +321,15 @@ def test_web_chat_endpoint_answers_through_postgres(env, settings) -> None:
     assert rows[0][3] == "What is a dividend?"
     assert rows[1][4] == "claude-opus-5" and rows[1][5] == "ok"
     assert r.json()["reply"] == rows[1][3]
+    # Story 3.13: the model call is in the ledger (the stage check constraint allows 'chat').
+    usage = _sql(
+        env["conn"],
+        "select stage, model, batch, input_tokens, output_tokens, cache_read_tokens, cost_usd, outcome "
+        "from public.llm_usage where user_id = %s",
+        (a,),
+    )
+    assert [u[:6] + (u[7],) for u in usage] == [("chat", "claude-opus-5", False, 100, 20, 50, "ok")]
+    assert usage[0][6] > 0
 
     unknown = client.post(
         "/chat",

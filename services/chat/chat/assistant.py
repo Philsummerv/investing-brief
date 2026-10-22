@@ -27,6 +27,7 @@ from chat.policy import (
 )
 from chat.rate_limit import check_daily_limit, limit_reached_text
 from chat.tools import TOOL_DEFINITIONS, ToolContext, execute_tool
+from chat.usage import UsageRecorder
 
 log = logging.getLogger(__name__)
 
@@ -120,8 +121,11 @@ def run_agent(
     max_iterations: int = 6,
     max_tokens: int = 8000,
     effort: str = "medium",
+    on_response: Callable[[Any], None] | None = None,
 ) -> AgentResult:
-    """Manual tool loop: full response.content goes back each turn, all tool_results in one user message."""
+    """Manual tool loop: full response.content goes back each turn, all tool_results in one user message.
+
+    `on_response` sees every Messages API response (each one is billed), for the llm_usage ledger."""
     msgs = list(messages)
     result = AgentResult(text="", model=None, stop_reason=None)
     for iteration in range(max_iterations):
@@ -138,6 +142,8 @@ def run_agent(
             cache_control={"type": "ephemeral"},
             **fallback_kwargs(model),
         )
+        if on_response is not None:
+            on_response(response)
         prompt_tokens, output_tokens = _usage_tokens(response.usage)
         result.input_tokens += prompt_tokens
         result.output_tokens += output_tokens
@@ -279,14 +285,19 @@ class Assistant:
         *,
         embedder: Embedder | None = None,
         now: Callable[[], datetime] | None = None,
+        recorder: UsageRecorder | None = None,
     ) -> None:
         self.storage = storage
         self.client = client
         self.settings = settings
         self.embedder = embedder
         self._now = now or (lambda: datetime.now(UTC))
+        # docs/CONTRACTS.md#llm-usage: every chat model call is a `stage='chat'` row. It counts toward the shared
+        # daily total (LLM_DAILY_BUDGET_USD) but is never blocked by it; chat is capped per user per day instead.
+        self.recorder = recorder or UsageRecorder(storage, now=self._now)
 
     def _run(self, system: list[dict[str, Any]], messages: list[dict[str, Any]], ctx: ToolContext) -> AgentResult:
+        user_id = ctx.profile.user_id
         return run_agent(
             self.client,
             model=self.settings.model_chat,
@@ -296,6 +307,7 @@ class Assistant:
             max_iterations=self.settings.chat_max_iterations,
             max_tokens=self.settings.chat_max_tokens,
             effort=self.settings.chat_effort,
+            on_response=lambda response: self.recorder.record(response, user_id=user_id),
         )
 
     def respond(self, user: Profile, channel: Channel, text: str) -> Reply:
