@@ -47,6 +47,7 @@ from research.models import (
     Coverage,
     Holding,
     MarketDigest,
+    MarketSection,
     Profile,
     SectionItem,
     TickerDigest,
@@ -70,8 +71,9 @@ WATCHLIST_MIN_MATERIALITY = 3
 UPCOMING_DAYS = 14
 MAX_UPCOMING = 6
 SMS_TARGET_CHARS = 200
-# Story 4.15: the index moves come from our own quote feed (macro.index_quotes); the code-built line credits it.
-INDEX_DATA_CREDIT = "quote data: Finnhub"
+# Story 4.15: the index moves come from our own quote feed (macro.index_quotes); the code-built line credits it, by
+# MARKET_DATA_PROVIDER (QA L2).
+MARKET_DATA_CREDITS = {"finnhub": "Finnhub", "stub": "test quotes"}
 
 _COMMON_FIELD_RULES = f"""\
 - `title`: use the exact title given in the request.
@@ -208,6 +210,8 @@ class ComposeContext:
     themes: list[BriefTheme] = field(default_factory=list)
     # Story 8.2: the stored filing-change summaries behind this reader's filing items (reviewer and rewriter evidence).
     evidence_filing_changes: list[dict[str, Any]] = field(default_factory=list)
+    # Story 4.15: who the code-built market line credits for the index quotes (from MARKET_DATA_PROVIDER).
+    market_data_credit: str = "Finnhub"
 
 
 def learning_note_enabled(profile: Profile) -> bool:
@@ -573,6 +577,10 @@ def context_for(
     )
     if ctx is not None and settings.feature_visible_to("themes", profile.email):
         ctx.themes = build_themes(ctx.holdings, load_shared_context(storage, run_date, settings))
+    if ctx is not None:
+        ctx.market_data_credit = MARKET_DATA_CREDITS.get(
+            settings.market_data_provider, settings.market_data_provider
+        )
     return ctx
 
 
@@ -750,13 +758,29 @@ def code_intro(brief: Brief) -> str:
     return f"Today's brief has news on {_names(symbols)}."
 
 
-def code_market_summary(market: MarketDigest | None) -> str:
+def code_market_summary(market: MarketDigest | None, credit: str = "Finnhub") -> str:
     """Story 4.15 AC4: the market line built by code from the index quotes, credited to their source. "" when there
     are no quotes (the web page hides an empty market overview; the email doesn't show it)."""
     if market is None or not market.indices:
         return ""
     moves = ", ".join(f"{m.name} {m.change_pct:+.2f}%" for m in market.indices)
-    return f"Latest session moves for major index funds ({INDEX_DATA_CREDIT}): {moves}."
+    return f"Latest session moves for major index funds (quote data: {credit}): {moves}."
+
+
+def safe_market(market: MarketSection, ctx: ComposeContext) -> MarketSection:
+    """Story 4.15 AC4: only the market digest's own URLs count; a summary citing none of them is replaced by the
+    code-built, credited index line."""
+    urls = [u for u in dict.fromkeys(market.source_urls) if u in ctx.market_urls]
+    if not urls:
+        return MarketSection(summary=code_market_summary(ctx.market, ctx.market_data_credit), source_urls=[])
+    return market.model_copy(update={"source_urls": urls})
+
+
+def safe_intro(brief: Brief, ctx: ComposeContext) -> Brief:
+    """Story 4.15 AC4: in format_only, an empty intro or one about "your holdings" is replaced by the code intro."""
+    if ctx.mode == "format_only" and (not brief.intro.strip() or PERSONAL_REFERENCE.search(brief.intro)):
+        return brief.model_copy(update={"intro": code_intro(brief)})
+    return brief
 
 
 def code_teaser(holdings: Sequence[BriefHolding]) -> str:
@@ -814,16 +838,11 @@ def finalize_brief(output: ComposerOutput | Brief, ctx: ComposeContext, base: Br
                 event_date=top.event_date,
             )
         )
-    market_urls = [u for u in dict.fromkeys(output.market.source_urls) if u in ctx.market_urls]
-    market = output.market.model_copy(update={"source_urls": market_urls})
-    if not market_urls:
-        # Story 4.15 AC4: a market summary citing nothing is replaced by the code-built, credited index line.
-        market = market.model_copy(update={"summary": code_market_summary(ctx.market)})
     teaser = _trim(getattr(output, "email_teaser", "") or "", EMAIL_TEASER_MAX) or code_teaser(holdings)
     brief = Brief(
         title=ctx.title,
         intro=output.intro,
-        market=market,
+        market=safe_market(output.market, ctx),
         items=items,
         quiet_holdings=ctx.quiet
         + [COVERAGE_UNAVAILABLE_QUIET.format(symbol=s) for s in ctx.coverage_unavailable],
@@ -834,10 +853,7 @@ def finalize_brief(output: ComposerOutput | Brief, ctx: ComposeContext, base: Br
         holdings=holdings,
         themes=ctx.themes,
     )
-    if ctx.mode == "format_only" and (not brief.intro.strip() or PERSONAL_REFERENCE.search(brief.intro)):
-        # Story 4.15 AC4: an intro about "your holdings" is replaced by the code-built, impersonal one.
-        brief = brief.model_copy(update={"intro": code_intro(brief)})
-    return brief
+    return safe_intro(brief, ctx)
 
 
 def apply_rewrites_map(

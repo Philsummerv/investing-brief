@@ -205,24 +205,41 @@ DIRECTIVE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 # Story 4.15: a format_only brief never refers to the reader's own holdings or portfolio (the 2026-10-19 intro, "Several
 # of your holdings are in focus this week"). Checked on the framing text the model writes.
 PERSONAL_REFERENCE = re.compile(
-    r"\byour\s+(?:own\s+|other\s+)?(?:holdings?|portfolio|positions?|investments?|shares|stocks|accounts?)\b"
-    r"|\byou\s+(?:own|hold)\b",
+    r"\byour\s+(?:own\s+|other\s+)?(?:holdings?|portfolio|positions?|investments?|shares|stocks|accounts?"
+    r"|watch\s?list)\b"
+    r"|\byou\s+(?:own|hold)\b"
+    r"|\b(?:stocks?|shares|names|companies|symbols|securities|tickers)\s+(?:that\s+)?you\s+"
+    r"(?:follow|own|hold|track|watch)\b",
     re.I,
 )
 PERSONAL_FIELDS = ("intro", "market.summary", "email_teaser", "sms_text")
 # Story 4.15: an estimate in an upcoming-event line has no source of its own (2026-10-19: "consensus EPS estimate
-# approximately $3.10"). Code removes the clause; the event and its date stay.
+# approximately $3.10"). Code cuts the event before its first estimate clause; the event and its date stay. Event
+# names such as "Investor and Analyst Day" or "Guidance update" are not estimates (QA M2).
 ESTIMATE_WORDS = re.compile(
-    r"\b(?:consensus|estimates?|estimated|forecasts?|projected|guidance|analysts?)\b", re.I
+    r"\b(?:consensus|estimates?|estimated|forecasts?|projected|projections?)\b"
+    r"|\b(?:analysts?|the\s+street|street)\s+(?:expect|estimate|forecast|project|see|anticipate|predict)"
+    r"|\bguidance\s+(?:of|for|calls?\s+for|range)\b"
+    r"|\bexpected\s+(?:EPS|earnings\s+per\s+share|revenue|sales|profit)\b"
+    r"|\b(?:EPS|revenue|sales)\s+(?:expected|seen)\b",
+    re.I,
 )
-_EVENT_CLAUSE = re.compile(r"\s*[,;]\s*|\s+[-–—]\s+")
+# Clause breaks: a semicolon, a dash between spaces, or a comma that is not a thousands separator ("$1,250").
+_EVENT_CLAUSE = re.compile(r"\s*;\s*|\s+[-–—]\s+|(?<!\d),\s*|,(?!\d)\s*")
 
 
 def clean_event(text: str) -> str:
-    """An upcoming event without its estimate clauses ("" when nothing else is left)."""
+    """An upcoming event cut before its first estimate clause ("" when it starts with one). Everything from the
+    estimate on goes, so no bare figure is left behind ("..., analysts expect EPS of $2.10, up 5%")."""
     if not ESTIMATE_WORDS.search(text):
         return text
-    return ", ".join(p for p in _EVENT_CLAUSE.split(text) if p.strip() and not ESTIMATE_WORDS.search(p))
+    kept: list[str] = []
+    for part in _EVENT_CLAUSE.split(text):
+        if ESTIMATE_WORDS.search(part):
+            break
+        if part.strip():
+            kept.append(part.strip())
+    return ", ".join(kept)
 
 
 @dataclass(frozen=True)

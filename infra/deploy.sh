@@ -206,7 +206,7 @@ validate_env() {
     CHAT_DAILY_MESSAGE_CAP | CHAT_SMS_DAILY_MESSAGE_CAP | BATCH_FALLBACK_MARGIN_MINUTES) [[ "$value" =~ ^[0-9]+$ ]] ;;
     SECTOR_WAKE_MIN_IMPORTANCE | REVIEW_MIN_IMPORTANCE_TO_SEND) [[ "$value" =~ ^[1-5]$ ]] ;;
     REVIEW_MAX_ROUNDS) [[ "$value" =~ ^[1-6]$ ]] ;;
-    REVIEW_MIN_ITEMS_TO_SEND) [[ "$value" =~ ^[0-9]$ ]] ;;
+    REVIEW_MIN_ITEMS_TO_SEND) [[ "$value" =~ ^[1-9]$ ]] ;;
     LLM_DAILY_BUDGET_USD | FINNHUB_MIN_INTERVAL_SECONDS) [[ "$value" =~ ^[0-9]+([.][0-9]+)?$ ]] ;;
     *) [[ "$value" != *"|"* ]] ;;
   esac || {

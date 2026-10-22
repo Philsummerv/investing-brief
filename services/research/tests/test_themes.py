@@ -627,11 +627,10 @@ async def test_other_failures_still_flag_the_brief_as_before() -> None:
     timing = {"passed": False, "violations": [{"rule": "timing_call", "field": "intro", "excerpt": "now",
                                                 "explanation": "Timing."}], "summary": "Timing."}  # fmt: skip
     # Round 1 rebuilds the intro by code; the same objection to the code-built intro gets the one rewrite (Story 4.15:
-    # in any round), whose intro is rebuilt again; the fourth and last round still objects, so the brief is held.
-    llm = FakeLLM(_router([timing] * 4, output().model_dump(mode="json")))
+    # in any round), which keeps the code-built intro (QA M1); the third objection can't be fixed, so it is held.
+    llm = FakeLLM(_router([timing] * 3, output().model_dump(mode="json")))
     assert await review(storage, llm, settings, RUN_DATE, [prof], use_batch=False) == {USER_ID: "flagged"}
-    tags = [t.split(":")[0] for t in llm.tags()]
-    assert tags == ["review", "re-review", "rewrite", "final-review", "final-review"]
+    assert [t.split(":")[0] for t in llm.tags()] == ["review", "re-review", "rewrite", "final-review"]
 
 
 # --- AC5: where it shows ----------------------------------------------------------------------------------------

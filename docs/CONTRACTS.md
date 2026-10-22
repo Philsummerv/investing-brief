@@ -996,28 +996,38 @@ Nothing is ever sent that has not passed a full review round; what changed is ho
 - *Code fixes before the review is spent.* Before each round, every pre-check finding code can place is fixed by the
   trim above, and the review sees the fixed brief. The pre-check now also finds: a market summary with no source that
   is not the code-built index line; in `format_only`, "your holdings", "your portfolio", "you own" and the like in
-  `intro`, `market.summary`, `email_teaser` or `sms_text`; and an estimate ("consensus", "estimate", "forecast",
-  "guidance", "analysts") in an `upcoming[N].event`.
+  `intro`, `market.summary`, `email_teaser` or `sms_text` (also "your watchlist", "stocks you follow"); and an estimate
+  ("consensus", "estimate", "forecast", "analysts expect", "guidance of", "EPS expected") in an `upcoming[N].event`.
+  Event names such as "Investor and Analyst Day" or "Guidance update" are not estimates.
 - *Root causes fixed at compose.* A `market.summary` that cites none of the market digest's sources is replaced by a
   code-built line from `market_digests.indices`, credited to the quote feed ("Latest session moves for major index
-  funds (quote data: Finnhub): S&P 500 (SPY) -1.11%, ..."); the reviewer is told that such figures need no URL. In
+  funds (quote data: Finnhub): S&P 500 (SPY) -1.11%, ..."; the credit follows `MARKET_DATA_PROVIDER`); the reviewer is
+  told that such figures need no URL. An index whose move is unknown (no change and no previous close) or whose quote
+  is more than 4 days old is left out of the line. In
   `format_only`, an intro about the reader's own holdings is replaced by the code intro ("Today's brief has news on
-  AAPL, NVDA and TSM."). Estimate clauses are removed from upcoming events by code (the event and date stay). Code
+  AAPL, NVDA and TSM."). An upcoming event is cut before its first estimate clause by code (the event and date stay;
+  commas inside numbers such as "$1,250" are not clause breaks). Code
   templates never say "your holdings" ("No new company news in today's brief.").
 - *Safer wording for flagged items.* While the brief's one rewrite is unused (`REVIEW_ITEM_REWRITE_ENABLED`, default
   true), flagged holding items go to the rewrite (MODEL_COMPOSER, the cheap model) after code has fixed everything
   else; only the flagged items' `item_rewrites` are taken (same guardrails as compose: sources, section and importance
   never change), and a flagged item it doesn't re-word is dropped. A failed rewrite drops the items instead of holding
-  the brief. Later rounds drop. The full rewrite (a violation code can't place) may now be spent in any round.
+  the brief. Later rounds drop. The full rewrite (a violation code can't place) may now be spent in any round; it
+  only re-words the brief it was given (intro, market, learning note, item wording by that brief's refs): holdings,
+  items, upcoming events and quiet list stay as they were, so a part dropped earlier never comes back, and a part
+  code already rebuilt stays code-built.
 - *A flagged market summary* becomes the code-built index line (or is blanked when it already is that line).
 - *Rounds.* At most `REVIEW_MAX_ROUNDS` (default 4, was 3) review rounds and 1 rewrite per brief; tags `review`,
-  `re-review`, then `final-review`; notes `first` ... `fourth`.
+  `re-review`, then `final-review`; notes `first` ... `fourth`. Only the first round may use the Batches API; the
+  rewrite and later rounds run directly, and none starts at or after the review deadline (the brief is left
+  `pending`, `review_notes.review_deadline`).
 - *Worth sending.* A brief that lost news items is still sent only while it keeps at least `REVIEW_MIN_ITEMS_TO_SEND`
-  (default 2) items, or one rated `REVIEW_MIN_IMPORTANCE_TO_SEND` (default 4) or higher; a brief that lost none is
+  (default 2, at least 1) items, or one rated `REVIEW_MIN_IMPORTANCE_TO_SEND` (default 4) or higher; a brief that lost none is
   judged as at compose. Otherwise it is held with no further review.
 - *Notes.* `review_notes.rewritten_items` (`[{ref, field, rule}]`) lists re-worded items; `review_notes.held` says why a
   brief was held (`out_of_rounds`, `not_fixable`, `rewrite_failed`, `not_worth_sending`). A published brief with
-  dropped or re-worded parts logs a warning naming them; a held brief raises one `brief_flagged` alert as before.
+  dropped or re-worded parts logs a warning naming them; a held brief raises one `brief_flagged` alert as before, and
+  a brief left `pending` after the review stage raises one too (dedupe key `<date>:<user>:pending`).
 
 **Delay notice (O1).** On the deliverer tick where a flagged brief with `release_action is null` is due
 (the user's `delivery_time` has arrived), the deliverer sends a short, content-free notice instead, once

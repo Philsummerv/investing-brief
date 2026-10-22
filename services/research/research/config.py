@@ -255,7 +255,7 @@ class Settings(BaseSettings):
     # REVIEW_MIN_ITEMS_TO_SEND news items left, or one rated REVIEW_MIN_IMPORTANCE_TO_SEND or higher.
     review_max_rounds: int = Field(default=4, ge=1, le=6)
     review_item_rewrite_enabled: bool = True
-    review_min_items_to_send: int = Field(default=2, ge=0)
+    review_min_items_to_send: int = Field(default=2, ge=1)  # QA L1: a brief with no items left is never sent
     review_min_importance_to_send: int = Field(default=4, ge=1, le=5)
     # Batches stop being polled, and analysts stop being dispatched, this long before the deadline.
     batch_fallback_margin_minutes: float = 10.0

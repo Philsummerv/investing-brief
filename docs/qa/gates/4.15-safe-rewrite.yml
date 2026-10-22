@@ -1,0 +1,196 @@
+schema: 1
+story: '4.15'
+story_title: Fix the flagged parts with safer wording and send, instead of holding the brief
+gate: CONCERNS
+status_reason: >-
+  Review of 757f41c (PR #56). The founder's hard rule holds: no brief is marked ready unless the exact final content
+  passed a full review (pre-check and LLM). Checked by reading every path and by a random probe of 1,500 runs (reviewer
+  passes, fails, errors and bad JSON; rewrite success, refusal, deadline and bad JSON; 1-6 rounds; both rewrite
+  settings; thresholds 0-3). It found no case of a ready brief that differs from its last passing review, no more than
+  REVIEW_MAX_ROUNDS reviews, never more than 1 rewrite, and no crashes. CI is green. Locally 870 passed; the 1 failure
+  and 3 errors are in test_claude_auth.py (missing local Google auth setup), not related to this PR. CONCERNS because of
+  M1: a late full rewrite brings back parts that were already dropped, so review_notes then lists as "dropped" a part
+  that was sent. That content is still reviewed again before sending. M2 (clean_event leaves bits of numbers behind) is
+  a content-quality problem, not a safety one.
+reviewer: Quinn (Test Architect)
+updated: '2026-10-21'
+top_issues:
+- id: M1
+  severity: medium
+  finding: >-
+    The full rewrite may now run in any round (4.14: round 1 only). finalize_brief rebuilds holdings and upcoming events
+    from the compose context and lays the base brief's wording on top by position. After an earlier drop the positions
+    have shifted, so everything already dropped comes back, and earlier re-wordings at shifted positions are lost
+    ("rewrite: skipped"). Reproduced twice. (a) Round 1 flags upcoming[0].event, so it is dropped. Round 2 flags
+    `title`, which code can't place, so the full rewrite runs. The event is back in the sent brief. (b) With
+    REVIEW_ITEM_REWRITE_ENABLED=false: round 1 flags NVDA.sector.0, so it is dropped. Round 2 flags `title`, the full
+    rewrite runs, and NVDA.sector.0 is back. In both runs review_notes.dropped still lists the part. The brief is
+    reviewed again before sending, so the hard rule holds. But content the reviewer already rejected gets a second
+    chance, and what the founder sees in the notes is wrong (AC6).
+  suggested_action: >-
+    After finalize_brief in the full-rewrite path, apply the earlier drops again: remove holding items and upcoming
+    events named in notes["dropped"], matched by symbol and headline/event, not by position. Or: only allow the full
+    rewrite when nothing has been dropped yet, and hold as not_fixable otherwise. Add a test: drop in round 1, then an
+    unplaceable violation in round 2, and check the dropped part is absent from the stored brief.
+  refs:
+  - services/research/research/agents/reviewer.py:922
+  - services/research/research/agents/reviewer.py:947
+  - services/research/research/agents/composer.py:772
+  owner: research-service
+- id: M2
+  severity: medium
+  finding: >-
+    clean_event splits on every comma, including the comma inside a number, and keeps any piece without an estimate
+    word. Seen: "Q3 earnings; consensus revenue $1,250 million" becomes "Q3 earnings, 250 million". "Earnings call -
+    analysts expect EPS of $2.10, up 5%" becomes "Earnings call, up 5%". So a bare figure with no source can stay in.
+    It also removes real events completely: "Investor and Analyst Day" and "Guidance update at annual meeting" become
+    "" and are dropped. It also misses estimate wording without these words ("EPS expected $3.10", "Street sees EPS of
+    $3.10"); the LLM review still catches those.
+  suggested_action: >-
+    Do not split on a comma between digits (for example (?<!\d),|,(?!\d)). Drop the whole event, or keep only the first
+    piece, when a leftover piece has a digit or %. Leave "analyst(s)" and "guidance" alone when they are part of an
+    event name (Analyst Day, guidance call); a simple fix is to strip only pieces that also contain a $ or a number. Add
+    the cases above as tests.
+  refs:
+  - services/research/research/policy.py:215
+  - services/research/research/policy.py:218
+  owner: research-service
+- id: L1
+  severity: low
+  finding: >-
+    REVIEW_MIN_ITEMS_TO_SEND accepts 0 (config ge=0, deploy.sh ^[0-9]$). With 0, a brief that lost every item is sent
+    with only "No new company news". A test uses 0 on purpose (test_reviewer.py:147).
+  suggested_action: >-
+    Fine as an off switch. Write in .env.example that 0 means "send even if every item was dropped", or require 1 or
+    more in production.
+  refs:
+  - services/research/research/config.py:258
+  owner: research-service
+- id: L2
+  severity: low
+  finding: >-
+    The market line credit is fixed to "quote data: Finnhub" whatever MARKET_DATA_PROVIDER says. The quote's as_of time
+    is not kept, so how old the numbers are is never checked. "Latest session" is still true for a pre-market run. When
+    Finnhub sends no dp and no previous close, change_pct is 0.0 and the line shows "+0.00%" when the real move is
+    unknown (finnhub.py:89). Sign and two-decimal rounding are right, a missing index is left out, and no quotes at all
+    gives an empty line.
+  suggested_action: >-
+    Derive the credit from the provider setting. In index_quotes, skip a quote with no dp and no previous close instead
+    of showing 0.00%.
+  refs:
+  - services/research/research/agents/composer.py:74
+  - services/research/research/agents/composer.py:758
+  - services/research/research/collect/finnhub.py:89
+  owner: research-service
+- id: L3
+  severity: low
+  finding: >-
+    Data license (flag only, not blocking): the brief now names Finnhub on the page as the source of the index numbers
+    it shows. Finnhub's free plan is for personal use. Showing its data to paying or beta readers needs display rights,
+    and this is already on the go-live data-license list. Naming the source makes the use visible but changes nothing
+    else.
+  suggested_action: Keep on the data-license list. Cover it in the counsel and vendor decision before public launch.
+  refs:
+  - services/research/research/agents/composer.py:74
+  owner: founder
+- id: L4
+  severity: low
+  finding: >-
+    Timing: a brief can now need up to 5 model calls one after another (4 reviews and 1 rewrite) before the 06:50
+    deadline. Each batch round waits until deadline minus 10 minutes before falling back to direct calls. A slow batch
+    in round 1 pushes the later rounds past 06:50, and the brief is left "pending": safe (not sent), but the reader gets
+    nothing and no brief_flagged alert goes out (the stage counts it as unreviewed). Before this change the most was 4.
+  suggested_action: >-
+    Think about sending rounds 2 and later as direct calls (use_batch=False). They are few and small, so the half-price
+    batch discount saves little there. Or alert the founder on "pending" briefs as well.
+  refs:
+  - services/research/research/agents/reviewer.py:849
+  owner: research-service
+- id: L5
+  severity: low
+  finding: >-
+    PERSONAL_REFERENCE misses some ways of saying it ("your watchlist", "the stocks you follow", "you're invested in").
+    The LLM review is still the backstop. The web app's own labels ("Your holdings with news", "A quiet day for your
+    holdings") are fixed page text, not brief content, so they are outside this story.
+  suggested_action: Add watchlist and "you follow" to the regex later.
+  refs:
+  - services/research/research/policy.py:207
+  owner: research-service
+verified:
+- >-
+  Every path to ready goes through ready(), which is called only on outcome.passed for current[uid]. current[uid] is the
+  exact brief review_round checked (the pre-check and the LLM both saw it), and _mark_ready stores that same brief. The
+  random probe compared the stored brief with the last review request in 1,500 runs and found no difference.
+- >-
+  Error paths never send. A reviewer error or bad JSON leaves the brief pending (draft). A failed item rewrite drops the
+  items and they go to another review. A failed full rewrite is held (rewrite_failed). A deadline on the rewrite leaves
+  it pending. A batch that could not start gives every brief an LLMError, so pending. A failure in the last round is
+  held (out_of_rounds), and no rewrite is made after the last review.
+- >-
+  Rewrites: only item_rewrites for refs that were flagged are used (apply_item_rewrites with a filtered map). Sources,
+  section, category and importance stay the same (_rewritten). Every other field the model returns is ignored. Code
+  checks each re-worded item first (the pre-check runs before every round, so a re-wording with directive wording is
+  dropped) and then the full LLM review checks it, so new unsourced claims can't slip through.
+- >-
+  Worth sending: counts the items still in the brief (all holding sections; featured items for briefs from before
+  v0.5) against the stored compose brief. Items already reported never reach the brief (Story 3.12), so they are not
+  counted. Losing nothing (only the intro, teaser or market rebuilt) is always sent. Zero items at compose is sent as
+  before. Every item dropped gives not_worth_sending with no further review. Checked at the start of every round, after
+  the pre-check fixes.
+- >-
+  Code templates (code_intro, code_teaser, code_teaser_text) never say "your holdings". They are built from news_symbols
+  / has_news, so they can't say "no news" when items remain (the Oct 13 problem).
+- >-
+  Cost is bounded: at most REVIEW_MAX_ROUNDS (4, configurable 1-6) reviews and 1 rewrite per brief. The rewrite runs on
+  MODEL_COMPOSER (claude-haiku-4-5). Pre-check fixes cost no model call.
+- >-
+  brief_flagged still fires for every held brief (not_worth_sending, out_of_rounds, not_fixable, rewrite_failed and the
+  render check). review_notes.held, rewritten_items, dropped and rebuilt are written, and a warning is logged when a
+  brief is sent with parts dropped or re-worded.
+- >-
+  PR #55 merges cleanly with this branch (git merge-tree shows no conflicts). #55 counts "final-review" as "review" in
+  the cost ledger, and this PR still uses "final-review" for rounds 3 and 4, so the two agree. Both PRs edit
+  CONTRACTS.md, config.py and run.py, but in different places.
+missing_tests:
+- A full rewrite after an earlier drop (M1).
+- clean_event with numbers that contain commas, "Analyst Day", and "guidance call" (M2).
+- A reviewer error or deadline in the round after an item rewrite (pending, not sent), and REVIEW_MAX_ROUNDS=1.
+dev_fixes:
+  updated: '2026-10-21'
+  by: James (Dev)
+  note: Fixes for the CONCERNS above, for QA to re-check. The gate value is left for QA to change.
+  items:
+  - id: M1
+    fix: >-
+      The full rewrite no longer goes through finalize_brief. _merge_full_rewrite lays its wording onto the brief it was
+      given: intro, market (through safe_market), learning note (only if the brief still has one) and item wording by
+      that brief's refs. Holdings, featured items, upcoming events and the quiet list stay as they were, parts code
+      already rebuilt stay code-built, and themes follow the review context. A part dropped earlier can't come back.
+    tests: test_a_late_full_rewrite_does_not_bring_back_a_dropped_event, test_a_late_full_rewrite_does_not_bring_back_a_dropped_item
+  - id: M2
+    fix: >-
+      clean_event cuts the event before its first estimate clause, so nothing after it is left behind. A comma inside a
+      number is not a clause break. ESTIMATE_WORDS now needs estimate wording ("analysts expect", "guidance of", "EPS
+      expected", "Street sees"), so "Investor and Analyst Day" and "Guidance update at annual meeting" are kept.
+    tests: test_estimate_cleaning_keeps_event_names_and_leaves_no_figures
+  - id: L1
+    fix: REVIEW_MIN_ITEMS_TO_SEND must be 1 or more (config ge=1, deploy.sh ^[1-9]$).
+    tests: test_review_min_items_to_send_must_be_at_least_one
+  - id: L2
+    fix: >-
+      The credit follows MARKET_DATA_PROVIDER (ComposeContext.market_data_credit). index_quotes leaves out a quote with
+      no previous close and no change, and one more than 4 days old (as_of). Quotes with no timestamp are kept.
+    tests: test_the_market_line_credits_the_configured_provider, test_index_quotes_leave_out_unknown_and_stale_moves
+  - id: L4
+    fix: >-
+      Only round 1 may use a batch. The rewrite and rounds 2 and later run directly, and a later round never starts at
+      or after the review deadline: the brief is left pending (review_notes.review_deadline). Every pending brief after
+      the review stage raises a brief_flagged alert with key <date>:<user>:pending.
+    tests: test_review_rounds_share_the_review_deadline, test_later_rounds_stop_at_the_review_deadline_and_the_founder_is_told
+  - id: L5
+    fix: PERSONAL_REFERENCE adds "your watchlist" and "stocks/names/companies ... you follow/own/hold/track/watch".
+    tests: test_personal_references_cover_watchlists_and_stocks_you_follow
+  - id: missing_tests
+    fix: Added a reviewer outage after an item rewrite (pending) and REVIEW_MAX_ROUNDS=1 (held, no rewrite).
+    tests: test_a_review_outage_after_an_item_rewrite_leaves_the_brief_pending, test_one_review_round_holds_a_failing_brief_without_a_rewrite
+  label_note: Rounds 3 and 4 still use the "final-review" tag, which PR #55's cost ledger counts as "review".

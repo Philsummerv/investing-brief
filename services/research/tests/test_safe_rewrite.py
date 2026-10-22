@@ -303,4 +303,144 @@ def test_a_flagged_market_summary_becomes_the_index_line_then_empty() -> None:
 
 def test_the_reviewer_is_asked_for_every_violation_and_knows_the_index_credit() -> None:
     assert "list every violation you find in this one pass" in REVIEWER_SYSTEM_FORMAT_ONLY
-    assert '"quote data: Finnhub"' in REVIEWER_SYSTEM_FORMAT_ONLY
+    assert '"quote data: Finnhub"' in REVIEWER_SYSTEM_FORMAT_ONLY  # the example in the prompt
+
+
+# --- QA fixes -----------------------------------------------------------------------------------------------------
+
+
+async def test_a_late_full_rewrite_does_not_bring_back_a_dropped_event() -> None:
+    """QA M1 (a): round 1 drops an upcoming event, round 2 flags `title`, so the full rewrite runs."""
+    settings = make_settings()
+    storage, prof = _storage(event="Investor Day")
+    brief = finalize_brief(output(), context_for(storage, prof, RUN_DATE, settings))
+    assert [e.event for e in brief.upcoming] == ["Investor Day"]
+    _store(storage, brief)
+    reviews = [
+        _fail(_v("upcoming[0].event", "other", "Investor Day")),
+        _fail(_v("title", "other", "x")),
+        PASS,
+    ]
+    llm = FakeLLM(_router(reviews, output().model_dump(mode="json")))
+    assert await review(storage, llm, settings, RUN_DATE, [prof], use_batch=False) == {USER_ID: "rewritten"}
+    assert _stages(llm) == ["review", "re-review", "rewrite", "final-review"]
+    record = storage.get_brief(USER_ID, RUN_DATE)
+    assert record.items["upcoming"] == [] and "Investor Day" not in record.html
+    assert [d["field"] for d in record.review_notes["dropped"]] == ["upcoming[0].event"]
+
+
+async def test_a_late_full_rewrite_does_not_bring_back_a_dropped_item() -> None:
+    """QA M1 (b): with the item rewrite off, round 1 drops NVDA.sector.0; round 2 flags `title`."""
+    settings = make_settings(review_item_rewrite_enabled=False)
+    storage, prof = _storage()
+    _store(storage, finalize_brief(output(), context_for(storage, prof, RUN_DATE, settings)))
+    reworded = output(
+        intro="Chip news today.",
+        item_rewrites=[
+            {"ref": "AAPL.company.0", "headline": "Apple joins a supply deal", "summary": "A deal."}
+        ],
+    ).model_dump(mode="json")
+    reviews = [_fail(_v("NVDA.sector.0")), _fail(_v("title", "other", "x")), PASS]
+    llm = FakeLLM(_router(reviews, reworded))
+    assert await review(storage, llm, settings, RUN_DATE, [prof], use_batch=False) == {USER_ID: "rewritten"}
+    record = storage.get_brief(USER_ID, RUN_DATE)
+    assert _holding(record.items, "NVDA")["sections"]["sector"] == []
+    assert "Tariff review covers NVDA" not in record.html
+    # The rewrite's wording lands on the item its ref names in the brief it was given.
+    assert _holding(record.items, "AAPL")["sections"]["company"][0]["headline"] == "Apple joins a supply deal"
+    assert record.items["intro"] == "Chip news today."
+    assert record.items["email_teaser"].startswith("News today on")  # rebuilt by code after the rewrite
+
+
+def test_estimate_cleaning_keeps_event_names_and_leaves_no_figures() -> None:
+    """QA M2, the exact strings."""
+    assert clean_event("Q3 earnings; consensus revenue $1,250 million") == "Q3 earnings"
+    assert clean_event("Earnings call - analysts expect EPS of $2.10, up 5%") == "Earnings call"
+    assert clean_event("Investor and Analyst Day") == "Investor and Analyst Day"
+    assert clean_event("Guidance update at annual meeting") == "Guidance update at annual meeting"
+    assert clean_event("Earnings, EPS expected $3.10") == "Earnings"
+    assert clean_event("Ex-dividend date ($1,000.5 per share)") == "Ex-dividend date ($1,000.5 per share)"
+
+
+def test_personal_references_cover_watchlists_and_stocks_you_follow() -> None:
+    """QA L5."""
+    from research.policy import PERSONAL_REFERENCE
+
+    for text in (
+        "on your watchlist",
+        "stocks you follow",
+        "the names you own",
+        "your positions",
+        "your portfolio",
+    ):
+        assert PERSONAL_REFERENCE.search(text), text
+    assert not PERSONAL_REFERENCE.search("the companies in today's brief")
+
+
+def test_the_market_line_credits_the_configured_provider() -> None:
+    """QA L2."""
+    storage, prof = _storage(quotes_only_market=True)
+    ctx = context_for(storage, prof, RUN_DATE, make_settings(market_data_provider="stub"))
+    brief = finalize_brief(output(market=MarketSection(summary="x", source_urls=[])), ctx)
+    assert brief.market.summary.startswith(
+        "Latest session moves for major index funds (quote data: test quotes):"
+    )
+    assert precheck(brief, ctx) == []
+
+
+async def test_index_quotes_leave_out_unknown_and_stale_moves() -> None:
+    """QA L2: no "+0.00%" for a move Finnhub didn't report, and no quote older than about a trading day."""
+    from datetime import UTC, datetime
+
+    from research.agents.macro import index_quotes
+    from research.models import Quote
+
+    now = datetime(2026, 10, 21, 8, 0, tzinfo=UTC)
+    quotes = {
+        "SPY": Quote(price=500, prev_close=495, change_pct=1.01, as_of="2026-10-20T20:00:00+00:00"),
+        "QQQ": Quote(
+            price=400, prev_close=0, change_pct=0.0, as_of="2026-10-20T20:00:00+00:00"
+        ),  # move unknown
+        "DIA": Quote(price=420, prev_close=421, change_pct=-0.24, as_of="2026-10-10T20:00:00+00:00"),  # stale
+        "IWM": Quote(price=220, prev_close=219, change_pct=0.46, as_of=""),  # no timestamp: kept
+    }
+
+    class Market:
+        async def quote(self, symbol: str):
+            return quotes[symbol]
+
+    moves = await index_quotes(make_settings(), None, Market(), now=now)  # type: ignore[arg-type]
+    assert [m.name for m in moves] == ["S&P 500 (SPY)", "Russell 2000 (IWM)"]
+
+
+def test_review_min_items_to_send_must_be_at_least_one() -> None:
+    """QA L1: a brief with every item dropped is never sent."""
+    import pytest
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        make_settings(review_min_items_to_send=0)
+
+
+async def test_a_review_outage_after_an_item_rewrite_leaves_the_brief_pending() -> None:
+    """QA missing test: nothing is sent when the round after the rewrite can't run."""
+    settings = make_settings()
+    storage, prof = _storage()
+    _store(storage, finalize_brief(output(), context_for(storage, prof, RUN_DATE, settings)))
+    llm = FakeLLM(
+        _router([_fail(_v("NVDA.sector.0")), LLMError("overloaded")], output().model_dump(mode="json"))
+    )
+    assert await review(storage, llm, settings, RUN_DATE, [prof], use_batch=False) == {USER_ID: "pending"}
+    record = storage.get_brief(USER_ID, RUN_DATE)
+    assert record.status == "draft" and record.review_status == "pending"
+
+
+async def test_one_review_round_holds_a_failing_brief_without_a_rewrite() -> None:
+    """QA missing test: REVIEW_MAX_ROUNDS=1."""
+    settings = make_settings(review_max_rounds=1)
+    storage, prof = _storage()
+    _store(storage, finalize_brief(output(), context_for(storage, prof, RUN_DATE, settings)))
+    llm = FakeLLM(_router([_fail(_v("NVDA.sector.0"))]))  # a rewrite would fail the router
+    assert await review(storage, llm, settings, RUN_DATE, [prof], use_batch=False) == {USER_ID: "flagged"}
+    assert _stages(llm) == ["review"]
+    assert storage.get_brief(USER_ID, RUN_DATE).review_notes["held"] == "out_of_rounds"

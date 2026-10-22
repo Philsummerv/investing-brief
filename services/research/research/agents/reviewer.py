@@ -19,7 +19,7 @@ import logging
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from pydantic import ValidationError
@@ -33,7 +33,6 @@ from research.agents.claude_client import (
     output_schema,
 )
 from research.agents.composer import (
-    INDEX_DATA_CREDIT,
     ComposeContext,
     _names,
     _trim,
@@ -42,8 +41,9 @@ from research.agents.composer import (
     code_market_summary,
     composer_system,
     context_for,
-    finalize_brief,
     news_symbols,
+    safe_intro,
+    safe_market,
 )
 from research.agents.digest_utils import domain_allowed, dumps
 from research.config import SOURCE_DOMAINS, PersonalizationMode, Settings
@@ -109,8 +109,8 @@ Importance means how significant the news is to the company, nothing more.
 
 Explaining risks, trade-offs, and concepts is allowed{allowed_extra}. \
 Reporting that an analyst upgraded or downgraded a stock is allowed; repeating a price target is not. \
-Index moves credited to "{INDEX_DATA_CREDIT}" come from our own quote feed (the evidence's \
-market_digest.indices) and need no source URL. Quote the exact offending text in `excerpt` and name the field \
+Index moves in a line credited to "quote data: <provider>" (for example "quote data: Finnhub") come from our own \
+quote feed (the evidence's market_digest.indices) and need no source URL. Quote the exact offending text in `excerpt` and name the field \
 (for example items[1].body). Check every field (intro, market, each holding item, upcoming events, learning note, \
 email teaser, SMS) and list every violation you find in this one pass, not just the first. Do not flag style or \
 tone. If there are no violations, return passed=true with an empty list.
@@ -204,7 +204,7 @@ def precheck(brief: Brief, ctx: ComposeContext) -> list[Violation]:
     if (
         market.summary.strip()
         and not market.source_urls
-        and market.summary != code_market_summary(ctx.market)
+        and market.summary != code_market_summary(ctx.market, ctx.market_data_credit)
     ):
         violations.append(
             Violation(
@@ -549,7 +549,7 @@ def trim_brief(brief: Brief, violations: Sequence[Violation], ctx: ComposeContex
     if "market" in text:
         # No model writes a replacement: the code-built index line, else empty (the web page hides an empty market
         # overview, and the email doesn't show it).
-        fallback = code_market_summary(ctx.market) if ctx else ""
+        fallback = code_market_summary(ctx.market, ctx.market_data_credit) if ctx else ""
         summary = fallback if brief.market.summary != fallback else ""
         changes["market"] = MarketSection(summary=summary, source_urls=[])
         out.rebuilt.append("market")
@@ -785,6 +785,7 @@ async def review(
     use_batch: bool = True,
     force: bool = False,
     deadline: datetime | None = None,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> dict[str, str]:
     """Returns user_id -> resulting review_status ('pending' when the review could not run).
 
@@ -841,14 +842,22 @@ async def review(
     for n in range(settings.review_max_rounds):
         if not current:
             break
+        if n and deadline is not None and clock() >= deadline:
+            # QA L4: later rounds run directly, so they stop at the review deadline; the brief stays unreviewed.
+            for uid in current:
+                notes[uid]["review_deadline"] = "deadline_missed before the next review round"
+                pending(uid)
+            break
         # Story 4.15 AC2: what the pre-check finds and code can fix is fixed before a review is spent on it.
         for uid in list(current):
             current[uid] = _fix_prechecks(current[uid], contexts[uid], notes[uid])
             if not worth_sending(current[uid], briefs[uid], settings):
                 hold(uid, "not_worth_sending", current.pop(uid))
         tag = ("review", "re-review")[n] if n < 2 else "final-review"
+        # QA L4: only the first round may use a batch; later rounds and the rewrite run directly, so a slow batch
+        # cannot carry them past the review deadline.
         outcomes = await review_round(
-            current, contexts, llm, settings, use_batch=use_batch, deadline=deadline, tag=tag
+            current, contexts, llm, settings, use_batch=use_batch and n == 0, deadline=deadline, tag=tag
         )
         failed: dict[str, RoundOutcome] = {}
         for uid, outcome in outcomes.items():
@@ -863,7 +872,7 @@ async def review(
                 failed[uid] = outcome
         current = await _fix_failed(
             failed, current, contexts, notes, can_rewrite, llm, settings,
-            use_batch=use_batch, deadline=deadline, hold=hold, pending=pending,
+            use_batch=False, deadline=deadline, hold=hold, pending=pending,
         )  # fmt: skip
     return status
 
@@ -944,7 +953,7 @@ async def _fix_failed(
             if isinstance(result, LLMError):
                 raise result
             output = result.parse(ComposerOutput)
-            rewritten = finalize_brief(output, ctx, base=base) if kind == "full" else base
+            rewritten = _merge_full_rewrite(base, output, ctx, notes[uid]) if kind == "full" else base
         except (LLMError, ValidationError) as exc:
             notes[uid]["rewrite_error"] = str(exc)
             if isinstance(exc, DeadlineMissedError):
@@ -963,6 +972,29 @@ async def _fix_failed(
         else:
             nxt[uid] = _apply_item_fixes(base, output, violations, ctx, notes[uid])
     return nxt
+
+
+def _merge_full_rewrite(
+    base: Brief, output: ComposerOutput, ctx: ComposeContext, notes: dict[str, Any]
+) -> Brief:
+    """QA M1: the full rewrite only re-words the brief it was given. Its holdings, featured items, upcoming events and
+    quiet list stay the base brief's (a part dropped in an earlier round can't come back, and refs are positions in
+    the base), a part code already rebuilt stays code-built, and themes follow the review context (Story 11.1 AC4)."""
+    rewrites = {rw.ref.strip(): rw.model_dump(exclude={"ref"}) for rw in output.item_rewrites}
+    brief, _ = apply_item_rewrites(base, rewrites)
+    rebuilt = set(notes.get("rebuilt", []))
+    update: dict[str, Any] = {"title": ctx.title, "themes": [t for t in base.themes if t in ctx.themes]}
+    if "intro" not in rebuilt:
+        update["intro"] = output.intro
+    if "market" not in rebuilt:
+        update["market"] = safe_market(output.market, ctx)
+    if base.learning_note is not None:  # a note already dropped (or never there) stays out
+        update["learning_note"] = output.learning_note if ctx.learning_note_enabled else None
+    goal = {n.symbol.upper(): n.text for n in output.goal_notes} if ctx.mode == "goal_aware" else {}
+    update["items"] = [
+        i.model_copy(update={"relevance_to_goals": goal.get(i.symbol, "")}) for i in brief.items
+    ]
+    return safe_intro(brief.model_copy(update=update), ctx)
 
 
 def _apply_item_fixes(

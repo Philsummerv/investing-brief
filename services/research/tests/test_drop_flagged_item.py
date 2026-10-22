@@ -264,25 +264,21 @@ async def test_the_rewrite_path_keeps_the_themes_when_no_violation_is_about_one(
     assert len(record.items["themes"]) == 2 and "themes_removed" not in record.review_notes
 
 
-async def test_when_every_item_is_dropped_the_intro_teaser_and_sms_are_code_built() -> None:
-    """QA S1: an intro describing dropped items is not left behind."""
-    settings = _settings(
-        review_min_items_to_send=0
-    )  # Story 4.15's threshold would hold it (test_safe_rewrite)
-    storage, prof, _ = _stored(settings, intro="AAPL, NVDA and TSM all had chip news.")
+def test_when_every_item_is_dropped_the_intro_teaser_and_sms_are_code_built() -> None:
+    """QA S1: an intro describing dropped items is not left behind. (Story 4.15: such a brief is then held as not worth
+    sending; tests/test_safe_rewrite.py.)"""
+    _, _, brief = _stored(_settings(), intro="AAPL, NVDA and TSM all had chip news.")
     every = [
-        _v(f"holdings[{s}].sections.{k}") for s in ("AAPL", "NVDA", "TSM") for k in ("company", "sector")
+        Violation(rule="other", field=f"holdings[{s}].sections.{k}", excerpt="x", explanation="x")
+        for s in ("AAPL", "NVDA", "TSM")
+        for k in ("company", "sector")
     ]
-    llm = FakeLLM(_router([_fail(*every), PASS]))
-    assert await review(storage, llm, settings, RUN_DATE, [prof], use_batch=False) == {USER_ID: "rewritten"}
-    assert _stages(llm) == ["review", "re-review"]
-    record = storage.get_brief(USER_ID, RUN_DATE)
-    assert record.status == "ready"
-    assert record.items["intro"] == "Today's brief has no new company news."
+    trim = trim_brief(brief, every)
+    assert trim.brief.intro == "Today's brief has no new company news."
     nothing = "No new company news in today's brief."
-    assert record.items["email_teaser"] == nothing and record.items["sms_text"] == nothing
-    assert all(h["coverage"] == "quiet" for h in record.items["holdings"])
-    assert "intro" in record.review_notes["rebuilt"]
+    assert trim.brief.email_teaser == nothing and trim.brief.sms_text == nothing
+    assert all(h.coverage == "quiet" for h in trim.brief.holdings)
+    assert "intro" in trim.rebuilt
 
 
 def test_an_intro_naming_a_symbol_left_with_no_news_is_rebuilt() -> None:
