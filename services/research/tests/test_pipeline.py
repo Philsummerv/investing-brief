@@ -66,7 +66,7 @@ def llm_handler(req, tag):
                        "source_urls": [REUTERS_URL]}],
             "quiet_holdings": [], "upcoming": [],
             "learning_note": {"term": "Share buyback", "explanation": "When a company purchases its own shares."},
-            "sms_text": "Apple expanded its buyback; the rest of your holdings were quiet.",
+            "sms_text": "Apple expanded its buyback; the other names were quiet.",
         }  # fmt: skip
     if req.system in (reviewer.REVIEWER_SYSTEM_FORMAT_ONLY, reviewer.REVIEWER_SYSTEM_GOAL_AWARE):
         return {"passed": True, "violations": [], "summary": "OK"}

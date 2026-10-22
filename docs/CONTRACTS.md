@@ -983,7 +983,7 @@ it; `items[N]` removes that featured item and the holding item with the same sym
 `learning_note` are removed. A holding left with no items becomes `coverage: "quiet"` (materiality 0, added to
 `quiet_holdings`). A theme citing a section that lost an item is removed (refs are positions), as is every theme when
 a violation is about a theme line (§themes). A flagged `intro` is replaced by a plain code-built line; a flagged
-`market.*` blanks the market summary and its sources (the page hides an empty market overview; the email never
+`market.*` blanks the market summary and its sources (Story 4.15: replaced by the code-built index line first) (the page hides an empty market overview; the email never
 shows it). Whenever anything is dropped, or the teaser or SMS is flagged, `email_teaser` and `sms_text` are rebuilt by
 code from the trimmed brief ("News today on IONQ, INFQ, QBTS and 2 more. Read the full brief for details. Quiet:
 DNN."). Only a round with a violation code can't place (for example on `title`) gets the one LLM rewrite, and its
@@ -992,6 +992,44 @@ and a `final-review`; a brief is flagged only when that fails, or nothing more c
 rounds and 1 rewrite per brief. A brief published after a trim is `review_status = 'rewritten'` with
 `review_notes.trimmed = true`, `review_notes.dropped` (`[{field, rule, symbol, headline}]`) and
 `review_notes.rebuilt` (the fields code rewrote); a flagged brief raises one `brief_flagged` alert.
+
+**Fix part by part, then send (Story 4.15, founder request 2026-10-21).** Story 4.14 still applies, with these changes.
+Nothing is ever sent that has not passed a full review round; what changed is how many problems each round can clear.
+- *Code fixes before the review is spent.* Before each round, every pre-check finding code can place is fixed by the
+  trim above, and the review sees the fixed brief. The pre-check now also finds: a market summary with no source that
+  is not the code-built index line; in `format_only`, "your holdings", "your portfolio", "you own" and the like in
+  `intro`, `market.summary`, `email_teaser` or `sms_text` (also "your watchlist", "stocks you follow"); and an estimate
+  ("consensus", "estimate", "forecast", "analysts expect", "guidance of", "EPS expected") in an `upcoming[N].event`.
+  Event names such as "Investor and Analyst Day" or "Guidance update" are not estimates.
+- *Root causes fixed at compose.* A `market.summary` that cites none of the market digest's sources is replaced by a
+  code-built line from `market_digests.indices`, credited to the quote feed ("Latest session moves for major index
+  funds (quote data: Finnhub): S&P 500 (SPY) -1.11%, ..."; the credit follows `MARKET_DATA_PROVIDER`); the reviewer is
+  told that such figures need no URL. An index whose move is unknown (no change and no previous close) or whose quote
+  is more than 4 days old is left out of the line. In
+  `format_only`, an intro about the reader's own holdings is replaced by the code intro ("Today's brief has news on
+  AAPL, NVDA and TSM."). An upcoming event is cut before its first estimate clause by code (the event and date stay;
+  commas inside numbers such as "$1,250" are not clause breaks). Code
+  templates never say "your holdings" ("No new company news in today's brief.").
+- *Safer wording for flagged items.* While the brief's one rewrite is unused (`REVIEW_ITEM_REWRITE_ENABLED`, default
+  true), flagged holding items go to the rewrite (MODEL_COMPOSER, the cheap model) after code has fixed everything
+  else; only the flagged items' `item_rewrites` are taken (same guardrails as compose: sources, section and importance
+  never change), and a flagged item it doesn't re-word is dropped. A failed rewrite drops the items instead of holding
+  the brief. Later rounds drop. The full rewrite (a violation code can't place) may now be spent in any round; it
+  only re-words the brief it was given (intro, market, learning note, item wording by that brief's refs): holdings,
+  items, upcoming events and quiet list stay as they were, so a part dropped earlier never comes back, and a part
+  code already rebuilt stays code-built.
+- *A flagged market summary* becomes the code-built index line (or is blanked when it already is that line).
+- *Rounds.* At most `REVIEW_MAX_ROUNDS` (default 4, was 3) review rounds and 1 rewrite per brief; tags `review`,
+  `re-review`, then `final-review`; notes `first` ... `fourth`. Only the first round may use the Batches API; the
+  rewrite and later rounds run directly, and none starts at or after the review deadline (the brief is left
+  `pending`, `review_notes.review_deadline`).
+- *Worth sending.* A brief that lost news items is still sent only while it keeps at least `REVIEW_MIN_ITEMS_TO_SEND`
+  (default 2, at least 1) items, or one rated `REVIEW_MIN_IMPORTANCE_TO_SEND` (default 4) or higher; a brief that lost none is
+  judged as at compose. Otherwise it is held with no further review.
+- *Notes.* `review_notes.rewritten_items` (`[{ref, field, rule}]`) lists re-worded items; `review_notes.held` says why a
+  brief was held (`out_of_rounds`, `not_fixable`, `rewrite_failed`, `not_worth_sending`). A published brief with
+  dropped or re-worded parts logs a warning naming them; a held brief raises one `brief_flagged` alert as before, and
+  a brief left `pending` after the review stage raises one too (dedupe key `<date>:<user>:pending`).
 
 **Delay notice (O1).** On the deliverer tick where a flagged brief with `release_action is null` is due
 (the user's `delivery_time` has arrived), the deliverer sends a short, content-free notice instead, once
@@ -1227,3 +1265,4 @@ Don't point the web-search agents at Haiku 4.5: it lacks the `web_search_2026020
 | 2026-10-09 | Story 11.2 (PRD F24, F30): new §glossary (curated, versioned `services/chat/chat/kb/glossary.md` with `glossary_version`, 81 terms at three levels; generated web copy `apps/web/src/lib/glossary-data.json`; wording checked in CI by the chat guard and the research reviewer's word lists; code marks the first use of each term per stock card, case-aware whole words; level from `questionnaire.experience`, beginner when missing; `chat_glossary` is the reader's off switch; `/chat?q=` prefill). Web switches `GLOSSARY_ENABLED` / `GLOSSARY_FOUNDER_PREVIEW`, both off by default. No migration, no AI call. | Architect (Winston) / Dev (James) |
 | 2026-10-10 | Story 11.2 QA (gate CONCERNS M1-M4, L1-L5): `GLOSSARY_ENABLED` requires `founder_approved: yes` (the founder preview does not); figure notes kept under the level text (`FIGURE_NOTES`); terms inside the card's company name, capitalized names and context rules (`CONTEXT_SKIPS`) are left plain; four ambiguous aliases dropped; entry `ask` for "Ask in chat"; `glossary_version` 2026-10-10. M2 (CI path filters) left as a follow-up. | Dev (James) |
 | 2026-10-13 | Story 4.14: §brief-release "Drop, don't hold": a failed review drops (by code) only the parts the reviewer objected to and re-reviews the rest; teaser and SMS rebuilt by code after any drop or rewrite; at most 3 review rounds and 1 rewrite; `review_notes.trimmed` / `dropped` / `rebuilt`; one `brief_flagged` alert per held brief; the theme retry is now `final-review`. | Dev (James) |
+| 2026-10-21 | Story 4.15: §brief-release "Fix part by part, then send": pre-check findings fixed by code before each review; code-built, credited market index line when the summary cites no source; impersonal code intro in `format_only`; estimate clauses removed from upcoming events; flagged items re-worded by the one cheap-model rewrite (or dropped); up to `REVIEW_MAX_ROUNDS` (4) rounds; worth-sending threshold (`REVIEW_MIN_ITEMS_TO_SEND` 2 / `REVIEW_MIN_IMPORTANCE_TO_SEND` 4); `review_notes.rewritten_items` and `held`. | Dev (James) |

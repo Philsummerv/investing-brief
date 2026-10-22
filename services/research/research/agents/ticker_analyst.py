@@ -164,7 +164,8 @@ from the notes, the raw data, or a filing's date; never guess. {EVENT_DATE_RULES
 - Other sections: `link_to_company` and `attribution` may be empty strings.
 - `sources`: every URL you cite, numbered from 0, with a short title and the publisher name. Only \
 use URLs that appear in the notes, the raw data, or the shared items. Never invent or shorten a URL.
-- `upcoming`: dated events only, dates as YYYY-MM-DD.
+- `upcoming`: dated events only, dates as YYYY-MM-DD. No estimates, consensus figures, or forecasts in the event \
+text (Story 4.15).
 - Never tell the reader to buy, sell, hold, trim, or add; no price targets; no guarantees.
 
 Importance rubric (significance to the company, never price direction):

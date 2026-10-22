@@ -140,17 +140,20 @@ async def test_review_outage_leaves_brief_pending_for_rerun() -> None:
 
 async def test_item_without_sources_fails_precheck() -> None:
     brief = good_brief()
+    # A second item, rated 4, so the brief is still worth sending without the first (Story 4.15 threshold).
+    brief.items.append(brief.items[0].model_copy(update={"headline": "Apple names a CFO", "materiality": 4}))
     brief.items[0].source_urls = []
     storage = _storage_with_brief(brief)
     llm = FakeLLM(_router([PASS], rewrite_output=good_brief().model_dump(mode="json")))
-    assert await review(storage, llm, make_settings(), RUN_DATE, [profile()], use_batch=True) == {
+    settings = make_settings()
+    assert await review(storage, llm, settings, RUN_DATE, [profile()], use_batch=True) == {
         USER_ID: "rewritten"
     }
     notes = storage.get_brief(USER_ID, RUN_DATE).review_notes
-    assert notes["first"]["violations"][0]["rule"] == "missing_source"
-    # Story 4.14: the unsourced item is dropped by code; no rewrite call.
-    assert [t.split(":")[0] for t in llm.tags()] == ["re-review"]
+    # Story 4.14: the unsourced item is dropped by code; no rewrite call. Story 4.15: before the first review is spent.
+    assert [t.split(":")[0] for t in llm.tags()] == ["review"] and notes["first"]["passed"] is True
     assert notes["dropped"][0]["field"] == "items[0].source_urls" and notes["trimmed"] is True
+    assert notes["dropped"][0]["rule"] == "missing_source"
 
 
 @pytest.mark.parametrize("mode", ["format_only", "goal_aware"])
@@ -182,8 +185,34 @@ async def test_review_rounds_share_the_review_deadline() -> None:
     storage = _storage_with_brief(bad)
     llm = FakeLLM(_router([PASS], rewrite_output=good_brief().model_dump(mode="json")))
     expected = datetime(2026, 9, 16, 6, 50, tzinfo=ZoneInfo("America/New_York"))
-    await review(storage, llm, make_settings(), RUN_DATE, [profile()], use_batch=True, deadline=expected)
-    assert llm.deadlines == {"review": expected, "rewrite": expected, "re-review": expected}
+    early = lambda: datetime(2026, 9, 16, 6, 0, tzinfo=ZoneInfo("America/New_York"))  # noqa: E731
+    await review(
+        storage, llm, make_settings(), RUN_DATE, [profile()], use_batch=True, deadline=expected, clock=early
+    )
+    # QA L4: only the first round is a batch (it gets the deadline); the rewrite and re-review run directly.
+    assert llm.deadlines == {"review": expected}
+    assert [t.split(":")[0] for t in llm.tags()] == ["rewrite", "re-review"]
+    # QA N2: the direct calls carry the deadline too, so each must start and finish before 06:50.
+    assert set(llm.direct_deadlines.values()) == {expected}
+
+
+async def test_later_rounds_stop_at_the_review_deadline_and_the_founder_is_told() -> None:
+    bad = good_brief()
+    bad.title = "You should buy more before the dividend is paid."
+    storage = _storage_with_brief(bad)
+    llm = FakeLLM(_router([PASS], rewrite_output=good_brief().model_dump(mode="json")))
+    deadline = datetime(2026, 9, 16, 6, 50, tzinfo=ZoneInfo("America/New_York"))
+    late = lambda: deadline  # noqa: E731
+    result = await review(
+        storage, llm, make_settings(), RUN_DATE, [profile()], use_batch=False, deadline=deadline, clock=late
+    )
+    assert result == {USER_ID: "pending"}
+    assert [t.split(":")[0] for t in llm.tags()] == ["rewrite"]  # no re-review after the deadline
+    assert storage.get_brief(USER_ID, RUN_DATE).status == "draft"
+    from research.run import _alert_flagged
+
+    await _alert_flagged(storage, make_settings(), None, RUN_DATE, result)  # type: ignore[arg-type]
+    assert list(storage.ops_alerts) == [("brief_flagged", f"{RUN_DATE}:{USER_ID}:pending")]
 
 
 def _normalized(text: str) -> str:

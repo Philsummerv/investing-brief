@@ -349,19 +349,33 @@ def _analyze_counts(storage: Storage, run_date: date, symbols: Sequence[str]) ->
 async def _alert_flagged(
     storage: Storage, settings: Settings, http: httpx.AsyncClient, run_date: date, statuses: dict[str, str]
 ) -> None:
-    """Story 4.14 AC6: one founder alert per brief held in full (a brief published with items dropped is only
-    logged; its review_notes list what went)."""
+    """Story 4.14 AC6 / 4.15 AC5: one founder alert per brief held in full (a brief published with items dropped or
+    re-worded is only logged; its review_notes list what went, and `held` says why a brief was held)."""
     for user_id in sorted(uid for uid, s in statuses.items() if s == "flagged"):
         try:
             await raise_alert(
                 storage, settings, http, kind="brief_flagged", dedupe_key=f"{run_date}:{user_id}",
                 alert_date=run_date, subject=f"Brief held by the safety check for user {user_id} on {run_date}",
-                body="Code could not drop the problem parts, so this reader gets no brief today. The reasons are in "
-                "the brief's review_notes.",
+                body="The safety check still objected after the flagged parts were fixed or dropped, or too little "
+                "was left to be worth sending, so this reader gets no brief today. The reasons are in the brief's "
+                "review_notes (held: out_of_rounds, not_fixable, rewrite_failed or not_worth_sending).",
                 detail={"user_id": user_id},
             )  # fmt: skip
         except Exception:  # an alert never fails the review stage
             log.exception("review: could not raise the brief_flagged alert for user %s", user_id)
+    # QA L4: a brief the review could not finish (an outage or the review deadline) is not sent either; say so.
+    for user_id in sorted(uid for uid, s in statuses.items() if s == "pending"):
+        try:
+            await raise_alert(
+                storage, settings, http, kind="brief_flagged", dedupe_key=f"{run_date}:{user_id}:pending",
+                alert_date=run_date, subject=f"Brief not reviewed in time for user {user_id} on {run_date}",
+                body="The safety review could not finish (a model outage or the review deadline), so this brief is "
+                "unreviewed and won't be sent unless the review stage is run again. Details are in the brief's "
+                "review_notes.",
+                detail={"user_id": user_id, "review_status": "pending"},
+            )  # fmt: skip
+        except Exception:
+            log.exception("review: could not raise the pending-brief alert for user %s", user_id)
 
 
 async def run_pipeline(
@@ -513,7 +527,7 @@ async def run_pipeline(
             with StageRun(storage, run_date, "review", deadline=deadlines.get("review"), clock=clock) as run:
                 statuses = await review(
                     storage, llm, settings, run_date, profiles, use_batch=use_batch, force=args.force,
-                    deadline=deadlines.get("review"),
+                    deadline=deadlines.get("review"), clock=clock,
                 )  # fmt: skip
                 values = list(statuses.values())
                 run.counts = {

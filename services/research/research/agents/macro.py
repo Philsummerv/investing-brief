@@ -16,7 +16,7 @@ from research.collect.http import CollectorError, stage_deadline
 from research.collect.market_data import MarketDataProvider, build_provider
 from research.config import INDEX_PROXIES, Settings
 from research.db import Storage
-from research.models import CalendarEntry, IndexMove, MarketDigest, SharedItem, Source, Theme
+from research.models import CalendarEntry, IndexMove, MarketDigest, Quote, SharedItem, Source, Theme
 from research.policy import ADVICE_POLICY_FORMAT_ONLY, EVENT_DATE_RULES
 
 log = logging.getLogger(__name__)
@@ -81,9 +81,29 @@ class MarketNarrative(BaseModel):
     macro_items: list[SharedItem] = []
 
 
+# Story 4.15 (QA L2): an index quote older than this is left out of the market line (Friday's close still counts on
+# the Tuesday after a holiday Monday).
+MAX_INDEX_QUOTE_AGE = timedelta(days=4)
+
+
+def _usable(q: Quote, now: datetime) -> bool:
+    """A quote whose move is known (Finnhub sent a change or a previous close) and that is not stale."""
+    if not q.prev_close and q.change is None:
+        return False
+    try:
+        as_of = datetime.fromisoformat(q.as_of)
+    except ValueError:
+        return True  # no timestamp: nothing to check
+    return now - as_of <= MAX_INDEX_QUOTE_AGE
+
+
 async def index_quotes(
-    settings: Settings, http: httpx.AsyncClient | None = None, market: MarketDataProvider | None = None
+    settings: Settings,
+    http: httpx.AsyncClient | None = None,
+    market: MarketDataProvider | None = None,
+    now: datetime | None = None,
 ) -> list[IndexMove]:
+    now = now or datetime.now(UTC)
     owns = http is None
     http = http or httpx.AsyncClient(timeout=settings.http_timeout_seconds)
     try:
@@ -94,6 +114,9 @@ async def index_quotes(
                 q = await market.quote(symbol)
             except CollectorError as exc:
                 log.warning("macro: %s quote failed: %s", symbol, exc)
+                return None
+            if q and not _usable(q, now):
+                log.warning("macro: %s quote left out (move unknown or stale, as of %r)", symbol, q.as_of)
                 return None
             return IndexMove(name=name, change_pct=q.change_pct) if q else None
 
@@ -167,7 +190,7 @@ async def run_macro(
 
     deadline_token = stage_deadline.set(deadline)
     try:
-        indices = await index_quotes(settings, http, market)
+        indices = await index_quotes(settings, http, market, now=clock())
     finally:
         stage_deadline.reset(deadline_token)
     if deadline is not None:

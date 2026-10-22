@@ -52,6 +52,7 @@
 | [4.12](4.12.story.md) | Dates and sources on every news item *(founder request 2026-10-05)* | research-service + web-app | Review | not reviewed | none | S |
 | [4.13](4.13.story.md) | When it happened: event dates on news items *(founder request 2026-10-05)* | research-service + web-app | Review | not reviewed | none | S |
 | [4.14](4.14.story.md) | Drop the flagged item instead of holding the whole brief *(founder decision 2026-10-13)* | research-service | Review | not reviewed | none | S |
+| [4.15](4.15.story.md) | Fix the flagged parts with safer wording and send, instead of holding the brief *(founder request 2026-10-21)* | research-service | Review | not reviewed | 4.14 | M |
 | [5.1](5.1.story.md) | Chat service core, policy & storage | chat-service | Draft | not reviewed | none | S |
 | [5.2](5.2.story.md) | Chat tools | chat-service | Review | [CONCERNS](../qa/gates/5.2-chat-tools.yml) | none | S |
 | [5.3](5.3.story.md) | Curated knowledge base & ingestion | chat-service | Review | [CONCERNS](../qa/gates/5.3-knowledge-base-ingestion.yml) | none | S |
@@ -70,7 +71,7 @@
 | [11.1](11.1.story.md) | Connect-the-dots themes *(post-MVP, F24; built before go-live behind off-by-default switches, F30)* | research-service + web-app (+ infra) | Review | not reviewed | none for code; founder preview needs `THEMES_FOUNDER_PREVIEW` + `ADMIN_EMAILS` and a research redeploy [Founder]; on for others only after 6.7 [Founder] | M |
 | [11.2](11.2.story.md) | Learn as you read *(post-MVP, F24; built before go-live behind off-by-default switches, F30)* | web-app + chat-service (glossary content) | Review | not reviewed | none for code; founder preview needs `GLOSSARY_FOUNDER_PREVIEW=true` + `ADMIN_EMAILS` in Vercel and a web redeploy [Founder]; founder approves the glossary version; on for others only after 6.7 [Founder] | M |
 
-**Counts:** 52 stories in this table (49 MVP-era plus 8.2, 11.1 and 11.2, the post-MVP stories built early by F30; the 2.9 story file has no row yet); the MVP stories are the PRD v0.5 stories that have files, plus 2 SM-added; 5.5 is removed and kept for its removal tasks. **Review: 20** (10 gated CONCERNS after the 2026-09-29 re-review; 3.9, 3.10, 4.11, 3.11, 4.12, 4.13, 4.14 and 11.2 not yet gated; 8.2 and 11.1 QA PASS, waiting for merge). **InProgress: 1** (6.4). **Approved: 2** (2.8, 3.7). **Draft: 27.** **Removed: 1** (5.5). Done: 1 (3.12, QA PASS). The v0.4 story files 3.8, 4.8, 4.9, and 4.10 are still to be written (PRD §8.3).
+**Counts:** 53 stories in this table (49 MVP-era plus 8.2, 11.1 and 11.2, the post-MVP stories built early by F30; the 2.9 story file has no row yet); the MVP stories are the PRD v0.5 stories that have files, plus 2 SM-added; 5.5 is removed and kept for its removal tasks. **Review: 21** (10 gated CONCERNS after the 2026-09-29 re-review; 3.9, 3.10, 4.11, 3.11, 4.12, 4.13, 4.14, 4.15 and 11.2 not yet gated; 8.2 and 11.1 QA PASS, waiting for merge). **InProgress: 1** (6.4). **Approved: 2** (2.8, 3.7). **Draft: 27.** **Removed: 1** (5.5). Done: 1 (3.12, QA PASS). The v0.4 story files 3.8, 4.8, 4.9, and 4.10 are still to be written (PRD §8.3).
 
 ## QA gate results (2026-09-16)
 QA reviewed all 10 Review-status stories. Gate files are in `docs/qa/gates/`.

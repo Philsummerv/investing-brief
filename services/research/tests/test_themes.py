@@ -561,8 +561,9 @@ def _fail(field: str, excerpt: str) -> dict:
 
 async def test_an_item_problem_quoting_the_theme_headline_drops_the_item_not_every_theme() -> None:
     """QA THM-009: the deal theme's headline is AAPL's item headline; a ref-style item field is an item problem. Since
-    Story 4.14 the item is dropped by code (no rewrite); only the theme citing that section goes with it."""
-    settings = make_settings(**preview())
+    Story 4.14 the item is dropped by code (no rewrite); only the theme citing that section goes with it. (Story 4.15's
+    item rewrite is switched off here.)"""
+    settings = make_settings(**preview(), review_item_rewrite_enabled=False)
     storage, prof = _stored(settings)
     llm = FakeLLM(_router([_fail("AAPL.company.0.headline", "AAPL named in a supply deal"), PASS]))
     assert await review(storage, llm, settings, RUN_DATE, [prof], use_batch=False) == {USER_ID: "rewritten"}
@@ -612,11 +613,11 @@ async def test_a_theme_missing_at_review_is_not_a_violation() -> None:
 
 async def test_a_theme_left_over_after_the_switch_is_turned_off_is_removed_without_a_rewrite() -> None:
     storage, prof = _stored(make_settings(**preview()))
-    llm = FakeLLM(_router([PASS]))  # the pre-check fails the stale theme; only the re-review calls the model
+    llm = FakeLLM(_router([PASS]))  # the pre-check finds the stale theme; Story 4.15: code removes it before the review
     assert await review(storage, llm, make_settings(), RUN_DATE, [prof], use_batch=False) == {
         USER_ID: "rewritten"
     }
-    assert [t.split(":")[0] for t in llm.tags()] == ["re-review"]
+    assert [t.split(":")[0] for t in llm.tags()] == ["review"]
     assert "themes" not in storage.get_brief(USER_ID, RUN_DATE).items
 
 
@@ -625,8 +626,11 @@ async def test_other_failures_still_flag_the_brief_as_before() -> None:
     storage, prof = _stored(settings)
     timing = {"passed": False, "violations": [{"rule": "timing_call", "field": "intro", "excerpt": "now",
                                                 "explanation": "Timing."}], "summary": "Timing."}  # fmt: skip
-    llm = FakeLLM(_router([timing, timing], output().model_dump(mode="json")))
+    # Round 1 rebuilds the intro by code; the same objection to the code-built intro gets the one rewrite (Story 4.15:
+    # in any round), which keeps the code-built intro (QA M1); the third objection can't be fixed, so it is held.
+    llm = FakeLLM(_router([timing] * 3, output().model_dump(mode="json")))
     assert await review(storage, llm, settings, RUN_DATE, [prof], use_batch=False) == {USER_ID: "flagged"}
+    assert [t.split(":")[0] for t in llm.tags()] == ["review", "re-review", "rewrite", "final-review"]
 
 
 # --- AC5: where it shows ----------------------------------------------------------------------------------------

@@ -248,6 +248,15 @@ class Settings(BaseSettings):
     macro_min_retry_minutes: float = 6.0
     deadline_compose_et: time = time(6, 15)
     deadline_review_et: time = time(6, 50)
+    # Story 4.15 (founder request 2026-10-21): a brief the safety check keeps objecting to is fixed part by part and
+    # sent, not held. Every round is a full review (nothing is sent unreviewed); REVIEW_MAX_ROUNDS caps them. The one
+    # rewrite (MODEL_COMPOSER, the cheap model) re-words flagged holding items when REVIEW_ITEM_REWRITE_ENABLED is on;
+    # otherwise they are dropped. A brief that lost items is still sent only while it is "worth sending": at least
+    # REVIEW_MIN_ITEMS_TO_SEND news items left, or one rated REVIEW_MIN_IMPORTANCE_TO_SEND or higher.
+    review_max_rounds: int = Field(default=4, ge=1, le=6)
+    review_item_rewrite_enabled: bool = True
+    review_min_items_to_send: int = Field(default=2, ge=1)  # QA L1: a brief with no items left is never sent
+    review_min_importance_to_send: int = Field(default=4, ge=1, le=5)
     # Batches stop being polled, and analysts stop being dispatched, this long before the deadline.
     batch_fallback_margin_minutes: float = 10.0
     # Founder decision 2026-10-05, hybrid: in a scheduled run the sector and analyst calls go to the Batches API

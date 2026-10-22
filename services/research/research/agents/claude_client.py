@@ -142,7 +142,7 @@ class LLMResult:
 
 
 class LLMClient(Protocol):
-    async def complete(self, req: LLMRequest, *, tag: str) -> LLMResult: ...
+    async def complete(self, req: LLMRequest, *, tag: str, deadline: datetime | None = None) -> LLMResult: ...
 
     async def run_batch(
         self,
@@ -728,8 +728,8 @@ class LazyClaudeClient:
             self._client = ClaudeClient(self._settings, recorder=self._recorder)
         return self._client
 
-    async def complete(self, req: LLMRequest, *, tag: str) -> LLMResult:
-        return await self._get().complete(req, tag=tag)
+    async def complete(self, req: LLMRequest, *, tag: str, deadline: datetime | None = None) -> LLMResult:
+        return await self._get().complete(req, tag=tag, deadline=deadline)
 
     async def settle_batches(self, max_wait_seconds: float) -> int:
         return await self._client.settle_batches(max_wait_seconds) if self._client is not None else 0
@@ -792,7 +792,8 @@ class BatchingLLM:
         self._flusher: asyncio.Task[None] | None = None
         self._batches: set[asyncio.Task[None]] = set()
 
-    async def complete(self, req: LLMRequest, *, tag: str) -> LLMResult:
+    async def complete(self, req: LLMRequest, *, tag: str, deadline: datetime | None = None) -> LLMResult:
+        """`deadline` is unused: requests gathered here follow this client's own batch deadline."""
         future: asyncio.Future[LLMResult] = asyncio.get_running_loop().create_future()
         self._pending.append((tag, req, future))
         if self._flusher is None:
@@ -870,12 +871,15 @@ async def execute(
     use_batch: bool,
     tag: str,
     deadline: datetime | None = None,
+    deadline_on_direct: bool = False,
 ) -> dict[str, LLMResult | LLMError]:
     """Run keyed requests through the Batches API, or concurrently in real time for dev/dry runs.
 
     Never raises for a request's failure: every key comes back with a result or an `LLMError`, so callers can
-    write failed brief rows (NFR15).
+    write failed brief rows (NFR15). With `deadline_on_direct` (the review stage, Story 4.15 QA N2) a direct call also
+    gets `deadline`: it must start and finish before it, else it comes back as a `DeadlineMissedError`.
     """
+    direct = {"deadline": deadline} if deadline_on_direct and deadline is not None else {}
     if use_batch:
         try:
             return await llm.run_batch(reqs, tag=tag, deadline=deadline)
@@ -885,7 +889,7 @@ async def execute(
 
     async def one(cid: str, req: LLMRequest) -> tuple[str, LLMResult | LLMError]:
         try:
-            return cid, await llm.complete(req, tag=f"{tag}:{cid}")
+            return cid, await llm.complete(req, tag=f"{tag}:{cid}", **direct)
         except LLMError as exc:
             return cid, exc
 
