@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { hashInviteToken, inviteProblem, normalizeInviteToken, parseBetaMaxUsers } from "@/lib/invites";
+import {
+  hashInviteToken,
+  inviteProblem,
+  inviteTokenFromInput,
+  normalizeInviteToken,
+  parseBetaMaxUsers,
+} from "@/lib/invites";
 
 const TOKEN = "a".repeat(32) + "0123456789abcdef0123456789abcdef";
 const now = new Date("2026-09-16T12:00:00Z");
@@ -26,6 +32,21 @@ describe("normalizeInviteToken", () => {
   it.each([undefined, null, "", "abc", "g".repeat(64), `${TOKEN}0`])("rejects %s", (raw) => {
     expect(normalizeInviteToken(raw)).toBeNull();
   });
+});
+
+describe("inviteTokenFromInput", () => {
+  it("accepts the bare code or a whole pasted invite link", () => {
+    expect(inviteTokenFromInput(` ${TOKEN} `)).toBe(TOKEN);
+    expect(inviteTokenFromInput(`https://investing-brief.vercel.app/signup?invite=${TOKEN.toUpperCase()}`)).toBe(TOKEN);
+    expect(inviteTokenFromInput(`https://x.test/signup?a=1&invite=${TOKEN}&b=2`)).toBe(TOKEN);
+  });
+
+  it.each([undefined, "", "https://x.test/signup?invite=", `https://x.test/signup?invite=${TOKEN}0`])(
+    "rejects %s",
+    (raw) => {
+      expect(inviteTokenFromInput(raw)).toBeNull();
+    },
+  );
 });
 
 describe("inviteProblem", () => {
