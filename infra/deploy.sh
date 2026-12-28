@@ -319,6 +319,9 @@ upsert_schedule() {
     --location "$REGION" --schedule "$cron" --time-zone "$SCHEDULE_TZ"
     --uri "https://run.googleapis.com/v2/projects/${PROJECT_ID}/locations/${REGION}/jobs/${job}:run"
     --http-method POST --oauth-service-account-email "$SCHEDULER_SA"
+    # Retry a failed start. Without these the scheduler tries once: on 2026-12-28 one 503 from the Cloud Run
+    # API meant research-compose never started and no brief went out. Up to 3 more tries, 30s to 2 min apart.
+    --max-retry-attempts 3 --min-backoff 30s --max-backoff 120s
   )
   if g scheduler jobs describe "$name" --location "$REGION" >/dev/null 2>&1; then
     g scheduler jobs update http "$name" "${flags[@]}" >/dev/null
@@ -390,7 +393,8 @@ step_scheduler() {
   upsert_schedule research-analyze-weekdays research-analyze "$analyze"
   upsert_schedule research-compose-weekdays research-compose "$compose"
   # All day, every day: local delivery times run to 21:00 (PRD D8), which is past midnight ET for Pacific and
-  # Hawaii. A run with nothing due is a cheap no-op, and deliver also runs the missed-stage watchdog.
+  # Hawaii. A run with nothing due is a cheap no-op. (No missed-stage watchdog exists yet: a stage that never
+  # starts raises no alert.)
   upsert_schedule research-deliver-every-15m research-deliver "*/15 * * * *"
   # Not yet: research-summary (30 3 * * 2-6) waits for its research stage. Weekend recap is out of the MVP (D6).
 }
